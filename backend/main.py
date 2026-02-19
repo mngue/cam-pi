@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from camera import get_camera
 from state import get_state_machine
@@ -10,11 +12,9 @@ from state import get_state_machine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: initialize camera and state machine
     get_camera()
     get_state_machine()
     yield
-    # Shutdown
     get_state_machine().stop()
     get_camera().stop()
 
@@ -78,3 +78,17 @@ def get_recording(recording_id: str):
         media_type="video/mp4",
         filename=filepath.name,
     )
+
+
+# Serve frontend static files
+FRONTEND_DIR = Path(__file__).parent.parent / "frontend" / "dist"
+
+if FRONTEND_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
+
+    @app.get("/{path:path}")
+    def serve_frontend(path: str):
+        file_path = FRONTEND_DIR / path
+        if file_path.exists() and file_path.is_file():
+            return FileResponse(file_path)
+        return FileResponse(FRONTEND_DIR / "index.html")
