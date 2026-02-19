@@ -30,6 +30,7 @@ class CameraStateMachine:
         presence_timeout: float = 5.0,
         streaming_timeout: float = 30.0,
         ntfy_topic: str | None = os.environ.get("NTFY_TOPIC"),
+        retention_days: int = 30,
     ):
         self.recordings_dir = Path(recordings_dir)
         self.recordings_dir.mkdir(exist_ok=True)
@@ -38,6 +39,7 @@ class CameraStateMachine:
         self.presence_timeout = presence_timeout
         self.streaming_timeout = streaming_timeout
         self.ntfy_topic = ntfy_topic
+        self.retention_days = retention_days
 
         self._state = CameraState.MONITORING
         self._viewer_count = 0
@@ -210,8 +212,27 @@ class CameraStateMachine:
                 self._set_state(CameraState.MONITORING)
 
     def _free_disk_space(self, min_bytes: int = 1_073_741_824):
-        """Delete oldest recordings if free disk space is below 1 GB."""
+        """Delete oldest recordings if free disk space is below 1 GB,
+        and delete any recordings older than retention_days."""
         recordings = sorted(self.recordings_dir.glob("*.mp4"))
+
+        # Age-based cleanup
+        if self.retention_days > 0:
+            now = datetime.now()
+            for recording in list(recordings):
+                try:
+                    dt = datetime.strptime(recording.stem, "%Y-%m-%d_%H-%M-%S")
+                    if (now - dt).days > self.retention_days:
+                        logger.info("Retention: deleting %s (older than %d days)", recording.name, self.retention_days)
+                        recording.unlink()
+                        thumb = recording.with_suffix(".jpg")
+                        if thumb.exists():
+                            thumb.unlink()
+                        recordings.remove(recording)
+                except ValueError:
+                    continue
+
+        # Space-based cleanup
         while recordings:
             free = shutil.disk_usage(self.recordings_dir).free
             if free >= min_bytes:
