@@ -71,7 +71,7 @@ class Camera:
     def record_video(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
         encoder = H264Encoder()
-        output = FfmpegOutput(filepath)
+        output = FfmpegOutput(filepath, audio=True, audio_device="hw:3,0")
         self.picam2.start_encoder(encoder, output)
         time.sleep(duration)
         self.picam2.stop_encoder()
