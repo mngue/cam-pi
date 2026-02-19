@@ -26,6 +26,7 @@ Type=simple
 User=$(whoami)
 WorkingDirectory=${PROJECT_DIR}
 Environment=SKIP_BUILD=1
+${NTFY_TOPIC:+Environment=NTFY_TOPIC=${NTFY_TOPIC}}
 ExecStart=${PROJECT_DIR}/run.sh
 Restart=on-failure
 RestartSec=5
