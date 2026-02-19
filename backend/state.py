@@ -3,6 +3,7 @@ import os
 import shutil
 import threading
 import time
+import urllib.request
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -28,6 +29,7 @@ class CameraStateMachine:
         recording_duration: float = 30.0,
         presence_timeout: float = 5.0,
         streaming_timeout: float = 30.0,
+        ntfy_topic: str | None = os.environ.get("NTFY_TOPIC"),
     ):
         self.recordings_dir = Path(recordings_dir)
         self.recordings_dir.mkdir(exist_ok=True)
@@ -35,6 +37,7 @@ class CameraStateMachine:
         self.recording_duration = recording_duration
         self.presence_timeout = presence_timeout
         self.streaming_timeout = streaming_timeout
+        self.ntfy_topic = ntfy_topic
 
         self._state = CameraState.MONITORING
         self._viewer_count = 0
@@ -170,6 +173,19 @@ class CameraStateMachine:
                 # Recording handled by _record(), just wait
                 time.sleep(0.1)
 
+    def _notify(self, message: str):
+        if not self.ntfy_topic:
+            return
+        try:
+            req = urllib.request.Request(
+                f"https://ntfy.sh/{self.ntfy_topic}",
+                data=message.encode(),
+                headers={"Title": "Cat Cam"},
+            )
+            urllib.request.urlopen(req, timeout=5)
+        except Exception as e:
+            logger.warning("Failed to send notification: %s", e)
+
     def _record(self, thumbnail_frame: bytes | None = None):
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         filepath = self.recordings_dir / f"{timestamp}.mp4"
@@ -177,6 +193,8 @@ class CameraStateMachine:
         if thumbnail_frame:
             thumb_path = self.recordings_dir / f"{timestamp}.jpg"
             thumb_path.write_bytes(thumbnail_frame)
+
+        self._notify(f"Motion detected at {timestamp.replace('_', ' ')}")
 
         camera = get_camera()
         camera.start()
