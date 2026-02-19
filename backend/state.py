@@ -162,7 +162,7 @@ class CameraStateMachine:
                     with self._lock:
                         self._set_state(CameraState.RECORDING)
                     logger.info("Motion detected, starting recording")
-                    self._record()
+                    self._record(thumbnail_frame=frame_b)
                 else:
                     time.sleep(2)
 
@@ -170,9 +170,13 @@ class CameraStateMachine:
                 # Recording handled by _record(), just wait
                 time.sleep(0.1)
 
-    def _record(self):
+    def _record(self, thumbnail_frame: bytes | None = None):
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         filepath = self.recordings_dir / f"{timestamp}.mp4"
+
+        if thumbnail_frame:
+            thumb_path = self.recordings_dir / f"{timestamp}.jpg"
+            thumb_path.write_bytes(thumbnail_frame)
 
         camera = get_camera()
         camera.start()
@@ -201,6 +205,9 @@ class CameraStateMachine:
                 oldest.name,
             )
             oldest.unlink()
+            thumb = oldest.with_suffix(".jpg")
+            if thumb.exists():
+                thumb.unlink()
 
     def get_recordings(self) -> list[dict]:
         recordings = []
@@ -217,6 +224,7 @@ class CameraStateMachine:
                     "filename": f.name,
                     "timestamp": timestamp,
                     "size": stat.st_size,
+                    "has_thumbnail": f.with_suffix(".jpg").exists(),
                 }
             )
         return recordings

@@ -92,8 +92,20 @@ def delete_recordings(ids: list[str]):
         filepath = sm.recordings_dir / f"{rec_id}.mp4"
         if filepath.exists():
             filepath.unlink()
+            thumb = sm.recordings_dir / f"{rec_id}.jpg"
+            if thumb.exists():
+                thumb.unlink()
             deleted.append(rec_id)
     return {"deleted": deleted}
+
+
+@app.get("/recordings/{recording_id}/thumbnail")
+def get_thumbnail(recording_id: str):
+    sm = get_state_machine()
+    filepath = sm.recordings_dir / f"{recording_id}.jpg"
+    if not filepath.exists():
+        return {"error": "Thumbnail not found"}, 404
+    return FileResponse(filepath, media_type="image/jpeg")
 
 
 @app.get("/recordings/{recording_id}")

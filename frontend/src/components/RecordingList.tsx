@@ -5,6 +5,7 @@ interface Recording {
   filename: string;
   timestamp: string;
   size: number;
+  has_thumbnail: boolean;
 }
 
 interface Props {
@@ -130,7 +131,15 @@ function RecordingList({ onSelect }: Props) {
               />
             </label>
             <button onClick={() => onSelect(rec)} className="recording-button">
-              <span className="recording-icon">📹</span>
+              {rec.has_thumbnail ? (
+                <img
+                  className="recording-thumbnail"
+                  src={`/recordings/${rec.id}/thumbnail`}
+                  alt=""
+                />
+              ) : (
+                <span className="recording-icon">📹</span>
+              )}
               <span className="recording-info">
                 <span className="recording-time">{rec.timestamp}</span>
                 <span className="recording-meta">
