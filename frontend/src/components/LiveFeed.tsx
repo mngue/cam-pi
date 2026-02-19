@@ -83,6 +83,21 @@ function LiveFeed({ active = true }: LiveFeedProps) {
     setStreaming(true);
   };
 
+  const handleSnapshot = async () => {
+    try {
+      const res = await fetch("/snapshot");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `catcam-${Date.now()}.jpg`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Snapshot failed:", err);
+    }
+  };
+
   const isLive = streaming && active;
 
   return (
@@ -115,6 +130,16 @@ function LiveFeed({ active = true }: LiveFeedProps) {
           </div>
         )}
       </div>
+      {isLive && (
+        <div className="feed-toolbar">
+          <button className="toolbar-button" onClick={stopStream} title="Pause">
+            ❚❚
+          </button>
+          <button className="toolbar-button" onClick={handleSnapshot} title="Save snapshot">
+            📷
+          </button>
+        </div>
+      )}
     </div>
   );
 }
