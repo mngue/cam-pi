@@ -1,10 +1,25 @@
-from fastapi import FastAPI, Response
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from camera import get_camera
+from state import get_state_machine
 
-app = FastAPI(title="Cat Cam")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: initialize camera and state machine
+    get_camera()
+    get_state_machine()
+    yield
+    # Shutdown
+    get_state_machine().stop()
+    get_camera().stop()
+
+
+app = FastAPI(title="Cat Cam", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -13,15 +28,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Track active stream viewers
-_viewer_count = 0
-_viewer_lock = __import__("threading").Lock()
-
 
 def _generate_mjpeg():
-    global _viewer_count
-    with _viewer_lock:
-        _viewer_count += 1
+    state_machine = get_state_machine()
+    state_machine.viewer_connected()
 
     try:
         camera = get_camera()
@@ -31,8 +41,7 @@ def _generate_mjpeg():
                 b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
             )
     finally:
-        with _viewer_lock:
-            _viewer_count -= 1
+        state_machine.viewer_disconnected()
 
 
 @app.get("/stream")
@@ -45,8 +54,27 @@ def stream():
 
 @app.get("/status")
 def get_status():
+    sm = get_state_machine()
     return {
-        "mode": "streaming" if _viewer_count > 0 else "monitoring",
-        "viewer_count": _viewer_count,
-        "recording_count": 0,
+        "mode": sm.state.value,
+        "viewer_count": sm.viewer_count,
+        "recording_count": len(sm.get_recordings()),
     }
+
+
+@app.get("/recordings")
+def list_recordings():
+    return get_state_machine().get_recordings()
+
+
+@app.get("/recordings/{recording_id}")
+def get_recording(recording_id: str):
+    sm = get_state_machine()
+    filepath = sm.recordings_dir / f"{recording_id}.mp4"
+    if not filepath.exists():
+        return {"error": "Recording not found"}, 404
+    return FileResponse(
+        filepath,
+        media_type="video/mp4",
+        filename=filepath.name,
+    )
