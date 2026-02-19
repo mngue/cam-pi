@@ -4,7 +4,9 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from datetime import datetime
+
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from camera import get_camera
@@ -67,6 +69,19 @@ def stop_stream():
     sm = get_state_machine()
     sm.viewer_disconnected()
     return {"status": "ok"}
+
+
+@app.get("/snapshot")
+def snapshot():
+    camera = get_camera()
+    camera.start()
+    frame = camera.capture_frame()
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    return Response(
+        content=frame,
+        media_type="image/jpeg",
+        headers={"Content-Disposition": f'attachment; filename="catcam-{timestamp}.jpg"'},
+    )
 
 
 @app.get("/status")
