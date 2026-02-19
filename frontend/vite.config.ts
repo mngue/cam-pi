@@ -8,6 +8,7 @@ export default defineConfig({
       "/stream": "http://localhost:8000",
       "/status": "http://localhost:8000",
       "/recordings": "http://localhost:8000",
+      "/snapshot": "http://localhost:8000",
     },
   },
 });
