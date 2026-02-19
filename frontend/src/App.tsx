@@ -1,3 +1,5 @@
+import LiveFeed from "./components/LiveFeed";
+
 function App() {
   return (
     <div className="app">
@@ -5,7 +7,7 @@ function App() {
         <h1>Cat Cam</h1>
       </header>
       <main>
-        <p>Loading...</p>
+        <LiveFeed />
       </main>
     </div>
   );
