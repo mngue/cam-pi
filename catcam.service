@@ -1,0 +1,15 @@
+[Unit]
+Description=Cat Cam
+After=network.target
+
+[Service]
+Type=simple
+User=michael
+WorkingDirectory=/home/michael/dev/security-camera
+Environment=SKIP_BUILD=1
+ExecStart=/bin/bash /home/michael/dev/security-camera/run.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

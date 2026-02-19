@@ -2,10 +2,15 @@
 set -e
 
 cd "$(dirname "$0")"
-
-echo "Building frontend..."
+source backend/.venv/bin/activate
 cd frontend
-npm run build
+# skip build if passing skip-build env var
+if [[ -z "$SKIP_BUILD" ]]; then
+  echo "Building frontend..."
+  npm run build
+else
+  echo "Skipping frontend build"
+fi
 cd ..
 
 echo "Starting Cat Cam server..."

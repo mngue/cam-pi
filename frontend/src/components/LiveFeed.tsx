@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const STREAM_TIMEOUT_MS = 60_000;
 
 interface Status {
   mode: string;
@@ -6,14 +8,64 @@ interface Status {
   recording_count: number;
 }
 
-function LiveFeed() {
+interface LiveFeedProps {
+  active?: boolean;
+}
+
+function LiveFeed({ active = true }: LiveFeedProps) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [streaming, setStreaming] = useState(true);
+  const [streamKey, setStreamKey] = useState(Date.now());
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopStream = useCallback(() => {
+    setStreaming(false);
+    fetch("/stream/stop", { method: "POST" }).catch(() => {});
+  }, []);
+
+  const clearStreamTimeout = useCallback(() => {
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+  }, []);
+
+  const startStreamTimeout = useCallback(() => {
+    clearStreamTimeout();
+    timeoutRef.current = setTimeout(() => {
+      stopStream();
+    }, STREAM_TIMEOUT_MS);
+  }, [clearStreamTimeout, stopStream]);
+
+  // Auto-timeout: pause stream after 1 minute
+  useEffect(() => {
+    if (streaming && active) {
+      startStreamTimeout();
+    }
+    return clearStreamTimeout;
+  }, [streaming, active, startStreamTimeout, clearStreamTimeout]);
+
+  // Pause stream when not active (e.g. viewing a recording)
+  useEffect(() => {
+    if (!active) {
+      stopStream();
+    }
+  }, [active, stopStream]);
+
+  // Notify backend on page close/navigate
+  useEffect(() => {
+    const handleUnload = () => {
+      navigator.sendBeacon("/stream/stop");
+    };
+    window.addEventListener("beforeunload", handleUnload);
+    return () => window.removeEventListener("beforeunload", handleUnload);
+  }, []);
 
   useEffect(() => {
     const fetchStatus = async () => {
       try {
-        const res = await fetch("/api/status");
+        const res = await fetch("/status");
         const data = await res.json();
         setStatus(data);
       } catch {
@@ -25,6 +77,13 @@ function LiveFeed() {
     const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
   }, []);
+
+  const handleResume = () => {
+    setStreamKey(Date.now());
+    setStreaming(true);
+  };
+
+  const isLive = streaming && active;
 
   return (
     <div className="live-feed">
@@ -39,12 +98,21 @@ function LiveFeed() {
       <div className="feed-container">
         {error ? (
           <div className="feed-error">{error}</div>
+        ) : isLive ? (
+          <div className="feed-live" onClick={stopStream}>
+            <img
+              src={`/stream?t=${streamKey}`}
+              alt="Live camera feed"
+              className="feed-image"
+            />
+            <div className="feed-pause-hint">❚❚</div>
+          </div>
         ) : (
-          <img
-            src="/api/stream"
-            alt="Live camera feed"
-            className="feed-image"
-          />
+          <div className="feed-paused">
+            <button className="resume-button" onClick={handleResume}>
+              ▶ Resume Live Feed
+            </button>
+          </div>
         )}
       </div>
     </div>

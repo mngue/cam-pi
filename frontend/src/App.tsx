@@ -20,7 +20,7 @@ function App() {
         <h1>Cat Cam</h1>
       </header>
       <main>
-        <LiveFeed />
+        <LiveFeed active={!selectedRecording} />
         <RecordingList onSelect={setSelectedRecording} />
         {selectedRecording && (
           <div className="modal-overlay" onClick={() => setSelectedRecording(null)}>
@@ -30,7 +30,7 @@ function App() {
                 <button onClick={() => setSelectedRecording(null)}>✕</button>
               </div>
               <video
-                src={`/api/recordings/${selectedRecording.id}`}
+                src={`/recordings/${selectedRecording.id}`}
                 controls
                 autoPlay
                 className="modal-video"

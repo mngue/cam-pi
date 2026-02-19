@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,6 +9,16 @@ from fastapi.staticfiles import StaticFiles
 
 from camera import get_camera
 from state import get_state_machine
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+# Keep our modules at DEBUG, quiet noisy third-party loggers
+logging.getLogger("state").setLevel(logging.DEBUG)
+logging.getLogger("camera").setLevel(logging.DEBUG)
+logging.getLogger("picamera2").setLevel(logging.WARNING)
+logging.getLogger("libcamera").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
@@ -31,15 +42,14 @@ app.add_middleware(
 
 def _generate_mjpeg():
     state_machine = get_state_machine()
+    camera = get_camera()
+    camera.start()
     state_machine.viewer_connected()
 
     try:
-        camera = get_camera()
         for frame in camera.stream_frames():
-            yield (
-                b"--frame\r\n"
-                b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
-            )
+            state_machine.viewer_heartbeat()
+            yield (b"--frame\r\n" b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
     finally:
         state_machine.viewer_disconnected()
 
@@ -50,6 +60,13 @@ def stream():
         _generate_mjpeg(),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
+
+
+@app.post("/stream/stop")
+def stop_stream():
+    sm = get_state_machine()
+    sm.viewer_disconnected()
+    return {"status": "ok"}
 
 
 @app.get("/status")
@@ -65,6 +82,18 @@ def get_status():
 @app.get("/recordings")
 def list_recordings():
     return get_state_machine().get_recordings()
+
+
+@app.delete("/recordings")
+def delete_recordings(ids: list[str]):
+    sm = get_state_machine()
+    deleted = []
+    for rec_id in ids:
+        filepath = sm.recordings_dir / f"{rec_id}.mp4"
+        if filepath.exists():
+            filepath.unlink()
+            deleted.append(rec_id)
+    return {"deleted": deleted}
 
 
 @app.get("/recordings/{recording_id}")

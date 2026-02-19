@@ -1,15 +1,15 @@
 import io
 import threading
 import time
-from typing import Callable, Generator
+from typing import Generator
 
 from picamera2 import Picamera2
-from picamera2.encoders import H264Encoder, JpegEncoder, Quality
-from picamera2.outputs import FileOutput, CircularOutput
+from picamera2.encoders import H264Encoder
+from picamera2.outputs import FfmpegOutput
 
 
 class Camera:
-    def __init__(self, resolution: tuple[int, int] = (1280, 720), framerate: int = 20):
+    def __init__(self, resolution: tuple[int, int] = (1024, 768), framerate: int = 10):
         self.resolution = resolution
         self.framerate = framerate
         self.picam2 = Picamera2()
@@ -22,6 +22,7 @@ class Camera:
         config = self.picam2.create_video_configuration(
             main={"size": self.resolution, "format": "RGB888"},
             controls={"FrameRate": self.framerate},
+            buffer_count=2,
         )
         self.picam2.configure(config)
 
@@ -43,20 +44,35 @@ class Camera:
         self.picam2.capture_file(buffer, format="jpeg")
         return buffer.getvalue()
 
-    def stream_frames(self) -> Generator[bytes, None, None]:
-        """Generate JPEG frames continuously."""
+    def stream_frames(
+        self,
+        timeout: float = 65.0,
+    ) -> Generator[bytes, None, None]:
+        """Generate JPEG frames continuously.
+
+        Args:
+            timeout: Max seconds to stream before stopping.
+        """
         interval = 1.0 / self.framerate
+        buffer = io.BytesIO()
+        deadline = time.time() + timeout
         while self._running:
+            if time.time() >= deadline:
+                break
             start = time.time()
-            yield self.capture_frame()
+            buffer.seek(0)
+            buffer.truncate()
+            self.picam2.capture_file(buffer, format="jpeg")
+            yield buffer.getvalue()
             elapsed = time.time() - start
             if elapsed < interval:
                 time.sleep(interval - elapsed)
 
     def record_video(self, filepath: str, duration: float = 30.0):
-        """Record H264 video to file."""
+        """Record H264 video to MP4 file."""
         encoder = H264Encoder()
-        self.picam2.start_encoder(encoder, FileOutput(filepath))
+        output = FfmpegOutput(filepath)
+        self.picam2.start_encoder(encoder, output)
         time.sleep(duration)
         self.picam2.stop_encoder()
 

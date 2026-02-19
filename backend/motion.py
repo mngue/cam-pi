@@ -11,44 +11,34 @@ class MotionDetector:
         """
         self.threshold = threshold
         self.min_area_percent = min_area_percent
-        self._prev_gray: np.ndarray | None = None
 
-    def detect(self, frame: bytes) -> bool:
-        """Check if motion is detected in frame.
+    def _prepare(self, frame: bytes) -> np.ndarray:
+        """Decode JPEG frame to a downscaled, blurred grayscale image."""
+        nparr = np.frombuffer(frame, np.uint8)
+        img = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
+        small = cv2.resize(img, (320, 240))
+        return cv2.GaussianBlur(small, (21, 21), 0)
+
+    def detect(self, frame_a: bytes, frame_b: bytes) -> bool:
+        """Check if motion occurred between two frames.
 
         Args:
-            frame: JPEG image bytes
+            frame_a: First JPEG image bytes
+            frame_b: Second JPEG image bytes
 
         Returns:
             True if motion detected
         """
-        # Decode JPEG to numpy array
-        nparr = np.frombuffer(frame, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        gray_a = self._prepare(frame_a)
+        gray_b = self._prepare(frame_b)
 
-        # Convert to grayscale and blur
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        gray = cv2.GaussianBlur(gray, (21, 21), 0)
+        delta = cv2.absdiff(gray_a, gray_b)
+        thresh = cv2.threshold(
+            delta, self.threshold, 255, cv2.THRESH_BINARY
+        )[1]
 
-        # First frame - no comparison possible
-        if self._prev_gray is None:
-            self._prev_gray = gray
-            return False
-
-        # Compute difference
-        delta = cv2.absdiff(self._prev_gray, gray)
-        thresh = cv2.threshold(delta, self.threshold, 255, cv2.THRESH_BINARY)[1]
-
-        # Calculate changed area percentage
         changed_pixels = np.count_nonzero(thresh)
         total_pixels = thresh.shape[0] * thresh.shape[1]
         changed_percent = (changed_pixels / total_pixels) * 100
 
-        # Update previous frame
-        self._prev_gray = gray
-
         return changed_percent >= self.min_area_percent
-
-    def reset(self):
-        """Reset detector state."""
-        self._prev_gray = None

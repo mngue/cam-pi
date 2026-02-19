@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 interface Recording {
   id: string;
@@ -33,24 +33,61 @@ function formatTimeAgo(timestamp: string): string {
 function RecordingList({ onSelect }: Props) {
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+
+  const fetchRecordings = useCallback(async () => {
+    try {
+      const res = await fetch("/recordings");
+      const data = await res.json();
+      setRecordings(data);
+    } catch (err) {
+      console.error("Failed to fetch recordings:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const fetchRecordings = async () => {
-      try {
-        const res = await fetch("/api/recordings");
-        const data = await res.json();
-        setRecordings(data);
-      } catch (err) {
-        console.error("Failed to fetch recordings:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchRecordings();
     const interval = setInterval(fetchRecordings, 30000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchRecordings]);
+
+  const toggleSelect = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAll = () => {
+    if (selected.size === recordings.length) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(recordings.map((r) => r.id)));
+    }
+  };
+
+  const deleteSelected = async () => {
+    if (selected.size === 0) return;
+    setDeleting(true);
+    try {
+      await fetch("/recordings", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Array.from(selected)),
+      });
+      setSelected(new Set());
+      await fetchRecordings();
+    } catch (err) {
+      console.error("Failed to delete recordings:", err);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   if (loading) {
     return <div className="recordings-loading">Loading recordings...</div>;
@@ -66,10 +103,32 @@ function RecordingList({ onSelect }: Props) {
 
   return (
     <div className="recordings">
-      <h2>Recordings</h2>
+      <div className="recordings-header">
+        <h2>Recordings</h2>
+        {selected.size > 0 && (
+          <div className="recordings-actions">
+            <span className="selection-count">{selected.size} selected</span>
+            <button className="delete-button" onClick={deleteSelected} disabled={deleting}>
+              {deleting ? "Deleting..." : "🗑 Delete"}
+            </button>
+          </div>
+        )}
+      </div>
+      {recordings.length > 1 && (
+        <button className="select-all-button" onClick={selectAll}>
+          {selected.size === recordings.length ? "Deselect all" : "Select all"}
+        </button>
+      )}
       <ul className="recording-list">
         {recordings.map((rec) => (
-          <li key={rec.id} className="recording-item">
+          <li key={rec.id} className={`recording-item ${selected.has(rec.id) ? "selected" : ""}`}>
+            <label className="recording-checkbox" onClick={(e) => e.stopPropagation()}>
+              <input
+                type="checkbox"
+                checked={selected.has(rec.id)}
+                onChange={() => toggleSelect(rec.id)}
+              />
+            </label>
             <button onClick={() => onSelect(rec)} className="recording-button">
               <span className="recording-icon">📹</span>
               <span className="recording-info">
