@@ -8,3 +8,4 @@ dist/
 .env
 mise.toml
 .mise/
+backend/cameras.json

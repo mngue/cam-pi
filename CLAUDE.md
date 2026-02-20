@@ -76,6 +76,7 @@ Transitions: viewer connects → STREAMING; 5s without viewers → MONITORING; m
 | `/recordings` | GET | List recordings with metadata |
 | `/recordings/{id}` | GET | Stream MP4 file |
 | `/recordings` | DELETE | Delete recordings by ID list |
+| `/cameras` | GET | List configured camera nodes |
 | `/{path}` | GET | Serve frontend static files |
 
 ### Dev proxy
@@ -90,6 +91,7 @@ Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost
 - Motion thresholds: 25.0 pixel diff, 0.5% area (state.py)
 - Min free disk: 1GB before auto-cleanup (state.py)
 - Frontend stream timeout: 60s auto-pause (LiveFeed.tsx)
+- Camera registry: `backend/cameras.json` (optional, single-camera fallback)
 
 ## Tech Stack
 
