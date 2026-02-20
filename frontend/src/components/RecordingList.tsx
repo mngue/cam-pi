@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-
-interface Recording {
-  id: string;
-  filename: string;
-  timestamp: string;
-  size: number;
-  has_thumbnail: boolean;
-}
+import { Recording } from "../types";
 
 interface Props {
   onSelect: (recording: Recording) => void;
