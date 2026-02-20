@@ -38,6 +38,7 @@ class CameraStateMachine:
         self.recording_duration = recording_duration
         self.presence_timeout = presence_timeout
         self.streaming_timeout = streaming_timeout
+        logger.debug("Using ntfy topic: %s", ntfy_topic)
         self.ntfy_topic = ntfy_topic
         self.retention_days = retention_days
 
@@ -179,6 +180,7 @@ class CameraStateMachine:
         if not self.ntfy_topic:
             return
         try:
+            logger.debug("Sending notification: %s", message)
             req = urllib.request.Request(
                 f"https://ntfy.sh/{self.ntfy_topic}",
                 data=message.encode(),

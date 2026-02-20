@@ -1,11 +1,46 @@
 import io
+import signal
+import subprocess
 import threading
 import time
 from typing import Generator
 
+import prctl
 from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder
 from picamera2.outputs import FfmpegOutput
+
+
+class AlsaFfmpegOutput(FfmpegOutput):
+    """FfmpegOutput that uses ALSA instead of PulseAudio for audio capture."""
+
+    def start(self):
+        audio_input = [
+            '-itsoffset', str(self.audio_sync),
+            '-f', 'alsa',
+            '-sample_rate', str(self.audio_samplerate),
+            '-thread_queue_size', '1024',
+            '-i', self.audio_device,
+        ]
+        video_input = [
+            '-use_wallclock_as_timestamps', '1',
+            '-thread_queue_size', '64',
+            '-i', '-',
+        ]
+        audio_codec = ['-b:a', str(self.audio_bitrate), '-c:a', self.audio_codec]
+        command = (
+            ['ffmpeg', '-loglevel', 'warning', '-y']
+            + audio_input + video_input
+            + audio_codec + ['-c:v', 'copy']
+            + self.output_filename.split()
+        )
+        self.ffmpeg = subprocess.Popen(
+            command, stdin=subprocess.PIPE,
+            preexec_fn=lambda: prctl.set_pdeathsig(signal.SIGKILL),
+        )
+        # Skip FfmpegOutput.start() which would overwrite self.ffmpeg,
+        # but call its parent to set recording state
+        self.recording = True
 
 
 class Camera:
@@ -71,7 +106,7 @@ class Camera:
     def record_video(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
         encoder = H264Encoder()
-        output = FfmpegOutput(filepath, audio=True, audio_device="hw:3,0")
+        output = AlsaFfmpegOutput(filepath, audio=True, audio_device="hw:3,0")
         self.picam2.start_encoder(encoder, output)
         time.sleep(duration)
         self.picam2.stop_encoder()
