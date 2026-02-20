@@ -1,4 +1,6 @@
+import json
 import logging
+import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -92,6 +94,17 @@ def get_status():
         "viewer_count": sm.viewer_count,
         "recording_count": len(sm.get_recordings()),
     }
+
+
+CAMERAS_FILE = Path(__file__).parent / "cameras.json"
+
+
+@app.get("/cameras")
+def list_cameras():
+    if CAMERAS_FILE.exists():
+        return json.loads(CAMERAS_FILE.read_text())
+    hostname = socket.gethostname()
+    return [{"id": hostname, "name": hostname, "url": ""}]
 
 
 @app.get("/recordings")

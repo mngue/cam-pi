@@ -1,0 +1,4 @@
+[
+  {"id": "pi-hub", "name": "pi-hub", "url": ""},
+  {"id": "pi-catcam", "name": "pi-catcam", "url": "http://pi-catcam:8000"}
+]
