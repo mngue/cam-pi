@@ -10,9 +10,10 @@ interface Status {
 
 interface LiveFeedProps {
   active?: boolean;
+  baseUrl?: string;
 }
 
-function LiveFeed({ active = true }: LiveFeedProps) {
+function LiveFeed({ active = true, baseUrl = "" }: LiveFeedProps) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(true);
@@ -21,8 +22,8 @@ function LiveFeed({ active = true }: LiveFeedProps) {
 
   const stopStream = useCallback(() => {
     setStreaming(false);
-    fetch("/stream/stop", { method: "POST" }).catch(() => {});
-  }, []);
+    fetch(`${baseUrl}/stream/stop`, { method: "POST" }).catch(() => {});
+  }, [baseUrl]);
 
   const clearStreamTimeout = useCallback(() => {
     if (timeoutRef.current) {
@@ -56,16 +57,16 @@ function LiveFeed({ active = true }: LiveFeedProps) {
   // Notify backend on page close/navigate
   useEffect(() => {
     const handleUnload = () => {
-      navigator.sendBeacon("/stream/stop");
+      navigator.sendBeacon(`${baseUrl}/stream/stop`);
     };
     window.addEventListener("beforeunload", handleUnload);
     return () => window.removeEventListener("beforeunload", handleUnload);
-  }, []);
+  }, [baseUrl]);
 
   useEffect(() => {
     const fetchStatus = async () => {
       try {
-        const res = await fetch("/status");
+        const res = await fetch(`${baseUrl}/status`);
         const data = await res.json();
         setStatus(data);
       } catch {
@@ -76,7 +77,7 @@ function LiveFeed({ active = true }: LiveFeedProps) {
     fetchStatus();
     const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [baseUrl]);
 
   const handleResume = () => {
     setStreamKey(Date.now());
@@ -85,7 +86,7 @@ function LiveFeed({ active = true }: LiveFeedProps) {
 
   const handleSnapshot = async () => {
     try {
-      const res = await fetch("/snapshot");
+      const res = await fetch(`${baseUrl}/snapshot`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -116,7 +117,7 @@ function LiveFeed({ active = true }: LiveFeedProps) {
         ) : isLive ? (
           <div className="feed-live" onClick={stopStream}>
             <img
-              src={`/stream?t=${streamKey}`}
+              src={`${baseUrl}/stream?t=${streamKey}`}
               alt="Live camera feed"
               className="feed-image"
             />
