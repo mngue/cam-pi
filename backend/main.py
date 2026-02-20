@@ -102,7 +102,10 @@ CAMERAS_FILE = Path(__file__).parent / "cameras.json"
 @app.get("/cameras")
 def list_cameras():
     if CAMERAS_FILE.exists():
-        return json.loads(CAMERAS_FILE.read_text())
+        try:
+            return json.loads(CAMERAS_FILE.read_text())
+        except json.JSONDecodeError:
+            logging.getLogger(__name__).error("cameras.json is malformed, falling back to single camera")
     hostname = socket.gethostname()
     return [{"id": hostname, "name": hostname, "url": ""}]
 
