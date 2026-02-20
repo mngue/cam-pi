@@ -1,27 +1,70 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
-
-interface Recording {
-  id: string;
-  filename: string;
-  timestamp: string;
-  size: number;
-}
+import { Camera, Recording } from "./types";
 
 function App() {
-  const [selectedRecording, setSelectedRecording] = useState<Recording | null>(
-    null
-  );
+  const [cameras, setCameras] = useState<Camera[]>([]);
+  const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
+  const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
+
+  useEffect(() => {
+    fetch("/cameras")
+      .then((res) => res.json())
+      .then((data: Camera[]) => {
+        setCameras(data);
+        if (data.length > 0) setActiveCamera(data[0]);
+      })
+      .catch(() => {
+        // Fallback: single local camera (backward compat)
+        const fallback = { id: "local", name: "Camera", url: "" };
+        setCameras([fallback]);
+        setActiveCamera(fallback);
+      });
+  }, []);
+
+  const handleSelectRecording = (rec: Recording) => {
+    setSelectedRecording({ ...rec, camera_id: activeCamera?.id });
+  };
+
+  const baseUrl = activeCamera?.url ?? "";
 
   return (
     <div className="app">
       <header>
         <h1>Cat Cam</h1>
+        {cameras.length > 1 && (
+          <nav className="camera-tabs">
+            {cameras.map((cam) => (
+              <button
+                key={cam.id}
+                className={`camera-tab ${activeCamera?.id === cam.id ? "active" : ""}`}
+                onClick={() => {
+                  setActiveCamera(cam);
+                  setSelectedRecording(null);
+                }}
+              >
+                {cam.name}
+              </button>
+            ))}
+          </nav>
+        )}
       </header>
       <main>
-        <LiveFeed active={!selectedRecording} />
-        <RecordingList onSelect={setSelectedRecording} />
+        {activeCamera && (
+          <>
+            <LiveFeed
+              key={activeCamera.id}
+              active={!selectedRecording}
+              baseUrl={baseUrl}
+            />
+            <RecordingList
+              key={`rec-${activeCamera.id}`}
+              onSelect={handleSelectRecording}
+              baseUrl={baseUrl}
+            />
+          </>
+        )}
         {selectedRecording && (
           <div className="modal-overlay" onClick={() => setSelectedRecording(null)}>
             <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -30,7 +73,7 @@ function App() {
                 <button onClick={() => setSelectedRecording(null)}>✕</button>
               </div>
               <video
-                src={`/recordings/${selectedRecording.id}`}
+                src={`${baseUrl}/recordings/${selectedRecording.id}`}
                 controls
                 autoPlay
                 className="modal-video"

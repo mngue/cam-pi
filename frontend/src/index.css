@@ -30,6 +30,33 @@ header h1 {
   font-size: 1.5rem;
 }
 
+.camera-tabs {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.camera-tab {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.875rem;
+  color: #888;
+  background: #2a2a2a;
+  border: 1px solid #333;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s;
+}
+
+.camera-tab:hover {
+  color: #fff;
+  border-color: #555;
+}
+
+.camera-tab.active {
+  color: #fff;
+  border-color: #22c55e;
+  background: #1a3a1a;
+}
+
 .live-feed {
   margin-bottom: 2rem;
 }
