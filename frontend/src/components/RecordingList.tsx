@@ -10,6 +10,7 @@ interface Recording {
 
 interface Props {
   onSelect: (recording: Recording) => void;
+  baseUrl?: string;
 }
 
 function formatSize(bytes: number): string {
@@ -31,7 +32,7 @@ function formatTimeAgo(timestamp: string): string {
   return `${Math.floor(diffHours / 24)}d ago`;
 }
 
-function RecordingList({ onSelect }: Props) {
+function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -39,7 +40,7 @@ function RecordingList({ onSelect }: Props) {
 
   const fetchRecordings = useCallback(async () => {
     try {
-      const res = await fetch("/recordings");
+      const res = await fetch(`${baseUrl}/recordings`);
       const data = await res.json();
       setRecordings(data);
     } catch (err) {
@@ -47,7 +48,7 @@ function RecordingList({ onSelect }: Props) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [baseUrl]);
 
   useEffect(() => {
     fetchRecordings();
@@ -76,7 +77,7 @@ function RecordingList({ onSelect }: Props) {
     if (selected.size === 0) return;
     setDeleting(true);
     try {
-      await fetch("/recordings", {
+      await fetch(`${baseUrl}/recordings`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(Array.from(selected)),
@@ -134,7 +135,7 @@ function RecordingList({ onSelect }: Props) {
               {rec.has_thumbnail ? (
                 <img
                   className="recording-thumbnail"
-                  src={`/recordings/${rec.id}/thumbnail`}
+                  src={`${baseUrl}/recordings/${rec.id}/thumbnail`}
                   alt=""
                 />
               ) : (
