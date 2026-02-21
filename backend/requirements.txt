@@ -3,3 +3,4 @@ uvicorn[standard]==0.30.0
 opencv-python-headless==4.9.0.80
 numpy==1.26.4
 psutil==5.9.8
+python-prctl==1.8.1
