@@ -6,6 +6,8 @@ interface Props {
   baseUrl?: string;
 }
 
+const PAGE_SIZE = 20;
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -30,12 +32,14 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [page, setPage] = useState(0);
 
   const fetchRecordings = useCallback(async () => {
     try {
       const res = await fetch(`${baseUrl}/recordings`);
       const data = await res.json();
       setRecordings(data);
+      setPage(0);
     } catch (err) {
       console.error("Failed to fetch recordings:", err);
     } finally {
@@ -59,10 +63,10 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const selectAll = () => {
-    if (selected.size === recordings.length) {
+    if (pageRecordings.every((r) => selected.has(r.id))) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(recordings.map((r) => r.id)));
+      setSelected(new Set(pageRecordings.map((r) => r.id)));
     }
   };
 
@@ -83,6 +87,9 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       setDeleting(false);
     }
   };
+
+  const totalPages = Math.ceil(recordings.length / PAGE_SIZE);
+  const pageRecordings = recordings.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   if (loading) {
     return <div className="recordings-loading">Loading recordings...</div>;
@@ -109,13 +116,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           </div>
         )}
       </div>
-      {recordings.length > 1 && (
+      {pageRecordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
-          {selected.size === recordings.length ? "Deselect all" : "Select all"}
+          {pageRecordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
         </button>
       )}
       <ul className="recording-list">
-        {recordings.map((rec) => (
+        {pageRecordings.map((rec) => (
           <li key={rec.id} className={`recording-item ${selected.has(rec.id) ? "selected" : ""}`}>
             <label className="recording-checkbox" onClick={(e) => e.stopPropagation()}>
               <input
@@ -145,6 +152,27 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           </li>
         ))}
       </ul>
+      {totalPages > 1 && (
+        <div className="pagination">
+          <button
+            className="pagination-button"
+            onClick={() => setPage((p) => p - 1)}
+            disabled={page === 0}
+          >
+            ← Prev
+          </button>
+          <span className="pagination-info">
+            {page + 1} / {totalPages}
+          </span>
+          <button
+            className="pagination-button"
+            onClick={() => setPage((p) => p + 1)}
+            disabled={page === totalPages - 1}
+          >
+            Next →
+          </button>
+        </div>
+      )}
     </div>
   );
 }
