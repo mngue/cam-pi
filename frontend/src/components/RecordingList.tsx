@@ -34,12 +34,18 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [page, setPage] = useState(0);
 
+  const totalPages = Math.ceil(recordings.length / PAGE_SIZE);
+  const pageRecordings = recordings.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
   const fetchRecordings = useCallback(async () => {
     try {
       const res = await fetch(`${baseUrl}/recordings`);
       const data = await res.json();
       setRecordings(data);
-      setPage(0);
+      setPage((p) => {
+        const newTotalPages = Math.ceil(data.length / PAGE_SIZE);
+        return Math.min(p, Math.max(0, newTotalPages - 1));
+      });
     } catch (err) {
       console.error("Failed to fetch recordings:", err);
     } finally {
@@ -63,11 +69,16 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const selectAll = () => {
-    if (pageRecordings.every((r) => selected.has(r.id))) {
-      setSelected(new Set());
-    } else {
-      setSelected(new Set(pageRecordings.map((r) => r.id)));
-    }
+    const allPageSelected = pageRecordings.every((r) => selected.has(r.id));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        pageRecordings.forEach((r) => next.delete(r.id));
+      } else {
+        pageRecordings.forEach((r) => next.add(r.id));
+      }
+      return next;
+    });
   };
 
   const deleteSelected = async () => {
@@ -87,9 +98,6 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       setDeleting(false);
     }
   };
-
-  const totalPages = Math.ceil(recordings.length / PAGE_SIZE);
-  const pageRecordings = recordings.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   if (loading) {
     return <div className="recordings-loading">Loading recordings...</div>;
