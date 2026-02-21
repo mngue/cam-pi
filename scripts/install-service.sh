@@ -1,7 +1,9 @@
 #!/bin/bash
 set -e
 
-cd frontend
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+
+cd "$PROJECT_DIR/frontend"
 # skip build if passing skip-build env var
 if [[ -z "$SKIP_BUILD" ]]; then
   echo "Building frontend..."
@@ -9,9 +11,7 @@ if [[ -z "$SKIP_BUILD" ]]; then
 else
   echo "Skipping frontend build"
 fi
-cd ..
-
-PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$PROJECT_DIR"
 SERVICE_NAME="catcam"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 
@@ -27,7 +27,7 @@ User=$(whoami)
 WorkingDirectory=${PROJECT_DIR}
 Environment=SKIP_BUILD=1
 ${NTFY_TOPIC:+Environment=NTFY_TOPIC=${NTFY_TOPIC}}
-ExecStart=${PROJECT_DIR}/run.sh
+ExecStart=${PROJECT_DIR}/scripts/run.sh
 Restart=on-failure
 RestartSec=5
 
