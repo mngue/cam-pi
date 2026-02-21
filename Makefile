@@ -15,11 +15,9 @@ help:
 
 install: install-backend install-frontend
 
-install-backend: $(VENV)
-	$(PIP) install -r backend/requirements.txt
-
-$(VENV):
+install-backend:
 	python -m venv $(VENV) --system-site-packages
+	$(PIP) install -r backend/requirements.txt
 
 install-frontend:
 	cd frontend && npm install
