@@ -1,9 +1,12 @@
 import io
+import logging
 import signal
 import subprocess
 import threading
 import time
 from typing import Generator
+
+logger = logging.getLogger(__name__)
 
 import prctl
 from picamera2 import Picamera2
@@ -55,11 +58,22 @@ def _alsa_device_exists(device: str) -> bool:
         return False
 
 
+def _pick_resolution(picam2: Picamera2, target_height: int = 720) -> tuple[int, int]:
+    """Pick a resolution matching the sensor's native aspect ratio."""
+    props = picam2.camera_properties
+    native = props.get("PixelArraySize", (1280, 720))
+    aspect = native[0] / native[1]
+    width = int(round(target_height * aspect / 2) * 2)  # keep even
+    res = (width, target_height)
+    logger.info("Sensor %s, native %s, using %s", props.get("Model", "unknown"), native, res)
+    return res
+
+
 class Camera:
-    def __init__(self, resolution: tuple[int, int] = (1024, 768), framerate: int = 10):
-        self.resolution = resolution
+    def __init__(self, resolution: tuple[int, int] | None = None, framerate: int = 10):
         self.framerate = framerate
         self.picam2 = Picamera2()
+        self.resolution = resolution or _pick_resolution(self.picam2)
         self._lock = threading.Lock()
         self._frame: bytes | None = None
         self._running = False
