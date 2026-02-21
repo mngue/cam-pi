@@ -1,15 +1,17 @@
 VENV := backend/.venv
 PIP  := $(VENV)/bin/pip
 
-.PHONY: help install install-backend install-frontend run run-no-build service uninstall logs
+.PHONY: help install install-backend install-frontend run run-no-build run-camera service service-camera uninstall logs
 
 help:
 	@echo "  make install          Create venv and install all dependencies"
 	@echo "  make install-backend  Create venv and install Python packages"
 	@echo "  make install-frontend Install npm packages"
-	@echo "  make run              Build frontend and start server"
-	@echo "  make run-no-build     Start server without rebuilding frontend"
-	@echo "  make service          Install and start systemd service"
+	@echo "  make run              Build frontend and start hub server"
+	@echo "  make run-no-build     Start hub server without rebuilding frontend"
+	@echo "  make run-camera       Start camera-only server (no frontend)"
+	@echo "  make service          Install and start hub systemd service"
+	@echo "  make service-camera   Install and start camera-only systemd service"
 	@echo "  make uninstall        Remove systemd service"
 	@echo "  make logs             Tail service logs"
 
@@ -28,8 +30,14 @@ run:
 run-no-build:
 	SKIP_BUILD=1 ./scripts/run.sh
 
+run-camera:
+	./scripts/run-camera.sh
+
 service:
 	./scripts/install-service.sh
+
+service-camera:
+	CAMERA_ONLY=1 ./scripts/install-service.sh
 
 uninstall:
 	@SERVICE=catcam; \

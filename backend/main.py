@@ -4,6 +4,7 @@ import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
@@ -13,6 +14,8 @@ from fastapi.staticfiles import StaticFiles
 
 from camera import get_camera
 from state import get_state_machine
+
+CAMERAS_FILE = Path(__file__).parent / "cameras.json"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,10 +28,44 @@ logging.getLogger("picamera2").setLevel(logging.WARNING)
 logging.getLogger("libcamera").setLevel(logging.WARNING)
 
 
+def _load_cameras() -> list[dict]:
+    if CAMERAS_FILE.exists():
+        try:
+            return json.loads(CAMERAS_FILE.read_text())
+        except json.JSONDecodeError:
+            return []
+    return []
+
+
+async def _check_camera_health():
+    log = logging.getLogger(__name__)
+    cameras = _load_cameras()
+    if not cameras:
+        log.debug("No cameras.json found, running as single camera")
+        return
+
+    log.info("Checking health of %d configured camera(s)...", len(cameras))
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        for cam in cameras:
+            name = cam.get("name", cam.get("id", "unknown"))
+            url = cam.get("url", "")
+            if not url:
+                log.info("  %-20s (local)  OK", name)
+                continue
+            try:
+                resp = await client.get(f"{url}/status")
+                resp.raise_for_status()
+                data = resp.json()
+                log.info("  %-20s %s  OK  mode=%s", name, url, data.get("mode"))
+            except Exception as e:
+                log.warning("  %-20s %s  UNREACHABLE  %s", name, url, e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_camera()
     get_state_machine()
+    await _check_camera_health()
     yield
     get_state_machine().stop()
     get_camera().stop()
@@ -96,16 +133,11 @@ def get_status():
     }
 
 
-CAMERAS_FILE = Path(__file__).parent / "cameras.json"
-
-
 @app.get("/cameras")
 def list_cameras():
-    if CAMERAS_FILE.exists():
-        try:
-            return json.loads(CAMERAS_FILE.read_text())
-        except json.JSONDecodeError:
-            logging.getLogger(__name__).error("cameras.json is malformed, falling back to single camera")
+    cameras = _load_cameras()
+    if cameras:
+        return cameras
     hostname = socket.gethostname()
     return [{"id": hostname, "name": hostname, "url": ""}]
 

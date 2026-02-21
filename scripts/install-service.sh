@@ -3,31 +3,42 @@ set -e
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-cd "$PROJECT_DIR/frontend"
-# skip build if passing skip-build env var
-if [[ -z "$SKIP_BUILD" ]]; then
-  echo "Building frontend..."
-  npm run build
+if [[ -n "$CAMERA_ONLY" ]]; then
+  echo "Installing camera-only service (no frontend)..."
+  RUN_SCRIPT="${PROJECT_DIR}/scripts/run-camera.sh"
+  SERVICE_DESC="Cat Cam Camera"
+  EXTRA_ENV=""
 else
-  echo "Skipping frontend build"
+  cd "$PROJECT_DIR/frontend"
+  # skip build if passing skip-build env var
+  if [[ -z "$SKIP_BUILD" ]]; then
+    echo "Building frontend..."
+    npm run build
+  else
+    echo "Skipping frontend build"
+  fi
+  cd "$PROJECT_DIR"
+  RUN_SCRIPT="${PROJECT_DIR}/scripts/run.sh"
+  SERVICE_DESC="Cat Cam Hub"
+  EXTRA_ENV="Environment=SKIP_BUILD=1"
 fi
-cd "$PROJECT_DIR"
+
 SERVICE_NAME="catcam"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 
 echo "Creating systemd service..."
 sudo tee "$SERVICE_FILE" > /dev/null <<EOF
 [Unit]
-Description=Cat Cam Security Camera
+Description=${SERVICE_DESC}
 After=network.target
 
 [Service]
 Type=simple
 User=$(whoami)
 WorkingDirectory=${PROJECT_DIR}
-Environment=SKIP_BUILD=1
+${EXTRA_ENV}
 ${NTFY_TOPIC:+Environment=NTFY_TOPIC=${NTFY_TOPIC}}
-ExecStart=${PROJECT_DIR}/scripts/run.sh
+ExecStart=${RUN_SCRIPT}
 Restart=on-failure
 RestartSec=5
 
