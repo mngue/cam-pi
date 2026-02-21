@@ -43,6 +43,18 @@ class AlsaFfmpegOutput(FfmpegOutput):
         self.recording = True
 
 
+def _alsa_device_exists(device: str) -> bool:
+    """Check if an ALSA device (e.g. 'hw:3,0') is available."""
+    try:
+        result = subprocess.run(
+            ['arecord', '-D', device, '--duration=0', '--quiet'],
+            capture_output=True, timeout=2,
+        )
+        return result.returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+
+
 class Camera:
     def __init__(self, resolution: tuple[int, int] = (1024, 768), framerate: int = 10):
         self.resolution = resolution
@@ -106,7 +118,11 @@ class Camera:
     def record_video(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
         encoder = H264Encoder()
-        output = AlsaFfmpegOutput(filepath, audio=True, audio_device="hw:3,0")
+        audio_device = "hw:3,0"
+        if _alsa_device_exists(audio_device):
+            output = AlsaFfmpegOutput(filepath, audio=True, audio_device=audio_device)
+        else:
+            output = FfmpegOutput(filepath)
         self.picam2.start_encoder(encoder, output)
         time.sleep(duration)
         self.picam2.stop_encoder()
