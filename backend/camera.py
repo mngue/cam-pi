@@ -58,33 +58,58 @@ def _alsa_device_exists(device: str) -> bool:
         return False
 
 
-def _pick_resolution(picam2: Picamera2, target_height: int = 720) -> tuple[int, int]:
-    """Pick a resolution matching the sensor's native aspect ratio."""
+def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
+    """Pick the smallest sensor mode that uses the full sensor (no crop)."""
+    native = picam2.camera_properties.get("PixelArraySize", None)
+    if not native:
+        return None
+    full_area = native[0] * native[1]
+    # Filter to modes whose crop covers the full sensor
+    full_modes = [
+        m for m in picam2.sensor_modes
+        if m["crop_limits"][2] * m["crop_limits"][3] >= full_area
+    ]
+    if not full_modes:
+        return None
+    # Pick smallest full-sensor mode (best perf without cropping)
+    return min(full_modes, key=lambda m: m["size"][0] * m["size"][1])
+
+
+def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tuple[int, int]:
+    """Half the sensor mode resolution for output — full FOV, low bandwidth."""
     props = picam2.camera_properties
-    native = props.get("PixelArraySize", (1280, 720))
-    aspect = native[0] / native[1]
-    width = int(round(target_height * aspect / 2) * 2)  # keep even
-    res = (width, target_height)
-    logger.info("Sensor %s, native %s, using %s", props.get("Model", "unknown"), native, res)
-    return res
+    if sensor_mode:
+        sw, sh = sensor_mode["size"]
+    else:
+        sw, sh = props.get("PixelArraySize", (1280, 720))
+    # Halve and keep even
+    w = int(sw / 2 / 2) * 2
+    h = int(sh / 2 / 2) * 2
+    logger.info("Sensor %s, mode %sx%s, output %sx%s", props.get("Model", "unknown"), sw, sh, w, h)
+    return (w, h)
 
 
 class Camera:
     def __init__(self, resolution: tuple[int, int] | None = None, framerate: int = 10):
         self.framerate = framerate
         self.picam2 = Picamera2()
-        self.resolution = resolution or _pick_resolution(self.picam2)
+        self._sensor_mode = _pick_sensor_mode(self.picam2)
+        self.resolution = resolution or _pick_resolution(self.picam2, self._sensor_mode)
         self._lock = threading.Lock()
         self._frame: bytes | None = None
         self._running = False
         self._configure()
 
     def _configure(self):
-        config = self.picam2.create_video_configuration(
-            main={"size": self.resolution, "format": "RGB888"},
-            controls={"FrameRate": self.framerate},
-            buffer_count=2,
-        )
+        kwargs = {
+            "main": {"size": self.resolution, "format": "RGB888"},
+            "controls": {"FrameRate": self.framerate},
+            "buffer_count": 2,
+        }
+        if self._sensor_mode:
+            kwargs["sensor"] = {"output_size": self._sensor_mode["size"]}
+            logger.info("Forcing sensor mode %s", self._sensor_mode["size"])
+        config = self.picam2.create_video_configuration(**kwargs)
         self.picam2.configure(config)
 
     def start(self):
