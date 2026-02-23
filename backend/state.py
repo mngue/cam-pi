@@ -50,6 +50,8 @@ class CameraStateMachine:
         self._motion_detector = MotionDetector()
         self._monitor_thread: threading.Thread | None = None
         self._running = False
+        self._last_notification_time = 0.0
+        self._notification_cooldown = 300.0  # seconds between notifications
 
     @property
     def state(self) -> CameraState:
@@ -179,6 +181,11 @@ class CameraStateMachine:
     def _notify(self, message: str):
         if not self.ntfy_topic:
             return
+        now = time.time()
+        if now - self._last_notification_time < self._notification_cooldown:
+            logger.debug("Notification suppressed (cooldown): %s", message)
+            return
+        self._last_notification_time = now
         try:
             logger.debug("Sending notification: %s", message)
             req = urllib.request.Request(

@@ -47,13 +47,27 @@ class AlsaFfmpegOutput(FfmpegOutput):
 
 
 def _alsa_device_exists(device: str) -> bool:
-    """Check if an ALSA device (e.g. 'hw:3,0') is available."""
+    """Check if an ALSA device (e.g. 'hw:3,0') is available.
+
+    Uses 'arecord -l' to list devices rather than opening the device,
+    since some hardware (e.g. Yeti mic) rejects default format probes.
+    """
+    # hw:CARD,DEV — extract card and device numbers
+    try:
+        parts = device.split(':')[1].split(',')
+        card, dev = int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        return False
     try:
         result = subprocess.run(
-            ['arecord', '-D', device, '--duration=0', '--quiet'],
-            capture_output=True, timeout=2,
+            ['arecord', '-l'],
+            capture_output=True, text=True, timeout=2,
         )
-        return result.returncode == 0
+        # Lines look like: "card 3: Microphone [...], device 0: ..."
+        for line in result.stdout.splitlines():
+            if line.startswith(f'card {card}:') and f'device {dev}:' in line:
+                return True
+        return False
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
 
