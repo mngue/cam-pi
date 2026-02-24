@@ -1,5 +1,4 @@
 import logging
-import os
 import shutil
 import threading
 import time
@@ -12,6 +11,7 @@ import psutil
 
 from camera import get_camera
 from motion import MotionDetector
+from settings import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -23,24 +23,12 @@ class CameraState(Enum):
 
 
 class CameraStateMachine:
-    def __init__(
-        self,
-        recordings_dir: str = "recordings",
-        recording_duration: float = 30.0,
-        presence_timeout: float = 5.0,
-        streaming_timeout: float = 30.0,
-        ntfy_topic: str | None = os.environ.get("NTFY_TOPIC"),
-        retention_days: int = 30,
-    ):
+    def __init__(self, recordings_dir: str = "recordings"):
         self.recordings_dir = Path(recordings_dir)
         self.recordings_dir.mkdir(exist_ok=True)
 
-        self.recording_duration = recording_duration
-        self.presence_timeout = presence_timeout
-        self.streaming_timeout = streaming_timeout
-        logger.debug("Using ntfy topic: %s", ntfy_topic)
-        self.ntfy_topic = ntfy_topic
-        self.retention_days = retention_days
+        self.presence_timeout = 5.0
+        self.streaming_timeout = 30.0
 
         self._state = CameraState.MONITORING
         self._viewer_count = 0
@@ -51,7 +39,6 @@ class CameraStateMachine:
         self._monitor_thread: threading.Thread | None = None
         self._running = False
         self._last_notification_time = 0.0
-        self._notification_cooldown = 300.0  # seconds between notifications
 
     @property
     def state(self) -> CameraState:
@@ -158,6 +145,11 @@ class CameraStateMachine:
                         self._set_state(CameraState.STREAMING)
                     continue
 
+                settings = get_settings()
+                if not settings.motion_detection_enabled:
+                    time.sleep(2)
+                    continue
+
                 # Start camera, capture two frames, then stop
                 # to free GPU/CMA memory during sleep
                 camera.start()
@@ -166,7 +158,11 @@ class CameraStateMachine:
                 frame_b = camera.capture_frame()
                 camera.stop()
 
-                if self._motion_detector.detect(frame_a, frame_b):
+                if self._motion_detector.detect(
+                    frame_a, frame_b,
+                    settings.motion_threshold,
+                    settings.motion_min_area,
+                ):
                     with self._lock:
                         self._set_state(CameraState.RECORDING)
                     logger.info("Motion detected, starting recording")
@@ -179,17 +175,18 @@ class CameraStateMachine:
                 time.sleep(0.1)
 
     def _notify(self, message: str):
-        if not self.ntfy_topic:
+        settings = get_settings()
+        if not settings.notifications_enabled or not settings.ntfy_topic:
             return
         now = time.time()
-        if now - self._last_notification_time < self._notification_cooldown:
+        if now - self._last_notification_time < settings.notification_cooldown:
             logger.debug("Notification suppressed (cooldown): %s", message)
             return
         self._last_notification_time = now
         try:
             logger.debug("Sending notification: %s", message)
             req = urllib.request.Request(
-                f"https://ntfy.sh/{self.ntfy_topic}",
+                f"https://ntfy.sh/{settings.ntfy_topic}",
                 data=message.encode(),
                 headers={"Title": "Cat Cam"},
             )
@@ -209,7 +206,7 @@ class CameraStateMachine:
 
         camera = get_camera()
         camera.start()
-        camera.record_video(str(filepath), self.recording_duration)
+        camera.record_video(str(filepath), get_settings().recording_duration)
         camera.stop()
         self._free_disk_space()
 
@@ -226,13 +223,14 @@ class CameraStateMachine:
         recordings = sorted(self.recordings_dir.glob("*.mp4"))
 
         # Age-based cleanup
-        if self.retention_days > 0:
+        settings = get_settings()
+        if settings.retention_days > 0:
             now = datetime.now()
             for recording in list(recordings):
                 try:
                     dt = datetime.strptime(recording.stem, "%Y-%m-%d_%H-%M-%S")
-                    if (now - dt).days > self.retention_days:
-                        logger.info("Retention: deleting %s (older than %d days)", recording.name, self.retention_days)
+                    if (now - dt).days > settings.retention_days:
+                        logger.info("Retention: deleting %s (older than %d days)", recording.name, settings.retention_days)
                         recording.unlink()
                         thumb = recording.with_suffix(".jpg")
                         if thumb.exists():
