@@ -255,7 +255,7 @@ class CameraStateMachine:
             if thumb.exists():
                 thumb.unlink()
 
-    def get_recordings(self) -> list[dict]:
+    def get_recordings(self, limit: int = 0, before: str | None = None) -> list[dict]:
         recordings = []
         for f in sorted(self.recordings_dir.glob("*.mp4"), reverse=True):
             stat = f.stat()
@@ -273,6 +273,12 @@ class CameraStateMachine:
                     "has_thumbnail": f.with_suffix(".jpg").exists(),
                 }
             )
+
+        if before:
+            recordings = [r for r in recordings if r["timestamp"] < before]
+
+        if limit > 0:
+            return recordings[: limit + 1]  # extra item to determine has_more
         return recordings
 
 

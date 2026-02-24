@@ -144,8 +144,12 @@ def list_cameras():
 
 
 @app.get("/recordings")
-def list_recordings():
-    return get_state_machine().get_recordings()
+def list_recordings(limit: int = 20, before: str | None = None):
+    sm = get_state_machine()
+    results = sm.get_recordings(limit=limit, before=before)
+    has_more = len(results) > limit
+    recordings = results[:limit]
+    return {"recordings": recordings, "has_more": has_more}
 
 
 @app.delete("/recordings")
