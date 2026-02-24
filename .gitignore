@@ -9,3 +9,4 @@ dist/
 mise.toml
 .mise/
 backend/cameras.json
+backend/settings.json
