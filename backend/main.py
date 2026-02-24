@@ -1,5 +1,8 @@
+import base64
 import json
 import logging
+import os
+import secrets
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,8 +12,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 
+from fastapi.requests import Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from camera import get_camera
 from settings import get_settings
@@ -72,8 +77,32 @@ async def lifespan(app: FastAPI):
     get_camera().stop()
 
 
+_AUTH_USER = os.environ.get("CAMERA_USER", "admin")
+_AUTH_PASS = os.environ.get("CAMERA_PASS", "")
+
+
+class BasicAuthMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        if not _AUTH_PASS:
+            return await call_next(request)
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode()
+                user, _, password = decoded.partition(":")
+                if secrets.compare_digest(user, _AUTH_USER) and secrets.compare_digest(password, _AUTH_PASS):
+                    return await call_next(request)
+            except Exception:
+                pass
+        return Response(
+            status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="Cat Cam"'},
+        )
+
+
 app = FastAPI(title="Cat Cam", lifespan=lifespan)
 
+app.add_middleware(BasicAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
