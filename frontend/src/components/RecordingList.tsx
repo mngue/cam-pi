@@ -199,7 +199,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           <input
             type="datetime-local"
             value={filterFrom}
-            onChange={(e) => applyFilter(e.target.value, filterTo)}
+            onChange={(e) => setFilterFrom(e.target.value)}
+            onBlur={(e) => applyFilter(e.target.value, filterTo)}
           />
         </label>
         <label>
@@ -207,7 +208,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           <input
             type="datetime-local"
             value={filterTo}
-            onChange={(e) => applyFilter(filterFrom, e.target.value)}
+            onChange={(e) => setFilterTo(e.target.value)}
+            onBlur={(e) => applyFilter(filterFrom, e.target.value)}
           />
         </label>
         {(filterFrom || filterTo) && (
