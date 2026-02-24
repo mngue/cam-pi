@@ -66,12 +66,16 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       const res = await fetch(`${baseUrl}/recordings?${params}`);
       const data = await res.json();
 
+      // Handle both new format {recordings, has_more} and legacy bare array
+      const items: Recording[] = Array.isArray(data) ? data : data.recordings;
+      const more = Array.isArray(data) ? false : data.has_more;
+
       if (isLoadMore) {
-        setRecordings((prev) => [...prev, ...data.recordings]);
+        setRecordings((prev) => [...prev, ...items]);
       } else {
-        setRecordings(data.recordings);
+        setRecordings(items);
       }
-      setHasMore(data.has_more);
+      setHasMore(more);
     } catch (err) {
       console.error("Failed to fetch recordings:", err);
     } finally {
