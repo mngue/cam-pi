@@ -9,10 +9,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from camera import get_camera
+from settings import get_settings
 from state import get_state_machine
 
 CAMERAS_FILE = Path(__file__).parent / "cameras.json"
@@ -182,6 +183,19 @@ def get_recording(recording_id: str):
         media_type="video/mp4",
         filename=filepath.name,
     )
+
+
+@app.get("/settings")
+def read_settings():
+    return get_settings().to_dict()
+
+
+@app.patch("/settings")
+def update_settings(data: dict):
+    errors = get_settings().update(data)
+    if errors:
+        return JSONResponse(status_code=422, content={"errors": errors})
+    return get_settings().to_dict()
 
 
 # Serve frontend static files

@@ -10,6 +10,7 @@ export default defineConfig({
       "/recordings": "http://localhost:8000",
       "/snapshot": "http://localhost:8000",
       "/cameras": "http://localhost:8000",
+      "/settings": "http://localhost:8000",
     },
   },
 });
