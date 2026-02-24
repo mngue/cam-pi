@@ -39,7 +39,6 @@ function App() {
     <div className="app">
       <header>
         <h1>Cat Cam</h1>
-        <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
         {cameras.length > 1 && (
           <nav className="camera-tabs">
             {cameras.map((cam) => (
@@ -56,6 +55,7 @@ function App() {
             ))}
           </nav>
         )}
+        <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
       </header>
       <main>
         {activeCamera && (
