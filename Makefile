@@ -1,7 +1,7 @@
 VENV := backend/.venv
 PIP  := $(VENV)/bin/pip
 
-.PHONY: help install install-backend install-frontend run run-no-build run-camera service service-camera uninstall logs
+.PHONY: help install install-backend install-frontend run run-no-build run-camera dev-backend dev-frontend service service-camera uninstall logs
 
 help:
 	@echo "  make install          Create venv and install all dependencies"
@@ -13,6 +13,8 @@ help:
 	@echo "  make service          Install and start hub systemd service"
 	@echo "  make service-camera   Install and start camera-only systemd service"
 	@echo "  make uninstall        Remove systemd service"
+	@echo "  make dev-backend      Start backend server in development mode"
+	@echo "  make dev-frontend     Start frontend server in development mode"
 	@echo "  make logs             Tail service logs"
 
 install: install-backend install-frontend
@@ -32,6 +34,12 @@ run-no-build:
 
 run-camera:
 	./scripts/run-camera.sh
+
+dev-backend:
+	cd backend && .venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+dev-frontend:
+	cd frontend && npm run dev
 
 service:
 	./scripts/install-service.sh
