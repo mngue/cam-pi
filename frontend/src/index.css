@@ -384,6 +384,69 @@ header h1 {
   display: block;
 }
 
+.recordings-filter {
+  margin-bottom: 1rem;
+}
+
+.filter-presets {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.filter-preset {
+  background: #333;
+  color: #ccc;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.filter-preset:hover {
+  background: #444;
+}
+
+.filter-range {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.filter-range label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: #aaa;
+}
+
+.filter-range input[type="datetime-local"] {
+  background: #222;
+  color: #ddd;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 4px 6px;
+  font-size: 0.8rem;
+}
+
+.filter-clear {
+  background: #555;
+  color: #ddd;
+  border: 1px solid #777;
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.filter-clear:hover {
+  background: #666;
+}
+
 /* Settings Modal */
 .settings-modal {
   width: 100%;

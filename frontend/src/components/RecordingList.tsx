@@ -25,6 +25,11 @@ function formatTimeAgo(timestamp: string): string {
   return `${Math.floor(diffHours / 24)}d ago`;
 }
 
+function toDatetimeLocal(date: Date): string {
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,6 +37,12 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [filterFrom, setFilterFrom] = useState("");
+  const [filterTo, setFilterTo] = useState("");
+  const filterFromRef = useRef("");
+  const filterToRef = useRef("");
+  filterFromRef.current = filterFrom;
+  filterToRef.current = filterTo;
   const sentinelRef = useRef<HTMLDivElement>(null);
   const recordingsRef = useRef<Recording[]>([]);
   recordingsRef.current = recordings;
@@ -42,7 +53,16 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
     try {
       const params = new URLSearchParams({ limit: "20" });
-      if (before) params.set("before", before);
+      // Scroll cursor vs filter "to" — scroll cursor takes priority for load-more
+      const fromVal = filterFromRef.current;
+      const toVal = filterToRef.current;
+      if (before) {
+        params.set("before", before);
+      } else if (toVal) {
+        params.set("before", toVal.replace("T", " "));
+      }
+      if (fromVal) params.set("after", fromVal.replace("T", " "));
+
       const res = await fetch(`${baseUrl}/recordings?${params}`);
       const data = await res.json();
 
@@ -126,11 +146,87 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     }
   };
 
+  const applyFilter = useCallback((from: string, to: string) => {
+    setFilterFrom(from);
+    setFilterTo(to);
+    setRecordings([]);
+    setLoading(true);
+    setTimeout(() => fetchRecordings(), 0);
+  }, [fetchRecordings]);
+
+  const clearFilter = () => applyFilter("", "");
+
+  const presetToday = () => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    applyFilter(toDatetimeLocal(start), "");
+  };
+
+  const presetYesterday = () => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    applyFilter(toDatetimeLocal(start), toDatetimeLocal(end));
+  };
+
+  const presetLast7Days = () => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+    applyFilter(toDatetimeLocal(start), "");
+  };
+
+  const presetLast30Days = () => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+    applyFilter(toDatetimeLocal(start), "");
+  };
+
+  const filterBar = (
+    <div className="recordings-filter">
+      <div className="filter-presets">
+        <button className="filter-preset" onClick={presetToday}>Today</button>
+        <button className="filter-preset" onClick={presetYesterday}>Yesterday</button>
+        <button className="filter-preset" onClick={presetLast7Days}>Last 7d</button>
+        <button className="filter-preset" onClick={presetLast30Days}>Last 30d</button>
+      </div>
+      <div className="filter-range">
+        <label>
+          From
+          <input
+            type="datetime-local"
+            value={filterFrom}
+            onChange={(e) => applyFilter(e.target.value, filterTo)}
+          />
+        </label>
+        <label>
+          To
+          <input
+            type="datetime-local"
+            value={filterTo}
+            onChange={(e) => applyFilter(filterFrom, e.target.value)}
+          />
+        </label>
+        {(filterFrom || filterTo) && (
+          <button className="filter-clear" onClick={clearFilter}>Clear</button>
+        )}
+      </div>
+    </div>
+  );
+
   if (loading) {
     return <div className="recordings-loading">Loading recordings...</div>;
   }
 
-  if (recordings.length === 0) {
+  if (recordings.length === 0 && !loading) {
+    if (filterFrom || filterTo) {
+      return (
+        <div className="recordings">
+          <div className="recordings-header"><h2>Recordings</h2></div>
+          {filterBar}
+          <div className="recordings-empty">No recordings match this filter.</div>
+        </div>
+      );
+    }
     return (
       <div className="recordings-empty">
         No recordings yet. Motion-triggered recordings will appear here.
@@ -151,6 +247,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           </div>
         )}
       </div>
+      {filterBar}
       {recordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
           {recordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
