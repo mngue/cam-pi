@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
+import SettingsModal from "./components/SettingsModal";
 import { Camera, Recording } from "./types";
 
 function App() {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [streamTimeout, setStreamTimeout] = useState(() => {
+    const stored = localStorage.getItem("stream_timeout");
+    return stored ? parseInt(stored, 10) : 60;
+  });
 
   useEffect(() => {
     fetch("/cameras")
@@ -33,6 +39,7 @@ function App() {
     <div className="app">
       <header>
         <h1>Cat Cam</h1>
+        <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
         {cameras.length > 1 && (
           <nav className="camera-tabs">
             {cameras.map((cam) => (
@@ -57,6 +64,7 @@ function App() {
               key={activeCamera.id}
               active={!selectedRecording}
               baseUrl={baseUrl}
+              streamTimeout={streamTimeout}
             />
             <RecordingList
               key={`rec-${activeCamera.id}`}
@@ -80,6 +88,17 @@ function App() {
               />
             </div>
           </div>
+        )}
+        {showSettings && (
+          <SettingsModal
+            baseUrl={baseUrl}
+            onClose={() => setShowSettings(false)}
+            streamTimeout={streamTimeout}
+            onStreamTimeoutChange={(val) => {
+              setStreamTimeout(val);
+              localStorage.setItem("stream_timeout", String(val));
+            }}
+          />
         )}
       </main>
     </div>

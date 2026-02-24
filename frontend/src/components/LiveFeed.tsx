@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const STREAM_TIMEOUT_MS = 60_000;
-
 interface Status {
   mode: string;
   viewer_count: number;
@@ -11,9 +9,11 @@ interface Status {
 interface LiveFeedProps {
   active?: boolean;
   baseUrl?: string;
+  streamTimeout?: number;
 }
 
-function LiveFeed({ active = true, baseUrl = "" }: LiveFeedProps) {
+function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps) {
+  const STREAM_TIMEOUT_MS = (streamTimeout ?? 60) * 1000;
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(true);
