@@ -54,13 +54,16 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
     }
   }, [active, stopStream]);
 
-  // Notify backend on page close/navigate
+  // Notify backend on page close/navigate and on unmount (camera switch)
   useEffect(() => {
     const handleUnload = () => {
       navigator.sendBeacon(`${baseUrl}/stream/stop`);
     };
     window.addEventListener("beforeunload", handleUnload);
-    return () => window.removeEventListener("beforeunload", handleUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleUnload);
+      navigator.sendBeacon(`${baseUrl}/stream/stop`);
+    };
   }, [baseUrl]);
 
   useEffect(() => {
