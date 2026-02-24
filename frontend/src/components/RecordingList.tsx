@@ -33,6 +33,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const recordingsRef = useRef<Recording[]>([]);
+  recordingsRef.current = recordings;
 
   const fetchRecordings = useCallback(async (before?: string) => {
     const isLoadMore = !!before;
@@ -71,7 +73,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting && hasMore && !loadingMore) {
-          const lastRec = recordings[recordings.length - 1];
+          const lastRec = recordingsRef.current[recordingsRef.current.length - 1];
           if (lastRec) {
             fetchRecordings(lastRec.timestamp);
           }
@@ -82,7 +84,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, loadingMore, recordings, fetchRecordings]);
+  }, [hasMore, loadingMore, fetchRecordings]);
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
