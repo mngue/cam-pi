@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Recording } from "../types";
 
 interface Props {
   onSelect: (recording: Recording) => void;
   baseUrl?: string;
 }
-
-const PAGE_SIZE = 20;
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -30,34 +28,61 @@ function formatTimeAgo(timestamp: string): string {
 function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
-  const [page, setPage] = useState(0);
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
-  const totalPages = Math.ceil(recordings.length / PAGE_SIZE);
-  const pageRecordings = recordings.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const fetchRecordings = useCallback(async (before?: string) => {
+    const isLoadMore = !!before;
+    if (isLoadMore) setLoadingMore(true);
 
-  const fetchRecordings = useCallback(async () => {
     try {
-      const res = await fetch(`${baseUrl}/recordings`);
+      const params = new URLSearchParams({ limit: "20" });
+      if (before) params.set("before", before);
+      const res = await fetch(`${baseUrl}/recordings?${params}`);
       const data = await res.json();
-      setRecordings(data);
-      setPage((p) => {
-        const newTotalPages = Math.ceil(data.length / PAGE_SIZE);
-        return Math.min(p, Math.max(0, newTotalPages - 1));
-      });
+
+      if (isLoadMore) {
+        setRecordings((prev) => [...prev, ...data.recordings]);
+      } else {
+        setRecordings(data.recordings);
+      }
+      setHasMore(data.has_more);
     } catch (err) {
       console.error("Failed to fetch recordings:", err);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }, [baseUrl]);
 
   useEffect(() => {
     fetchRecordings();
-    const interval = setInterval(fetchRecordings, 30000);
+    const interval = setInterval(() => fetchRecordings(), 30000);
     return () => clearInterval(interval);
   }, [fetchRecordings]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && hasMore && !loadingMore) {
+          const lastRec = recordings[recordings.length - 1];
+          if (lastRec) {
+            fetchRecordings(lastRec.timestamp);
+          }
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loadingMore, recordings, fetchRecordings]);
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -69,13 +94,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const selectAll = () => {
-    const allPageSelected = pageRecordings.every((r) => selected.has(r.id));
+    const allSelected = recordings.every((r) => selected.has(r.id));
     setSelected((prev) => {
       const next = new Set(prev);
-      if (allPageSelected) {
-        pageRecordings.forEach((r) => next.delete(r.id));
+      if (allSelected) {
+        recordings.forEach((r) => next.delete(r.id));
       } else {
-        pageRecordings.forEach((r) => next.add(r.id));
+        recordings.forEach((r) => next.add(r.id));
       }
       return next;
     });
@@ -124,13 +149,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           </div>
         )}
       </div>
-      {pageRecordings.length > 1 && (
+      {recordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
-          {pageRecordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
+          {recordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
         </button>
       )}
       <ul className="recording-list">
-        {pageRecordings.map((rec) => (
+        {recordings.map((rec) => (
           <li key={rec.id} className={`recording-item ${selected.has(rec.id) ? "selected" : ""}`}>
             <label className="recording-checkbox" onClick={(e) => e.stopPropagation()}>
               <input
@@ -160,27 +185,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           </li>
         ))}
       </ul>
-      {totalPages > 1 && (
-        <div className="pagination">
-          <button
-            className="pagination-button"
-            onClick={() => setPage((p) => p - 1)}
-            disabled={page === 0}
-          >
-            ← Prev
-          </button>
-          <span className="pagination-info">
-            {page + 1} / {totalPages}
-          </span>
-          <button
-            className="pagination-button"
-            onClick={() => setPage((p) => p + 1)}
-            disabled={page === totalPages - 1}
-          >
-            Next →
-          </button>
-        </div>
-      )}
+      {loadingMore && <div className="recordings-loading">Loading more...</div>}
+      <div ref={sentinelRef} style={{ height: 1 }} />
     </div>
   );
 }
