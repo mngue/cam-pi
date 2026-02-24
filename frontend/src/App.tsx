@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
@@ -33,6 +33,23 @@ function App() {
     setSelectedRecording({ ...rec, camera_id: activeCamera?.id });
   };
 
+  useLayoutEffect(() => {
+    if (selectedRecording) {
+      const scrollY = window.scrollY;
+      document.body.style.position = "fixed";
+      document.body.style.top = `-${scrollY}px`;
+      document.body.style.left = "0";
+      document.body.style.right = "0";
+      return () => {
+        document.body.style.position = "";
+        document.body.style.top = "";
+        document.body.style.left = "";
+        document.body.style.right = "";
+        window.scrollTo(0, scrollY);
+      };
+    }
+  }, [selectedRecording]);
+
   const baseUrl = activeCamera?.url ?? "";
 
   return (
@@ -59,19 +76,23 @@ function App() {
       </header>
       <main>
         {activeCamera && (
-          <>
-            <LiveFeed
-              key={activeCamera.id}
-              active={!selectedRecording}
-              baseUrl={baseUrl}
-              streamTimeout={streamTimeout}
-            />
-            <RecordingList
-              key={`rec-${activeCamera.id}`}
-              onSelect={handleSelectRecording}
-              baseUrl={baseUrl}
-            />
-          </>
+          <div className="main-layout">
+            <div className="main-feed">
+              <LiveFeed
+                key={activeCamera.id}
+                active={!selectedRecording}
+                baseUrl={baseUrl}
+                streamTimeout={streamTimeout}
+              />
+            </div>
+            <div className="main-recordings">
+              <RecordingList
+                key={`rec-${activeCamera.id}`}
+                onSelect={handleSelectRecording}
+                baseUrl={baseUrl}
+              />
+            </div>
+          </div>
         )}
         {selectedRecording && (
           <div className="modal-overlay" onClick={() => setSelectedRecording(null)}>

@@ -36,9 +36,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
+  const [showFilterModal, setShowFilterModal] = useState(false);
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
   const filterFromRef = useRef("");
   const filterToRef = useRef("");
   filterFromRef.current = filterFrom;
@@ -47,13 +51,11 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const recordingsRef = useRef<Recording[]>([]);
   recordingsRef.current = recordings;
 
-  const fetchRecordings = useCallback(async (before?: string) => {
-    const isLoadMore = !!before;
-    if (isLoadMore) setLoadingMore(true);
+  const fetchRecordings = useCallback(async (mode: "initial" | "more" | "poll" = "initial", before?: string) => {
+    if (mode === "more") setLoadingMore(true);
 
     try {
       const params = new URLSearchParams({ limit: "20" });
-      // Scroll cursor vs filter "to" — scroll cursor takes priority for load-more
       const fromVal = filterFromRef.current;
       const toVal = filterToRef.current;
       if (before) {
@@ -65,17 +67,24 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
       const res = await fetch(`${baseUrl}/recordings?${params}`);
       const data = await res.json();
+      const items: Recording[] = data.recordings;
+      const more: boolean = data.has_more;
 
-      // Handle both new format {recordings, has_more} and legacy bare array
-      const items: Recording[] = Array.isArray(data) ? data : data.recordings;
-      const more = Array.isArray(data) ? false : data.has_more;
-
-      if (isLoadMore) {
+      if (mode === "more") {
         setRecordings((prev) => [...prev, ...items]);
+        setHasMore(more);
+      } else if (mode === "poll") {
+        // Prepend any new recordings without replacing existing ones
+        setRecordings((prev) => {
+          if (prev.length === 0) return items;
+          const existingIds = new Set(prev.map((r) => r.id));
+          const newItems = items.filter((r) => !existingIds.has(r.id));
+          return newItems.length > 0 ? [...newItems, ...prev] : prev;
+        });
       } else {
         setRecordings(items);
+        setHasMore(more);
       }
-      setHasMore(more);
     } catch (err) {
       console.error("Failed to fetch recordings:", err);
     } finally {
@@ -85,8 +94,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   }, [baseUrl]);
 
   useEffect(() => {
-    fetchRecordings();
-    const interval = setInterval(() => fetchRecordings(), 30000);
+    fetchRecordings("initial");
+    const interval = setInterval(() => fetchRecordings("poll"), 30000);
     return () => clearInterval(interval);
   }, [fetchRecordings]);
 
@@ -99,7 +108,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         if (entries[0].isIntersecting && hasMore && !loadingMore) {
           const lastRec = recordingsRef.current[recordingsRef.current.length - 1];
           if (lastRec) {
-            fetchRecordings(lastRec.timestamp);
+            fetchRecordings("more", lastRec.timestamp);
           }
         }
       },
@@ -132,6 +141,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     });
   };
 
+  const toggleEditing = () => {
+    if (editing) {
+      setSelected(new Set());
+    }
+    setEditing((prev) => !prev);
+  };
+
   const deleteSelected = async () => {
     if (selected.size === 0) return;
     setDeleting(true);
@@ -142,7 +158,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         body: JSON.stringify(Array.from(selected)),
       });
       setSelected(new Set());
-      await fetchRecordings();
+      setEditing(false);
+      await fetchRecordings("initial");
     } catch (err) {
       console.error("Failed to delete recordings:", err);
     } finally {
@@ -151,72 +168,119 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const applyFilter = useCallback((from: string, to: string) => {
+    filterFromRef.current = from;
+    filterToRef.current = to;
     setFilterFrom(from);
     setFilterTo(to);
     setRecordings([]);
+    setHasMore(false);
     setLoading(true);
-    setTimeout(() => fetchRecordings(), 0);
+    setTimeout(() => fetchRecordings("initial"), 0);
   }, [fetchRecordings]);
 
-  const clearFilter = () => applyFilter("", "");
+  const clearFilter = () => {
+    applyFilter("", "");
+    setShowFilterModal(false);
+  };
+
+  const hasFilter = !!(filterFrom || filterTo);
+
+  const openFilterModal = () => {
+    setDraftFrom(filterFrom);
+    setDraftTo(filterTo);
+    setShowFilterModal(true);
+  };
+
+  const applyPreset = (from: string, to: string) => {
+    applyFilter(from, to);
+    setShowFilterModal(false);
+  };
 
   const presetToday = () => {
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    applyFilter(toDatetimeLocal(start), "");
+    applyPreset(toDatetimeLocal(start), "");
   };
 
   const presetYesterday = () => {
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
     const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    applyFilter(toDatetimeLocal(start), toDatetimeLocal(end));
+    applyPreset(toDatetimeLocal(start), toDatetimeLocal(end));
   };
 
   const presetLast7Days = () => {
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-    applyFilter(toDatetimeLocal(start), "");
+    applyPreset(toDatetimeLocal(start), "");
   };
 
   const presetLast30Days = () => {
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
-    applyFilter(toDatetimeLocal(start), "");
+    applyPreset(toDatetimeLocal(start), "");
   };
 
-  const filterBar = (
-    <div className="recordings-filter">
-      <div className="filter-presets">
-        <button className="filter-preset" onClick={presetToday}>Today</button>
-        <button className="filter-preset" onClick={presetYesterday}>Yesterday</button>
-        <button className="filter-preset" onClick={presetLast7Days}>Last 7d</button>
-        <button className="filter-preset" onClick={presetLast30Days}>Last 30d</button>
-      </div>
-      <div className="filter-range">
-        <label>
-          From
-          <input
-            type="datetime-local"
-            value={filterFrom}
-            onChange={(e) => setFilterFrom(e.target.value)}
-            onBlur={(e) => applyFilter(e.target.value, filterTo)}
-          />
-        </label>
-        <label>
-          To
-          <input
-            type="datetime-local"
-            value={filterTo}
-            onChange={(e) => setFilterTo(e.target.value)}
-            onBlur={(e) => applyFilter(filterFrom, e.target.value)}
-          />
-        </label>
-        {(filterFrom || filterTo) && (
-          <button className="filter-clear" onClick={clearFilter}>Clear</button>
-        )}
+  const saveCustomRange = () => {
+    applyFilter(draftFrom, draftTo);
+    setShowFilterModal(false);
+  };
+
+  const filterModal = showFilterModal ? (
+    <div className="modal-overlay" onClick={() => setShowFilterModal(false)}>
+      <div className="modal filter-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>Filter Recordings</h3>
+          <button onClick={() => setShowFilterModal(false)}>&times;</button>
+        </div>
+        <div className="filter-modal-body">
+          <div className="filter-section">
+            <h4>Presets</h4>
+            <div className="filter-presets">
+              <button className="filter-preset" onClick={presetToday}>Today</button>
+              <button className="filter-preset" onClick={presetYesterday}>Yesterday</button>
+              <button className="filter-preset" onClick={presetLast7Days}>Last 7d</button>
+              <button className="filter-preset" onClick={presetLast30Days}>Last 30d</button>
+            </div>
+          </div>
+          <div className="filter-section">
+            <h4>Custom Range</h4>
+            <div className="filter-range">
+              <label>
+                From
+                <input
+                  type="datetime-local"
+                  value={draftFrom}
+                  onChange={(e) => setDraftFrom(e.target.value)}
+                />
+              </label>
+              <label>
+                To
+                <input
+                  type="datetime-local"
+                  value={draftTo}
+                  onChange={(e) => setDraftTo(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="filter-modal-actions">
+              <button className="filter-modal-cancel" onClick={() => setShowFilterModal(false)}>Cancel</button>
+              <button className="filter-modal-save" onClick={saveCustomRange}>Apply</button>
+            </div>
+          </div>
+          {hasFilter && (
+            <button className="filter-clear" onClick={clearFilter}>Clear Filter</button>
+          )}
+        </div>
       </div>
     </div>
+  ) : null;
+
+  const filterButton = (
+    <button className={`filter-button ${hasFilter ? "active" : ""}`} onClick={openFilterModal} title="Filter recordings">
+      <span className="filter-icon">&#x25BD;</span>
+      {hasFilter && <span className="filter-dot" />}
+    </button>
   );
 
   if (loading) {
@@ -227,8 +291,10 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     if (filterFrom || filterTo) {
       return (
         <div className="recordings">
-          <div className="recordings-header"><h2>Recordings</h2></div>
-          {filterBar}
+          <div className="recordings-header">
+            <h2>Recordings {filterButton}</h2>
+          </div>
+          {filterModal}
           <div className="recordings-empty">No recordings match this filter.</div>
         </div>
       );
@@ -243,32 +309,36 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   return (
     <div className="recordings">
       <div className="recordings-header">
-        <h2>Recordings</h2>
-        {selected.size > 0 && (
-          <div className="recordings-actions">
-            <span className="selection-count">{selected.size} selected</span>
+        <h2>Recordings {filterButton}</h2>
+        <div className="recordings-header-actions">
+          {editing && selected.size > 0 && (
             <button className="delete-button" onClick={deleteSelected} disabled={deleting}>
-              {deleting ? "Deleting..." : "🗑 Delete"}
+              {deleting ? "Deleting..." : `Delete (${selected.size})`}
             </button>
-          </div>
-        )}
+          )}
+          <button className={`edit-button ${editing ? "active" : ""}`} onClick={toggleEditing}>
+            {editing ? "Done" : "Edit"}
+          </button>
+        </div>
       </div>
-      {filterBar}
-      {recordings.length > 1 && (
+      {filterModal}
+      {editing && recordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
           {recordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
         </button>
       )}
       <ul className="recording-list">
         {recordings.map((rec) => (
-          <li key={rec.id} className={`recording-item ${selected.has(rec.id) ? "selected" : ""}`}>
-            <label className="recording-checkbox" onClick={(e) => e.stopPropagation()}>
-              <input
-                type="checkbox"
-                checked={selected.has(rec.id)}
-                onChange={() => toggleSelect(rec.id)}
-              />
-            </label>
+          <li key={rec.id} className={`recording-item ${editing && selected.has(rec.id) ? "selected" : ""}`}>
+            {editing && (
+              <label className="recording-checkbox" onClick={(e) => e.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  checked={selected.has(rec.id)}
+                  onChange={() => toggleSelect(rec.id)}
+                />
+              </label>
+            )}
             <button onClick={() => onSelect(rec)} className="recording-button">
               {rec.has_thumbnail ? (
                 <img
