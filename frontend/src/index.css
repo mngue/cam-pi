@@ -310,7 +310,7 @@ header h1 {
 }
 
 .camera-tab.active {
-  color: var(--btn-color);
+  color: var(--header-color);
   background: var(--accent-bg);
   border-color: var(--btn-border-color-active);
   box-shadow: var(--btn-shadow-active);
