@@ -43,6 +43,7 @@
   --delete-bg: #dc2626;
   --delete-bg-hover: #b91c1c;
   --delete-color: #ffffff;
+  --save-btn-color: #000000;
 
   --dot-size: 10px;
   --dot-radius: 50%;
@@ -147,6 +148,7 @@
   --delete-bg: #c0c0c0;
   --delete-bg-hover: #d4d0c8;
   --delete-color: #000000;
+  --save-btn-color: #000000;
 
   --dot-size: 8px;
   --dot-radius: 0px;
@@ -922,7 +924,7 @@ header h1 {
 .filter-modal-save {
   background: var(--accent);
   border: none;
-  color: #000;
+  color: var(--save-btn-color);
   font-weight: 500;
 }
 
@@ -1076,7 +1078,7 @@ header h1 {
 .settings-save {
   background: var(--accent);
   border: none;
-  color: #000;
+  color: var(--save-btn-color);
   font-weight: 500;
 }
 
