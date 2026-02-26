@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
+import { useTheme } from "./hooks/useTheme";
 import { Camera, Recording } from "./types";
 
 function App() {
@@ -9,6 +10,7 @@ function App() {
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const { theme, toggle } = useTheme();
   const [streamTimeout, setStreamTimeout] = useState(() => {
     const stored = localStorage.getItem("stream_timeout");
     return stored ? parseInt(stored, 10) : 60;
@@ -72,7 +74,12 @@ function App() {
             ))}
           </nav>
         )}
-        <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <button className="theme-toggle" onClick={toggle} title="Toggle theme">
+            {theme === "dark" ? "95" : "☾"}
+          </button>
+          <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
+        </div>
       </header>
       <main>
         {activeCamera && (
