@@ -105,7 +105,15 @@ function App() {
           <div className="modal-overlay" onClick={() => setSelectedRecording(null)}>
             <div className="modal" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
-                <h3>{selectedRecording.timestamp}</h3>
+                <div className="modal-title-group">
+                  <h3>{selectedRecording.timestamp}</h3>
+                  <a
+                    className="modal-download"
+                    href={`${baseUrl}/recordings/${selectedRecording.id}`}
+                    download
+                    title="Download"
+                  >⬇</a>
+                </div>
                 <button onClick={() => setSelectedRecording(null)}>✕</button>
               </div>
               <video

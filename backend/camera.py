@@ -19,26 +19,39 @@ class AlsaFfmpegOutput(FfmpegOutput):
 
     def start(self):
         audio_input = [
-            '-itsoffset', str(self.audio_sync),
-            '-f', 'alsa',
-            '-sample_rate', str(self.audio_samplerate),
-            '-thread_queue_size', '1024',
-            '-i', self.audio_device,
+            "-itsoffset",
+            str(self.audio_sync),
+            "-f",
+            "alsa",
+            "-sample_rate",
+            str(self.audio_samplerate),
+            "-channels",
+            "1",
+            "-thread_queue_size",
+            "1024",
+            "-i",
+            self.audio_device,
         ]
         video_input = [
-            '-use_wallclock_as_timestamps', '1',
-            '-thread_queue_size', '64',
-            '-i', '-',
+            "-use_wallclock_as_timestamps",
+            "1",
+            "-thread_queue_size",
+            "64",
+            "-i",
+            "-",
         ]
-        audio_codec = ['-b:a', str(self.audio_bitrate), '-c:a', self.audio_codec]
+        audio_codec = ["-b:a", str(self.audio_bitrate), "-c:a", self.audio_codec]
         command = (
-            ['ffmpeg', '-loglevel', 'warning', '-y']
-            + audio_input + video_input
-            + audio_codec + ['-c:v', 'copy']
+            ["ffmpeg", "-loglevel", "warning", "-y"]
+            + audio_input
+            + video_input
+            + audio_codec
+            + ["-c:v", "copy"]
             + self.output_filename.split()
         )
         self.ffmpeg = subprocess.Popen(
-            command, stdin=subprocess.PIPE,
+            command,
+            stdin=subprocess.PIPE,
             preexec_fn=lambda: prctl.set_pdeathsig(signal.SIGKILL),
         )
         # Skip FfmpegOutput.start() which would overwrite self.ffmpeg,
@@ -54,18 +67,20 @@ def _alsa_device_exists(device: str) -> bool:
     """
     # hw:CARD,DEV — extract card and device numbers
     try:
-        parts = device.split(':')[1].split(',')
+        parts = device.split(":")[1].split(",")
         card, dev = int(parts[0]), int(parts[1])
     except (IndexError, ValueError):
         return False
     try:
         result = subprocess.run(
-            ['arecord', '-l'],
-            capture_output=True, text=True, timeout=2,
+            ["arecord", "-l"],
+            capture_output=True,
+            text=True,
+            timeout=2,
         )
         # Lines look like: "card 3: Microphone [...], device 0: ..."
         for line in result.stdout.splitlines():
-            if line.startswith(f'card {card}:') and f'device {dev}:' in line:
+            if line.startswith(f"card {card}:") and f"device {dev}:" in line:
                 return True
         return False
     except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -80,7 +95,8 @@ def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
     full_area = native[0] * native[1]
     # Filter to modes whose crop covers the full sensor
     full_modes = [
-        m for m in picam2.sensor_modes
+        m
+        for m in picam2.sensor_modes
         if m["crop_limits"][2] * m["crop_limits"][3] >= full_area
     ]
     if not full_modes:
@@ -89,7 +105,9 @@ def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
     return min(full_modes, key=lambda m: m["size"][0] * m["size"][1])
 
 
-def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tuple[int, int]:
+def _pick_resolution(
+    picam2: Picamera2, sensor_mode: dict | None = None
+) -> tuple[int, int]:
     """Half the sensor mode resolution for output — full FOV, low bandwidth."""
     props = picam2.camera_properties
     if sensor_mode:
@@ -99,7 +117,14 @@ def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tupl
     # Halve and keep even
     w = int(sw / 2 / 2) * 2
     h = int(sh / 2 / 2) * 2
-    logger.info("Sensor %s, mode %sx%s, output %sx%s", props.get("Model", "unknown"), sw, sh, w, h)
+    logger.info(
+        "Sensor %s, mode %sx%s, output %sx%s",
+        props.get("Model", "unknown"),
+        sw,
+        sh,
+        w,
+        h,
+    )
     return (w, h)
 
 
@@ -117,7 +142,11 @@ class Camera:
     def _configure(self):
         kwargs = {
             "main": {"size": self.resolution, "format": "RGB888"},
-            "controls": {"FrameRate": self.framerate},
+            "controls": {
+                "FrameRate": self.framerate,
+                "AeConstraintMode": 2,  # Shadows: expose for dark areas, not bright window
+                "ExposureValue": -1.5,  # Reduce overall brightness; tune toward 0 if too dark
+            },
             "buffer_count": 2,
         }
         if self._sensor_mode:
@@ -170,10 +199,16 @@ class Camera:
 
     def record_video(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
+        # Audio sync offset in seconds. Positive delays audio to match video encoder latency.
+        # Increase if audio is still ahead; decrease if audio falls behind.
+        audio_sync = 0.2
+
         encoder = H264Encoder()
         audio_device = "hw:3,0"
         if _alsa_device_exists(audio_device):
-            output = AlsaFfmpegOutput(filepath, audio=True, audio_device=audio_device)
+            output = AlsaFfmpegOutput(
+                filepath, audio=True, audio_device=audio_device, audio_sync=audio_sync
+            )
         else:
             output = FfmpegOutput(filepath)
         self.picam2.start_encoder(encoder, output)

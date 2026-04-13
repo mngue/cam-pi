@@ -749,10 +749,36 @@ header h1 {
   padding: 3px 4px;
 }
 
+.modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .modal-header h3 {
   font-size: var(--font-size);
   font-family: var(--font);
   color: var(--header-color);
+}
+
+.modal-download {
+  background: var(--modal-close-bg);
+  border: var(--modal-close-border);
+  border-color: var(--modal-close-border-color);
+  box-shadow: var(--modal-close-shadow);
+  color: var(--modal-close-color);
+  font-size: var(--modal-close-size);
+  font-weight: bold;
+  cursor: pointer;
+  width: var(--modal-close-w);
+  height: var(--modal-close-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+  border-radius: var(--radius);
+  text-decoration: none;
 }
 
 .modal-header button {
