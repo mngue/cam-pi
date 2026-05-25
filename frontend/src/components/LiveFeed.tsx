@@ -19,8 +19,14 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
   const [streaming, setStreaming] = useState(true);
   const [streamKey, setStreamKey] = useState(Date.now());
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   const stopStream = useCallback(() => {
+    // Blank the src before React unmounts the img — forces the browser to
+    // immediately abort the TCP connection rather than leaving it dangling.
+    if (imgRef.current) {
+      imgRef.current.src = "";
+    }
     setStreaming(false);
     fetch(`${baseUrl}/stream/stop`, { method: "POST" }).catch(() => {});
   }, [baseUrl]);
@@ -120,6 +126,7 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
         ) : isLive ? (
           <div className="feed-live" onClick={stopStream}>
             <img
+              ref={imgRef}
               src={`${baseUrl}/stream?t=${streamKey}`}
               alt="Live camera feed"
               className="feed-image"
