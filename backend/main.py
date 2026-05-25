@@ -2,7 +2,6 @@ import base64
 import json
 import logging
 import os
-import shutil
 import secrets
 import socket
 from contextlib import asynccontextmanager
@@ -200,12 +199,7 @@ def list_recordings(limit: int = 20, before: str | None = None, after: str | Non
 @app.delete("/recordings")
 def delete_recordings(ids: list[str]):
     sm = get_state_machine()
-    deleted = []
-    for rec_id in ids:
-        rec_dir = _safe_recording_id(sm, rec_id)
-        if rec_dir is not None and rec_dir.is_dir():
-            shutil.rmtree(rec_dir)
-            deleted.append(rec_id)
+    deleted = sm.delete_recordings(ids)
     return {"deleted": deleted}
 
 

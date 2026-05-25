@@ -44,6 +44,11 @@ class CameraStateMachine:
         self._running = False
         self._last_notification_time = 0.0
 
+        # Recordings cache — rebuilt from disk only when recordings are mutated.
+        # None means the cache is dirty and must be rebuilt on next get_recordings() call.
+        self._recordings_cache: list[dict] | None = None
+        self._cache_lock = threading.Lock()
+
     @property
     def state(self) -> CameraState:
         with self._lock:
@@ -79,6 +84,10 @@ class CameraStateMachine:
             self._viewer_count = max(0, self._viewer_count - 1)
             if self._viewer_count == 0:
                 self._last_viewer_time = time.time()
+
+    def _invalidate_cache(self):
+        with self._cache_lock:
+            self._recordings_cache = None
 
     def _migrate_recordings(self):
         """Move flat {stem}.mp4 + {stem}.jpg files into {stem}/video.mp4 + {stem}/thumbnail.jpg."""
@@ -239,6 +248,8 @@ class CameraStateMachine:
             else:
                 self._set_state(CameraState.MONITORING)
 
+        self._invalidate_cache()
+
         # Analysis runs in background after state transition completes
         threading.Thread(
             target=self._analyze_recording, args=(rec_dir,), daemon=True
@@ -331,6 +342,7 @@ class CameraStateMachine:
                 "frames": detection_frames,
             }
             (rec_dir / "detections.json").write_text(json.dumps(result, indent=2))
+            self._invalidate_cache()
             logger.info(
                 "Detection analysis complete for %s: human=%s cat=%s (%d frame(s) with detections)",
                 rec_dir.name, has_human, has_cat, len(detection_frames),
@@ -364,6 +376,7 @@ class CameraStateMachine:
                 except ValueError:
                     continue
 
+        deleted_any = False
         while rec_dirs:
             free = shutil.disk_usage(self.recordings_dir).free
             if free >= min_bytes:
@@ -374,8 +387,12 @@ class CameraStateMachine:
                 free // 1_048_576, oldest.name,
             )
             shutil.rmtree(oldest)
+            deleted_any = True
+        if deleted_any:
+            self._invalidate_cache()
 
-    def get_recordings(self, limit: int = 0, before: str | None = None, after: str | None = None) -> list[dict]:
+    def _build_recordings_cache(self) -> list[dict]:
+        """Scan recordings directory and build the full sorted list. Expensive — call rarely."""
         recordings = []
         for rec_dir in sorted(
             (d for d in self.recordings_dir.iterdir() if d.is_dir() and (d / "video.mp4").exists()),
@@ -387,7 +404,14 @@ class CameraStateMachine:
             except ValueError:
                 timestamp = rec_dir.name
 
-            size = sum(f.stat().st_size for f in rec_dir.rglob("*") if f.is_file())
+            # Sum only direct children (video, thumbnail, detections.json) plus the
+            # frames/ subdirectory in a single pass — avoids a recursive rglob walk.
+            size = 0
+            for entry in rec_dir.iterdir():
+                if entry.is_file():
+                    size += entry.stat().st_size
+                elif entry.is_dir():
+                    size += sum(f.stat().st_size for f in entry.iterdir() if f.is_file())
 
             has_human = False
             has_cat = False
@@ -412,6 +436,13 @@ class CameraStateMachine:
                 "has_cat": has_cat,
                 "analyzed": analyzed,
             })
+        return recordings
+
+    def get_recordings(self, limit: int = 0, before: str | None = None, after: str | None = None) -> list[dict]:
+        with self._cache_lock:
+            if self._recordings_cache is None:
+                self._recordings_cache = self._build_recordings_cache()
+            recordings = self._recordings_cache
 
         if after:
             recordings = [r for r in recordings if r["timestamp"] > after]
@@ -420,6 +451,21 @@ class CameraStateMachine:
         if limit > 0:
             return recordings[: limit + 1]
         return recordings
+
+    def delete_recordings(self, ids: list[str]) -> list[str]:
+        """Delete recording subdirectories by ID and invalidate the cache."""
+        deleted = []
+        for rec_id in ids:
+            rec_dir = self.recordings_dir / rec_id
+            # Verify the path stays within recordings_dir (path traversal guard)
+            if rec_dir.resolve().parent != self.recordings_dir.resolve():
+                continue
+            if rec_dir.is_dir():
+                shutil.rmtree(rec_dir)
+                deleted.append(rec_id)
+        if deleted:
+            self._invalidate_cache()
+        return deleted
 
 
 # Singleton
