@@ -105,111 +105,12 @@
   --icon-btn-shadow: none;
   --icon-btn-color: #888888;
   --icon-btn-color-hover: #ffffff;
-}
 
-[data-theme="win95"] {
-  --font: 'Tahoma', 'MS Sans Serif', Arial, sans-serif;
-  --font-size: 11px;
-  --font-size-sm: 11px;
-
-  --bg: #c0c0c0;
-  --bg-elevated: #c0c0c0;
-  --bg-input: #ffffff;
-  --text: #000000;
-  --text-muted: #444444;
-  --accent: #000080;
-  --accent-bg: #000080;
-  --error: #cc0000;
-
-  --radius: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-
-  --app-pad: 4px;
-  --layout-gap: 4px;
-
-  --header-bg: #000080;
-  --header-color: #ffffff;
-  --header-pad: 3px 4px;
-  --header-border: none;
-  --header-h1-size: 11px;
-
-  --btn-bg: #c0c0c0;
-  --btn-bg-hover: #c0c0c0;
-  --btn-color: #000000;
-  --btn-color-muted: #444444;
-  --btn-border-color: #ffffff #808080 #808080 #ffffff;
-  --btn-border-color-hover: #ffffff #808080 #808080 #ffffff;
-  --btn-border-color-active: #808080 #ffffff #ffffff #808080;
-  --btn-shadow: inset -1px -1px #000000, inset 1px 1px #dfdfdf;
-  --btn-shadow-active: inset -1px -1px #dfdfdf, inset 1px 1px #000000;
-  --btn-transition: none;
-
-  --delete-bg: #c0c0c0;
-  --delete-bg-hover: #d4d0c8;
-  --delete-color: #000000;
-  --save-btn-color: #000000;
-
-  --dot-size: 8px;
-  --dot-radius: 0px;
-  --dot-border: 1px solid #808080;
-  --dot-live: #00aa00;
-  --dot-live-shadow: none;
-  --dot-monitoring: #aaaa00;
-  --dot-recording: #cc0000;
-
-  --feed-border-width: 2px;
-  --feed-border-color: #808080 #ffffff #ffffff #808080;
-  --feed-shadow: inset 1px 1px #000000;
-
-  --modal-bg: #c0c0c0;
-  --modal-border-color: #ffffff #808080 #808080 #ffffff;
-  --modal-shadow: inset -1px -1px #000000, inset 1px 1px #dfdfdf;
-  --modal-outer-shadow: 2px 2px 0 #000000;
-  --modal-header-bg: #000080;
-  --modal-header-border: none;
-
-  --modal-close-bg: #c0c0c0;
-  --modal-close-border: 1px solid;
-  --modal-close-border-color: #ffffff #808080 #808080 #ffffff;
-  --modal-close-shadow: inset -1px -1px #000000, inset 1px 1px #dfdfdf;
-  --modal-close-color: #000000;
-  --modal-close-size: 11px;
-  --modal-close-w: 16px;
-  --modal-close-h: 14px;
-
-  --input-bg: #ffffff;
-  --input-color: #000000;
-  --input-border-width: 2px;
-  --input-border-color: #808080 #ffffff #ffffff #808080;
-  --input-shadow: inset 1px 1px #000000;
-  --input-radius: 0px;
-  --input-pad: 2px 4px;
-
-  --section-h4-color: #000000;
-  --section-h4-transform: none;
-  --section-h4-spacing: 0;
-  --section-h4-border: 1px solid #808080;
-  --section-bottom-border: 1px solid #808080;
-
-  --accent-input: #000080;
-  --recording-hover-bg: #d4d0c8;
-  --recording-selected-bg: #000080;
-  --recording-selected-border: #000080;
-  --recording-selected-color: #ffffff;
-  --thumbnail-border: 1px solid #808080;
-  --thumbnail-radius: 0px;
-  --filter-dot-bg: #000080;
-  --filter-dot-radius: 0px;
-  --filter-btn-color: #000000;
-  --filter-btn-active: #000080;
-
-  --icon-btn-bg: #c0c0c0;
-  --icon-btn-border: 1px solid;
-  --icon-btn-border-color: #ffffff #808080 #808080 #ffffff;
-  --icon-btn-shadow: inset -1px -1px #000000, inset 1px 1px #dfdfdf;
-  --icon-btn-color: #000000;
-  --icon-btn-color-hover: #000000;
+  --card-bg: #222222;
+  --card-border: 1px solid #333333;
+  --card-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  --card-radius: var(--radius-lg);
+  --card-pad: 1rem;
 }
 
 /* =============================================
@@ -244,6 +145,11 @@ body {
 .main-feed {
   flex: 1;
   min-width: 0;
+  background: var(--card-bg);
+  border: var(--card-border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
+  padding: var(--card-pad);
 }
 
 .main-recordings {
@@ -251,6 +157,10 @@ body {
   flex-shrink: 0;
   max-height: calc(100vh - 6rem);
   overflow-y: auto;
+  background: var(--card-bg);
+  border: var(--card-border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
 }
 
 @media (max-width: 768px) {
@@ -322,7 +232,7 @@ header h1 {
    ============================================= */
 
 .live-feed {
-  margin-bottom: 2rem;
+  margin-bottom: 1rem;
 }
 
 .feed-header {
@@ -339,13 +249,6 @@ header h1 {
   font-family: var(--font);
   color: var(--text);
   text-transform: capitalize;
-}
-
-[data-theme="win95"] .status-indicator {
-  background: var(--bg);
-  padding: 2px 4px;
-  border: 1px solid;
-  border-color: #808080 #ffffff #ffffff #808080;
 }
 
 .dot {
@@ -487,6 +390,7 @@ header h1 {
 
 .recordings {
   margin-top: 0;
+  padding: var(--card-pad);
 }
 
 .recordings-header {
@@ -499,11 +403,6 @@ header h1 {
 .recordings-header h2 {
   font-size: 1.25rem;
   color: var(--text);
-}
-
-[data-theme="win95"] .recordings-header h2 {
-  font-size: 11px;
-  font-weight: bold;
 }
 
 .recordings-header-actions {
@@ -535,10 +434,6 @@ header h1 {
   color: var(--accent);
   border-color: var(--btn-border-color-active);
   box-shadow: var(--btn-shadow-active);
-}
-
-[data-theme="win95"] .edit-button.active {
-  color: var(--btn-color);
 }
 
 .delete-button {
@@ -590,10 +485,6 @@ header h1 {
   border-color: var(--btn-border-color-hover);
 }
 
-[data-theme="win95"] .select-all-button {
-  border-style: solid;
-}
-
 .recordings-loading,
 .recordings-empty {
   color: var(--text-muted);
@@ -643,11 +534,6 @@ header h1 {
   gap: 0.5rem;
 }
 
-[data-theme="win95"] .recording-item {
-  margin-bottom: 2px;
-  gap: 2px;
-}
-
 .recording-item.selected .recording-button {
   border-color: var(--recording-selected-border);
   background: var(--recording-selected-bg);
@@ -665,11 +551,6 @@ header h1 {
   height: 18px;
   cursor: pointer;
   accent-color: var(--accent);
-}
-
-[data-theme="win95"] .recording-checkbox input {
-  width: 13px;
-  height: 13px;
 }
 
 .recording-button {
@@ -694,11 +575,6 @@ header h1 {
   background: var(--recording-hover-bg);
 }
 
-[data-theme="win95"] .recording-button {
-  gap: 8px;
-  padding: 4px 8px;
-}
-
 .recording-icon {
   font-size: 1.5rem;
 }
@@ -710,11 +586,6 @@ header h1 {
   border-radius: var(--thumbnail-radius);
   border: var(--thumbnail-border);
   flex-shrink: 0;
-}
-
-[data-theme="win95"] .recording-thumbnail {
-  width: 64px;
-  height: 48px;
 }
 
 .recording-info {
@@ -736,10 +607,6 @@ header h1 {
 .recording-play {
   font-size: 1.25rem;
   color: var(--text-muted);
-}
-
-[data-theme="win95"] .recording-play {
-  font-size: 11px;
 }
 
 /* =============================================
@@ -796,10 +663,6 @@ header h1 {
   padding: 1rem;
   background: var(--modal-header-bg);
   border-bottom: var(--modal-header-border);
-}
-
-[data-theme="win95"] .modal-header {
-  padding: 3px 4px;
 }
 
 .modal-title-group {
@@ -1097,15 +960,6 @@ header h1 {
   font-weight: 500;
 }
 
-[data-theme="win95"] .filter-modal-save {
-  background: var(--btn-bg);
-  color: var(--btn-color);
-  border: 1px solid;
-  border-color: var(--btn-border-color);
-  box-shadow: var(--btn-shadow);
-  font-weight: normal;
-}
-
 .filter-clear {
   width: 100%;
   background: var(--btn-bg);
@@ -1139,10 +993,6 @@ header h1 {
   max-height: 70vh;
   overflow-y: auto;
   background: var(--modal-bg);
-}
-
-[data-theme="win95"] .settings-body {
-  padding: 8px;
 }
 
 .settings-section {
@@ -1208,11 +1058,6 @@ header h1 {
   accent-color: var(--accent-input);
 }
 
-[data-theme="win95"] .settings-toggle input[type="checkbox"] {
-  width: 13px;
-  height: 13px;
-}
-
 .settings-error {
   color: var(--error);
   font-size: var(--font-size-sm);
@@ -1251,25 +1096,15 @@ header h1 {
   font-weight: 500;
 }
 
-[data-theme="win95"] .settings-save {
-  background: var(--btn-bg);
-  color: var(--btn-color);
-  border: 1px solid;
-  border-color: var(--btn-border-color);
-  box-shadow: var(--btn-shadow);
-  font-weight: normal;
-}
-
 .settings-save:disabled {
   opacity: 0.5;
 }
 
 /* =============================================
-   ICON BUTTONS (gear, theme toggle)
+   ICON BUTTONS (gear)
    ============================================= */
 
-.settings-gear,
-.theme-toggle {
+.settings-gear {
   background: var(--icon-btn-bg);
   border: var(--icon-btn-border);
   border-color: var(--icon-btn-border-color);
@@ -1281,24 +1116,9 @@ header h1 {
   transition: var(--btn-transition);
   line-height: 1;
   font-family: var(--font);
-}
-
-.settings-gear {
   font-size: 1.25rem;
 }
 
-.theme-toggle {
-  font-size: 0.75rem;
-  font-weight: bold;
-}
-
-.settings-gear:hover,
-.theme-toggle:hover {
+.settings-gear:hover {
   color: var(--icon-btn-color-hover);
-}
-
-[data-theme="win95"] .settings-gear:active,
-[data-theme="win95"] .theme-toggle:active {
-  border-color: var(--btn-border-color-active);
-  box-shadow: var(--btn-shadow-active);
 }
