@@ -597,6 +597,15 @@ header h1 {
 
 .recording-time {
   font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.recording-badges {
+  display: flex;
+  gap: 0.15rem;
+  font-size: 0.85rem;
 }
 
 .recording-meta {

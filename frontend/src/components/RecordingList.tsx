@@ -25,6 +25,16 @@ function formatTimeAgo(timestamp: string): string {
   return `${Math.floor(diffHours / 24)}d ago`;
 }
 
+function formatTimestamp(timestamp: string): string {
+  const date = new Date(timestamp.replace(" ", "T"));
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function toDatetimeLocal(date: Date): string {
   const pad = (n: number) => n.toString().padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -347,12 +357,16 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               ) : (
                 <span className="recording-icon">📹</span>
               )}
-              <span className="recording-badges">
-                {rec.has_human && <span className="badge badge-human" title="Human detected">👤</span>}
-                {rec.has_cat && <span className="badge badge-cat" title="Cat detected">🐱</span>}
-              </span>
               <span className="recording-info">
-                <span className="recording-time">{rec.timestamp}</span>
+                <span className="recording-time">
+                  {formatTimestamp(rec.timestamp)}
+                  {(rec.has_human || rec.has_cat) && (
+                    <span className="recording-badges">
+                      {rec.has_human && <span className="badge badge-human" title="Human detected">👤</span>}
+                      {rec.has_cat && <span className="badge badge-cat" title="Cat detected">🐱</span>}
+                    </span>
+                  )}
+                </span>
                 <span className="recording-meta">
                   {formatTimeAgo(rec.timestamp)} · {formatSize(rec.size)}
                 </span>
