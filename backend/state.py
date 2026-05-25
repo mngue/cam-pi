@@ -245,8 +245,99 @@ class CameraStateMachine:
         ).start()
 
     def _analyze_recording(self, rec_dir: Path):
-        """Stub — full implementation added in next commit."""
-        pass
+        """Scan 10 evenly-spaced frames from the saved video and write detections.json."""
+        video_path = rec_dir / "video.mp4"
+        try:
+            detector = get_detector()
+        except FileNotFoundError:
+            logger.warning(
+                "Detection models not found; skipping analysis for %s. "
+                "Run scripts/download_models.sh to enable detection.",
+                rec_dir.name,
+            )
+            return
+
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            logger.warning("Could not open %s for detection analysis", video_path)
+            return
+
+        try:
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            fps = cap.get(cv2.CAP_PROP_FPS) or 10.0
+            if total_frames <= 0:
+                logger.warning("No frames found in %s, skipping analysis", video_path)
+                return
+
+            num_samples = 10
+            indices = [int(i * total_frames / num_samples) for i in range(num_samples)]
+
+            frames_dir = rec_dir / "frames"
+            frames_dir.mkdir(exist_ok=True)
+
+            detection_frames = []
+            has_human = False
+            has_cat = False
+
+            for frame_idx in indices:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+                ret, bgr = cap.read()
+                if not ret:
+                    continue
+                success, buf = cv2.imencode(".jpg", bgr)
+                if not success:
+                    continue
+                frame_bytes = bytes(buf)
+
+                dets = detector.detect(frame_bytes)
+                if not dets:
+                    continue
+
+                for d in dets:
+                    if d.class_name == "person":
+                        has_human = True
+                    if d.class_name == "cat":
+                        has_cat = True
+
+                annotated = detector.annotate(frame_bytes, dets)
+                thumb_name = f"{frame_idx:05d}.jpg"
+                (frames_dir / thumb_name).write_bytes(annotated)
+
+                timestamp_sec = round(frame_idx / fps, 1)
+                detection_frames.append({
+                    "frame_index": frame_idx,
+                    "timestamp_sec": timestamp_sec,
+                    "thumbnail": thumb_name,
+                    "detections": [
+                        {
+                            "class": d.class_name,
+                            "confidence": round(d.confidence, 3),
+                            "box": {
+                                "x": round(d.x, 4),
+                                "y": round(d.y, 4),
+                                "w": round(d.w, 4),
+                                "h": round(d.h, 4),
+                            },
+                        }
+                        for d in dets
+                    ],
+                })
+
+            result = {
+                "has_human": has_human,
+                "has_cat": has_cat,
+                "analyzed_at": datetime.now().isoformat(timespec="seconds"),
+                "frames": detection_frames,
+            }
+            (rec_dir / "detections.json").write_text(json.dumps(result, indent=2))
+            logger.info(
+                "Detection analysis complete for %s: human=%s cat=%s (%d frame(s) with detections)",
+                rec_dir.name, has_human, has_cat, len(detection_frames),
+            )
+        except Exception:
+            logger.exception("Detection analysis failed for %s", rec_dir.name)
+        finally:
+            cap.release()
 
     def _free_disk_space(self, min_bytes: int = 1_073_741_824):
         """Delete oldest recordings if free disk space is below 1 GB,
