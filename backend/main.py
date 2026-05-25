@@ -2,6 +2,7 @@ import base64
 import json
 import logging
 import os
+import shutil
 import secrets
 import socket
 from contextlib import asynccontextmanager
@@ -186,12 +187,9 @@ def delete_recordings(ids: list[str]):
     sm = get_state_machine()
     deleted = []
     for rec_id in ids:
-        filepath = sm.recordings_dir / f"{rec_id}.mp4"
-        if filepath.exists():
-            filepath.unlink()
-            thumb = sm.recordings_dir / f"{rec_id}.jpg"
-            if thumb.exists():
-                thumb.unlink()
+        rec_dir = sm.recordings_dir / rec_id
+        if rec_dir.is_dir():
+            shutil.rmtree(rec_dir)
             deleted.append(rec_id)
     return {"deleted": deleted}
 
@@ -199,22 +197,42 @@ def delete_recordings(ids: list[str]):
 @app.get("/recordings/{recording_id}/thumbnail")
 def get_thumbnail(recording_id: str):
     sm = get_state_machine()
-    filepath = sm.recordings_dir / f"{recording_id}.jpg"
+    filepath = sm.recordings_dir / recording_id / "thumbnail.jpg"
     if not filepath.exists():
-        return {"error": "Thumbnail not found"}, 404
+        return JSONResponse(status_code=404, content={"error": "Thumbnail not found"})
     return FileResponse(filepath, media_type="image/jpeg")
+
+
+@app.get("/recordings/{recording_id}/detections")
+def get_detections(recording_id: str):
+    sm = get_state_machine()
+    det_path = sm.recordings_dir / recording_id / "detections.json"
+    if not det_path.exists():
+        return JSONResponse(status_code=404, content={"error": "Not yet analyzed"})
+    return JSONResponse(content=json.loads(det_path.read_text()))
+
+
+@app.get("/recordings/{recording_id}/frames/{filename}")
+def get_detection_frame(recording_id: str, filename: str):
+    sm = get_state_machine()
+    # Use Path.name to prevent path traversal
+    safe_name = Path(filename).name
+    frame_path = sm.recordings_dir / recording_id / "frames" / safe_name
+    if not frame_path.exists():
+        return JSONResponse(status_code=404, content={"error": "Frame not found"})
+    return FileResponse(frame_path, media_type="image/jpeg")
 
 
 @app.get("/recordings/{recording_id}")
 def get_recording(recording_id: str):
     sm = get_state_machine()
-    filepath = sm.recordings_dir / f"{recording_id}.mp4"
+    filepath = sm.recordings_dir / recording_id / "video.mp4"
     if not filepath.exists():
-        return {"error": "Recording not found"}, 404
+        return JSONResponse(status_code=404, content={"error": "Recording not found"})
     return FileResponse(
         filepath,
         media_type="video/mp4",
-        filename=filepath.name,
+        filename=f"{recording_id}.mp4",
     )
 
 
