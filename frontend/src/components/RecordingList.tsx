@@ -358,18 +358,16 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
                 <span className="recording-icon">📹</span>
               )}
               <span className="recording-info">
-                <span className="recording-time">
-                  {formatTimestamp(rec.timestamp)}
-                  {(rec.has_human || rec.has_cat) && (
-                    <span className="recording-badges">
-                      {rec.has_human && <span className="badge badge-human" title="Human detected">👤</span>}
-                      {rec.has_cat && <span className="badge badge-cat" title="Cat detected">🐱</span>}
-                    </span>
-                  )}
-                </span>
+                <span className="recording-time">{formatTimestamp(rec.timestamp)}</span>
                 <span className="recording-meta">
                   {formatTimeAgo(rec.timestamp)} · {formatSize(rec.size)}
                 </span>
+                {(rec.has_human || rec.has_cat) && (
+                  <span className="recording-badges">
+                    {rec.has_human && <span className="badge badge-human" title="Human detected">👤</span>}
+                    {rec.has_cat && <span className="badge badge-cat" title="Cat detected">🐱</span>}
+                  </span>
+                )}
               </span>
               <span className="recording-play">▶</span>
             </button>
