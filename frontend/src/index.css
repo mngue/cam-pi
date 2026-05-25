@@ -800,10 +800,79 @@ header h1 {
   border-radius: var(--radius);
 }
 
+.modal-body {
+  display: flex;
+  flex-direction: row;
+  gap: 0.75rem;
+  align-items: flex-start;
+  overflow: hidden;
+}
+
 .modal-video {
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 100%;
   max-height: 70vh;
   display: block;
+}
+
+.detections-panel {
+  flex: 0 0 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.detections-panel-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.6;
+}
+
+.detection-frames {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.detection-frame {
+  cursor: pointer;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  transition: var(--btn-transition);
+}
+
+.detection-frame:hover {
+  border-color: var(--accent);
+}
+
+.detection-frame-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.detection-frame-label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  padding: 0.25rem 0.3rem;
+  font-size: 0.7rem;
+  background: var(--surface);
+}
+
+.detection-frame-time {
+  opacity: 0.7;
+  margin-right: 0.1rem;
+}
+
+.detection-label {
+  white-space: nowrap;
 }
 
 /* =============================================
