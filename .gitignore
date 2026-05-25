@@ -1,3 +1,4 @@
+.worktrees/
 recordings/*.mp4
 recordings/
 __pycache__/
