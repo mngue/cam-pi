@@ -3,13 +3,14 @@ import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
 import { useTheme } from "./hooks/useTheme";
-import { Camera, DetectionResult, Recording } from "./types";
+import { Camera, DetectionFrame, DetectionResult, Recording } from "./types";
 
 function App() {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
   const [detectionResult, setDetectionResult] = useState<DetectionResult | null>(null);
+  const [previewFrame, setPreviewFrame] = useState<{ frame: DetectionFrame; recordingId: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showSettings, setShowSettings] = useState(false);
   const { theme, toggle } = useTheme();
@@ -141,36 +142,43 @@ function App() {
                   <div className="detections-panel">
                     <h4 className="detections-panel-title">Detections</h4>
                     <div className="detection-frames">
-                      {detectionResult.frames.map(frame => (
-                        <div
-                          key={frame.frame_index}
-                          className="detection-frame"
-                          onClick={() => {
-                            if (videoRef.current) {
-                              videoRef.current.currentTime = frame.timestamp_sec;
-                            }
-                          }}
-                        >
-                          <img
-                            src={`${baseUrl}/recordings/${selectedRecording.id}/frames/${frame.thumbnail}`}
-                            alt={`Detection at ${frame.timestamp_sec}s`}
-                            className="detection-frame-img"
-                          />
-                          <div className="detection-frame-label">
-                            <span className="detection-frame-time">{frame.timestamp_sec}s</span>
-                            {frame.detections.map((d, i) => (
-                              <span key={i} className="detection-label">
-                                {d.class === 'person' ? '👤' : '🐱'} {Math.round(d.confidence * 100)}%
-                              </span>
-                            ))}
+                      {detectionResult.frames.map(frame => {
+                        const tooltip = frame.detections
+                          .map(d => `${d.class === 'person' ? '👤' : '🐱'} ${Math.round(d.confidence * 100)}%`)
+                          .join('  ');
+                        return (
+                          <div
+                            key={frame.frame_index}
+                            className="detection-frame"
+                            title={tooltip}
+                            onClick={() => setPreviewFrame({ frame, recordingId: selectedRecording.id })}
+                          >
+                            <img
+                              src={`${baseUrl}/recordings/${selectedRecording.id}/frames/${frame.thumbnail}`}
+                              alt={`Detection at ${frame.timestamp_sec}s`}
+                              className="detection-frame-img"
+                            />
+                            <div className="detection-frame-label">
+                              <span className="detection-frame-time">{frame.timestamp_sec}s</span>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
               </div>
             </div>
+          </div>
+        )}
+        {previewFrame && (
+          <div className="preview-overlay" onClick={() => setPreviewFrame(null)}>
+            <img
+              className="preview-img"
+              src={`${baseUrl}/recordings/${previewFrame.recordingId}/frames/${previewFrame.frame.thumbnail}`}
+              alt={`Detection at ${previewFrame.frame.timestamp_sec}s`}
+              onClick={(e) => e.stopPropagation()}
+            />
           </div>
         )}
         {showSettings && (
