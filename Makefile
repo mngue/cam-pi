@@ -32,7 +32,10 @@ download-models:
 	bash scripts/download_models.sh
 
 run:
-	./scripts/run.sh
+	@trap 'kill 0' EXIT; \
+	cd backend && ../.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --reload & \
+	cd frontend && npm run dev & \
+	wait
 
 run-no-build:
 	SKIP_BUILD=1 ./scripts/run.sh
