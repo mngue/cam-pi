@@ -974,7 +974,23 @@ header h1 {
   border-radius: var(--filter-dot-radius);
 }
 
+.filter-drawer-wrapper {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.25s ease;
+}
+
+.filter-drawer-wrapper.open {
+  grid-template-rows: 1fr;
+}
+
+/* Direct grid child — must be overflow:hidden for the row collapse to work */
 .filter-drawer {
+  overflow: hidden;
+}
+
+/* Visual container inside — border/padding here so they collapse with content */
+.filter-drawer-body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);

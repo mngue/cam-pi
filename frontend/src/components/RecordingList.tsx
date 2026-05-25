@@ -236,46 +236,50 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     </button>
   );
 
-  const filterDrawer = showFilterDrawer ? (
-    <div className="filter-drawer">
-      <div className="filter-section">
-        <h4>Subject</h4>
-        <div className="subject-filter">
-          <button className={`subject-filter-btn ${subjectFilter === 'all' ? 'active' : ''}`} onClick={() => setSubjectFilter('all')}>All</button>
-          <button className={`subject-filter-btn ${subjectFilter === 'human' ? 'active' : ''}`} onClick={() => setSubjectFilter('human')}>👤 Humans</button>
-          <button className={`subject-filter-btn ${subjectFilter === 'cat' ? 'active' : ''}`} onClick={() => setSubjectFilter('cat')}>🐱 Cats</button>
+  const filterDrawer = (
+    <div className={`filter-drawer-wrapper${showFilterDrawer ? " open" : ""}`}>
+      <div className="filter-drawer">
+      <div className="filter-drawer-body">
+        <div className="filter-section">
+          <h4>Subject</h4>
+          <div className="subject-filter">
+            <button className={`subject-filter-btn ${subjectFilter === 'all' ? 'active' : ''}`} onClick={() => setSubjectFilter('all')}>All</button>
+            <button className={`subject-filter-btn ${subjectFilter === 'human' ? 'active' : ''}`} onClick={() => setSubjectFilter('human')}>👤 Humans</button>
+            <button className={`subject-filter-btn ${subjectFilter === 'cat' ? 'active' : ''}`} onClick={() => setSubjectFilter('cat')}>🐱 Cats</button>
+          </div>
         </div>
+        <div className="filter-section">
+          <h4>Date presets</h4>
+          <div className="filter-presets">
+            <button className="filter-preset" onClick={presetToday}>Today</button>
+            <button className="filter-preset" onClick={presetYesterday}>Yesterday</button>
+            <button className="filter-preset" onClick={presetLast7Days}>Last 7d</button>
+            <button className="filter-preset" onClick={presetLast30Days}>Last 30d</button>
+          </div>
+        </div>
+        <div className="filter-section">
+          <h4>Custom range</h4>
+          <div className="filter-range">
+            <label>
+              From
+              <input type="datetime-local" value={draftFrom} onChange={(e) => setDraftFrom(e.target.value)} />
+            </label>
+            <label>
+              To
+              <input type="datetime-local" value={draftTo} onChange={(e) => setDraftTo(e.target.value)} />
+            </label>
+          </div>
+          <div className="filter-drawer-actions">
+            <button className="filter-modal-save" onClick={saveCustomRange}>Apply range</button>
+          </div>
+        </div>
+        {hasDateFilter && (
+          <button className="filter-clear" onClick={clearDateFilter}>Clear date filter</button>
+        )}
       </div>
-      <div className="filter-section">
-        <h4>Date presets</h4>
-        <div className="filter-presets">
-          <button className="filter-preset" onClick={presetToday}>Today</button>
-          <button className="filter-preset" onClick={presetYesterday}>Yesterday</button>
-          <button className="filter-preset" onClick={presetLast7Days}>Last 7d</button>
-          <button className="filter-preset" onClick={presetLast30Days}>Last 30d</button>
-        </div>
       </div>
-      <div className="filter-section">
-        <h4>Custom range</h4>
-        <div className="filter-range">
-          <label>
-            From
-            <input type="datetime-local" value={draftFrom} onChange={(e) => setDraftFrom(e.target.value)} />
-          </label>
-          <label>
-            To
-            <input type="datetime-local" value={draftTo} onChange={(e) => setDraftTo(e.target.value)} />
-          </label>
-        </div>
-        <div className="filter-drawer-actions">
-          <button className="filter-modal-save" onClick={saveCustomRange}>Apply range</button>
-        </div>
-      </div>
-      {hasDateFilter && (
-        <button className="filter-clear" onClick={clearDateFilter}>Clear date filter</button>
-      )}
     </div>
-  ) : null;
+  );
 
   if (loading) {
     return <div className="recordings-loading">Loading recordings...</div>;
