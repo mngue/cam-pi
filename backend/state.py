@@ -1,3 +1,4 @@
+import json
 import logging
 import shutil
 import threading
@@ -7,9 +8,11 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
+import cv2
 import psutil
 
 from camera import get_camera
+from detection import get_detector
 from motion import MotionDetector
 from settings import get_settings
 
@@ -26,6 +29,7 @@ class CameraStateMachine:
     def __init__(self, recordings_dir: str = "recordings"):
         self.recordings_dir = Path(recordings_dir)
         self.recordings_dir.mkdir(exist_ok=True)
+        self._migrate_recordings()
 
         self.presence_timeout = 5.0
         self.streaming_timeout = 30.0
@@ -75,6 +79,24 @@ class CameraStateMachine:
             self._viewer_count = max(0, self._viewer_count - 1)
             if self._viewer_count == 0:
                 self._last_viewer_time = time.time()
+
+    def _migrate_recordings(self):
+        """Move flat {stem}.mp4 + {stem}.jpg files into {stem}/video.mp4 + {stem}/thumbnail.jpg."""
+        for mp4 in list(self.recordings_dir.glob("*.mp4")):
+            stem = mp4.stem
+            target_dir = self.recordings_dir / stem
+            if target_dir.exists() and (target_dir / "video.mp4").exists():
+                # Already fully migrated — clean up any stale flat files
+                mp4.unlink(missing_ok=True)
+                mp4.with_suffix(".jpg").unlink(missing_ok=True)
+                continue
+            if not target_dir.exists():
+                target_dir.mkdir()
+            mp4.rename(target_dir / "video.mp4")
+            jpg = mp4.with_suffix(".jpg")
+            if jpg.exists():
+                jpg.rename(target_dir / "thumbnail.jpg")
+            logger.info("Migrated recording %s to subdirectory layout", stem)
 
     def start(self):
         self._running = True
@@ -196,11 +218,12 @@ class CameraStateMachine:
 
     def _record(self, thumbnail_frame: bytes | None = None):
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        filepath = self.recordings_dir / f"{timestamp}.mp4"
+        rec_dir = self.recordings_dir / timestamp
+        rec_dir.mkdir(exist_ok=True)
+        filepath = rec_dir / "video.mp4"
 
         if thumbnail_frame:
-            thumb_path = self.recordings_dir / f"{timestamp}.jpg"
-            thumb_path.write_bytes(thumbnail_frame)
+            (rec_dir / "thumbnail.jpg").write_bytes(thumbnail_frame)
 
         self._notify(f"Motion detected at {timestamp.replace('_', ' ')}")
 
@@ -211,77 +234,95 @@ class CameraStateMachine:
         self._free_disk_space()
 
         with self._lock:
-            # After recording, check if viewer connected during recording
             if self._viewer_count > 0:
                 self._set_state(CameraState.STREAMING)
             else:
                 self._set_state(CameraState.MONITORING)
 
+        # Analysis runs in background after state transition completes
+        threading.Thread(
+            target=self._analyze_recording, args=(rec_dir,), daemon=True
+        ).start()
+
     def _free_disk_space(self, min_bytes: int = 1_073_741_824):
         """Delete oldest recordings if free disk space is below 1 GB,
-        and delete any recordings older than retention_days."""
-        recordings = sorted(self.recordings_dir.glob("*.mp4"))
+        and delete recordings older than retention_days."""
+        rec_dirs = sorted(
+            d for d in self.recordings_dir.iterdir()
+            if d.is_dir() and (d / "video.mp4").exists()
+        )
 
-        # Age-based cleanup
         settings = get_settings()
         if settings.retention_days > 0:
             now = datetime.now()
-            for recording in list(recordings):
+            for rec_dir in list(rec_dirs):
                 try:
-                    dt = datetime.strptime(recording.stem, "%Y-%m-%d_%H-%M-%S")
+                    dt = datetime.strptime(rec_dir.name, "%Y-%m-%d_%H-%M-%S")
                     if (now - dt).days > settings.retention_days:
-                        logger.info("Retention: deleting %s (older than %d days)", recording.name, settings.retention_days)
-                        recording.unlink()
-                        thumb = recording.with_suffix(".jpg")
-                        if thumb.exists():
-                            thumb.unlink()
-                        recordings.remove(recording)
+                        logger.info(
+                            "Retention: deleting %s (older than %d days)",
+                            rec_dir.name, settings.retention_days,
+                        )
+                        shutil.rmtree(rec_dir)
+                        rec_dirs.remove(rec_dir)
                 except ValueError:
                     continue
 
-        # Space-based cleanup
-        while recordings:
+        while rec_dirs:
             free = shutil.disk_usage(self.recordings_dir).free
             if free >= min_bytes:
                 break
-            oldest = recordings.pop(0)
+            oldest = rec_dirs.pop(0)
             logger.warning(
                 "Low disk space (%d MB free), deleting %s",
-                free // 1_048_576,
-                oldest.name,
+                free // 1_048_576, oldest.name,
             )
-            oldest.unlink()
-            thumb = oldest.with_suffix(".jpg")
-            if thumb.exists():
-                thumb.unlink()
+            shutil.rmtree(oldest)
 
     def get_recordings(self, limit: int = 0, before: str | None = None, after: str | None = None) -> list[dict]:
         recordings = []
-        for f in sorted(self.recordings_dir.glob("*.mp4"), reverse=True):
-            stat = f.stat()
+        for rec_dir in sorted(
+            (d for d in self.recordings_dir.iterdir() if d.is_dir() and (d / "video.mp4").exists()),
+            reverse=True,
+        ):
             try:
-                dt = datetime.strptime(f.stem, "%Y-%m-%d_%H-%M-%S")
+                dt = datetime.strptime(rec_dir.name, "%Y-%m-%d_%H-%M-%S")
                 timestamp = dt.strftime("%Y-%m-%d %H:%M:%S")
             except ValueError:
-                timestamp = f.stem
-            recordings.append(
-                {
-                    "id": f.stem,
-                    "filename": f.name,
-                    "timestamp": timestamp,
-                    "size": stat.st_size,
-                    "has_thumbnail": f.with_suffix(".jpg").exists(),
-                }
-            )
+                timestamp = rec_dir.name
+
+            size = sum(f.stat().st_size for f in rec_dir.rglob("*") if f.is_file())
+
+            has_human = False
+            has_cat = False
+            analyzed = False
+            det_path = rec_dir / "detections.json"
+            if det_path.exists():
+                try:
+                    det_data = json.loads(det_path.read_text())
+                    has_human = bool(det_data.get("has_human", False))
+                    has_cat = bool(det_data.get("has_cat", False))
+                    analyzed = True
+                except Exception:
+                    pass
+
+            recordings.append({
+                "id": rec_dir.name,
+                "filename": "video.mp4",
+                "timestamp": timestamp,
+                "size": size,
+                "has_thumbnail": (rec_dir / "thumbnail.jpg").exists(),
+                "has_human": has_human,
+                "has_cat": has_cat,
+                "analyzed": analyzed,
+            })
 
         if after:
             recordings = [r for r in recordings if r["timestamp"] > after]
-
         if before:
             recordings = [r for r in recordings if r["timestamp"] < before]
-
         if limit > 0:
-            return recordings[: limit + 1]  # extra item to determine has_more
+            return recordings[: limit + 1]
         return recordings
 
 
