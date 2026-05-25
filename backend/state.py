@@ -244,6 +244,10 @@ class CameraStateMachine:
             target=self._analyze_recording, args=(rec_dir,), daemon=True
         ).start()
 
+    def _analyze_recording(self, rec_dir: Path):
+        """Stub — full implementation added in next commit."""
+        pass
+
     def _free_disk_space(self, min_bytes: int = 1_073_741_824):
         """Delete oldest recordings if free disk space is below 1 GB,
         and delete recordings older than retention_days."""
