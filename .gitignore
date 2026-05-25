@@ -11,3 +11,7 @@ mise.toml
 .mise/
 backend/cameras.json
 backend/settings.json
+
+# MobileNet-SSD model files (downloaded separately via scripts/download_models.sh)
+backend/models/*.prototxt
+backend/models/*.caffemodel
