@@ -1,8 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const BACKEND = "http://127.0.0.1:8000";
-
 export default defineConfig({
   plugins: [react()],
   server: {
@@ -10,12 +8,12 @@ export default defineConfig({
     host: "0.0.0.0",
     allowedHosts: ["pi4cam"],
     proxy: {
-      "/stream":     { target: BACKEND, changeOrigin: true },
-      "/status":     { target: BACKEND, changeOrigin: true },
-      "/recordings": { target: BACKEND, changeOrigin: true },
-      "/snapshot":   { target: BACKEND, changeOrigin: true },
-      "/cameras":    { target: BACKEND, changeOrigin: true },
-      "/settings":   { target: BACKEND, changeOrigin: true },
+      "/stream": "http://localhost:8000",
+      "/status": "http://localhost:8000",
+      "/recordings": "http://localhost:8000",
+      "/snapshot": "http://localhost:8000",
+      "/cameras": "http://localhost:8000",
+      "/settings": "http://localhost:8000",
     },
   },
 });
