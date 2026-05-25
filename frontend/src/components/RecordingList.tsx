@@ -40,7 +40,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
-  const [showFilterModal, setShowFilterModal] = useState(false);
+  const [showFilterDrawer, setShowFilterDrawer] = useState(false);
   const [subjectFilter, setSubjectFilter] = useState<'all' | 'human' | 'cat'>('all');
   const [draftFrom, setDraftFrom] = useState("");
   const [draftTo, setDraftTo] = useState("");
@@ -75,7 +75,6 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         setRecordings((prev) => [...prev, ...items]);
         setHasMore(more);
       } else if (mode === "poll") {
-        // Prepend any new recordings without replacing existing ones
         setRecordings((prev) => {
           if (prev.length === 0) return items;
           const existingIds = new Set(prev.map((r) => r.id));
@@ -108,9 +107,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       (entries) => {
         if (entries[0].isIntersecting && hasMore && !loadingMore) {
           const lastRec = recordingsRef.current[recordingsRef.current.length - 1];
-          if (lastRec) {
-            fetchRecordings("more", lastRec.timestamp);
-          }
+          if (lastRec) fetchRecordings("more", lastRec.timestamp);
         }
       },
       { threshold: 0.1 }
@@ -129,8 +126,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     });
   };
 
+  const filteredRecordings = recordings.filter(rec => {
+    if (subjectFilter === 'human') return rec.has_human;
+    if (subjectFilter === 'cat') return rec.has_cat;
+    return true;
+  });
+
   const selectAll = () => {
-    // Operate on the filtered list so hidden recordings are never inadvertently selected
     const allSelected = filteredRecordings.every((r) => selected.has(r.id));
     setSelected((prev) => {
       const next = new Set(prev);
@@ -144,9 +146,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const toggleEditing = () => {
-    if (editing) {
-      setSelected(new Set());
-    }
+    if (editing) setSelected(new Set());
     setEditing((prev) => !prev);
   };
 
@@ -180,128 +180,115 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     setTimeout(() => fetchRecordings("initial"), 0);
   }, [fetchRecordings]);
 
-  const clearFilter = () => {
-    applyFilter("", "");
-    setShowFilterModal(false);
-  };
-
-  const hasFilter = !!(filterFrom || filterTo);
-  const filteredRecordings = recordings.filter(rec => {
-    if (subjectFilter === 'human') return rec.has_human;
-    if (subjectFilter === 'cat') return rec.has_cat;
-    return true;
-  });
-
-  const openFilterModal = () => {
-    setDraftFrom(filterFrom);
-    setDraftTo(filterTo);
-    setShowFilterModal(true);
-  };
-
   const applyPreset = (from: string, to: string) => {
     applyFilter(from, to);
-    setShowFilterModal(false);
+    setShowFilterDrawer(false);
   };
 
   const presetToday = () => {
     const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    applyPreset(toDatetimeLocal(start), "");
+    applyPreset(toDatetimeLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate())), "");
   };
 
   const presetYesterday = () => {
     const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    applyPreset(toDatetimeLocal(start), toDatetimeLocal(end));
+    applyPreset(
+      toDatetimeLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)),
+      toDatetimeLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate()))
+    );
   };
 
   const presetLast7Days = () => {
     const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-    applyPreset(toDatetimeLocal(start), "");
+    applyPreset(toDatetimeLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)), "");
   };
 
   const presetLast30Days = () => {
     const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
-    applyPreset(toDatetimeLocal(start), "");
+    applyPreset(toDatetimeLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30)), "");
   };
 
   const saveCustomRange = () => {
     applyFilter(draftFrom, draftTo);
-    setShowFilterModal(false);
   };
 
-  const filterModal = showFilterModal ? (
-    <div className="modal-overlay" onClick={() => setShowFilterModal(false)}>
-      <div className="modal filter-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h3>Filter Recordings</h3>
-          <button onClick={() => setShowFilterModal(false)}>&times;</button>
-        </div>
-        <div className="filter-modal-body">
-          <div className="filter-section">
-            <h4>Presets</h4>
-            <div className="filter-presets">
-              <button className="filter-preset" onClick={presetToday}>Today</button>
-              <button className="filter-preset" onClick={presetYesterday}>Yesterday</button>
-              <button className="filter-preset" onClick={presetLast7Days}>Last 7d</button>
-              <button className="filter-preset" onClick={presetLast30Days}>Last 30d</button>
-            </div>
-          </div>
-          <div className="filter-section">
-            <h4>Custom Range</h4>
-            <div className="filter-range">
-              <label>
-                From
-                <input
-                  type="datetime-local"
-                  value={draftFrom}
-                  onChange={(e) => setDraftFrom(e.target.value)}
-                />
-              </label>
-              <label>
-                To
-                <input
-                  type="datetime-local"
-                  value={draftTo}
-                  onChange={(e) => setDraftTo(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="filter-modal-actions">
-              <button className="filter-modal-cancel" onClick={() => setShowFilterModal(false)}>Cancel</button>
-              <button className="filter-modal-save" onClick={saveCustomRange}>Apply</button>
-            </div>
-          </div>
-          {hasFilter && (
-            <button className="filter-clear" onClick={clearFilter}>Clear Filter</button>
-          )}
-        </div>
-      </div>
-    </div>
-  ) : null;
+  const clearDateFilter = () => {
+    applyFilter("", "");
+  };
+
+  const hasDateFilter = !!(filterFrom || filterTo);
+  const hasActiveFilter = hasDateFilter || subjectFilter !== 'all';
+
+  const openDrawer = () => {
+    setDraftFrom(filterFrom);
+    setDraftTo(filterTo);
+    setShowFilterDrawer(true);
+  };
 
   const filterButton = (
-    <button className={`filter-button ${hasFilter ? "active" : ""}`} onClick={openFilterModal} title="Filter recordings">
+    <button
+      className={`filter-button ${hasActiveFilter ? "active" : ""}`}
+      onClick={showFilterDrawer ? () => setShowFilterDrawer(false) : openDrawer}
+      title="Filter recordings"
+    >
       <span className="filter-icon">&#x25BD;</span>
-      {hasFilter && <span className="filter-dot" />}
+      {hasActiveFilter && <span className="filter-dot" />}
     </button>
   );
+
+  const filterDrawer = showFilterDrawer ? (
+    <div className="filter-drawer">
+      <div className="filter-section">
+        <h4>Subject</h4>
+        <div className="subject-filter">
+          <button className={`subject-filter-btn ${subjectFilter === 'all' ? 'active' : ''}`} onClick={() => setSubjectFilter('all')}>All</button>
+          <button className={`subject-filter-btn ${subjectFilter === 'human' ? 'active' : ''}`} onClick={() => setSubjectFilter('human')}>👤 Humans</button>
+          <button className={`subject-filter-btn ${subjectFilter === 'cat' ? 'active' : ''}`} onClick={() => setSubjectFilter('cat')}>🐱 Cats</button>
+        </div>
+      </div>
+      <div className="filter-section">
+        <h4>Date presets</h4>
+        <div className="filter-presets">
+          <button className="filter-preset" onClick={presetToday}>Today</button>
+          <button className="filter-preset" onClick={presetYesterday}>Yesterday</button>
+          <button className="filter-preset" onClick={presetLast7Days}>Last 7d</button>
+          <button className="filter-preset" onClick={presetLast30Days}>Last 30d</button>
+        </div>
+      </div>
+      <div className="filter-section">
+        <h4>Custom range</h4>
+        <div className="filter-range">
+          <label>
+            From
+            <input type="datetime-local" value={draftFrom} onChange={(e) => setDraftFrom(e.target.value)} />
+          </label>
+          <label>
+            To
+            <input type="datetime-local" value={draftTo} onChange={(e) => setDraftTo(e.target.value)} />
+          </label>
+        </div>
+        <div className="filter-drawer-actions">
+          <button className="filter-modal-save" onClick={saveCustomRange}>Apply range</button>
+        </div>
+      </div>
+      {hasDateFilter && (
+        <button className="filter-clear" onClick={clearDateFilter}>Clear date filter</button>
+      )}
+    </div>
+  ) : null;
 
   if (loading) {
     return <div className="recordings-loading">Loading recordings...</div>;
   }
 
   if (recordings.length === 0 && !loading) {
-    if (filterFrom || filterTo) {
+    if (hasDateFilter) {
       return (
         <div className="recordings">
           <div className="recordings-header">
             <h2>Recordings {filterButton}</h2>
           </div>
-          {filterModal}
+          {filterDrawer}
           <div className="recordings-empty">No recordings match this filter.</div>
         </div>
       );
@@ -328,21 +315,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           </button>
         </div>
       </div>
-      {filterModal}
-      <div className="subject-filter">
-        <button
-          className={`subject-filter-btn ${subjectFilter === 'all' ? 'active' : ''}`}
-          onClick={() => setSubjectFilter('all')}
-        >All</button>
-        <button
-          className={`subject-filter-btn ${subjectFilter === 'human' ? 'active' : ''}`}
-          onClick={() => setSubjectFilter('human')}
-        >👤 Humans</button>
-        <button
-          className={`subject-filter-btn ${subjectFilter === 'cat' ? 'active' : ''}`}
-          onClick={() => setSubjectFilter('cat')}
-        >🐱 Cats</button>
-      </div>
+      {filterDrawer}
       {editing && filteredRecordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
           {filteredRecordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
