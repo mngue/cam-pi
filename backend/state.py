@@ -273,7 +273,6 @@ class CameraStateMachine:
             indices = [int(i * total_frames / num_samples) for i in range(num_samples)]
 
             frames_dir = rec_dir / "frames"
-            frames_dir.mkdir(exist_ok=True)
 
             detection_frames = []
             has_human = False
@@ -301,6 +300,8 @@ class CameraStateMachine:
 
                 annotated = detector.annotate(frame_bytes, dets)
                 thumb_name = f"{frame_idx:05d}.jpg"
+                # Create frames/ directory lazily — only when we have detections to write
+                frames_dir.mkdir(exist_ok=True)
                 (frames_dir / thumb_name).write_bytes(annotated)
 
                 timestamp_sec = round(frame_idx / fps, 1)

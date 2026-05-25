@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -108,17 +109,23 @@ class SubjectDetector:
 
 
 _detector: SubjectDetector | None = None
+_detector_lock = threading.Lock()
 
 
 def get_detector() -> SubjectDetector:
     """Return the global SubjectDetector singleton. Creates it on first call.
 
+    Thread-safe: uses double-checked locking so concurrent analysis threads
+    don't race to load the model files.
+
     Raises FileNotFoundError if model files are not present.
     """
     global _detector
     if _detector is None:
-        from settings import get_settings
-        _detector = SubjectDetector(
-            confidence_threshold=get_settings().detection_confidence
-        )
+        with _detector_lock:
+            if _detector is None:
+                from settings import get_settings
+                _detector = SubjectDetector(
+                    confidence_threshold=get_settings().detection_confidence
+                )
     return _detector

@@ -4,6 +4,16 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# Preflight: check that MobileNet-SSD model files are present
+PROTOTXT="$ROOT/backend/models/MobileNetSSD_deploy.prototxt"
+CAFFEMODEL="$ROOT/backend/models/MobileNetSSD_deploy.caffemodel"
+if [[ ! -f "$PROTOTXT" || ! -f "$CAFFEMODEL" ]]; then
+  echo "⚠️  Subject detection model files not found."
+  echo "   Run:  bash scripts/download_models.sh"
+  echo "   Detection features will be disabled until models are installed."
+  echo ""
+fi
+
 source backend/.venv/bin/activate
 
 cd frontend

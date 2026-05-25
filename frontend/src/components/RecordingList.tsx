@@ -130,13 +130,14 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const selectAll = () => {
-    const allSelected = recordings.every((r) => selected.has(r.id));
+    // Operate on the filtered list so hidden recordings are never inadvertently selected
+    const allSelected = filteredRecordings.every((r) => selected.has(r.id));
     setSelected((prev) => {
       const next = new Set(prev);
       if (allSelected) {
-        recordings.forEach((r) => next.delete(r.id));
+        filteredRecordings.forEach((r) => next.delete(r.id));
       } else {
-        recordings.forEach((r) => next.add(r.id));
+        filteredRecordings.forEach((r) => next.add(r.id));
       }
       return next;
     });
@@ -342,9 +343,9 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           onClick={() => setSubjectFilter('cat')}
         >🐱 Cats</button>
       </div>
-      {editing && recordings.length > 1 && (
+      {editing && filteredRecordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
-          {recordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
+          {filteredRecordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
         </button>
       )}
       <ul className="recording-list">

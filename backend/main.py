@@ -112,6 +112,21 @@ app.add_middleware(
 )
 
 
+def _safe_recording_id(sm, recording_id: str) -> Path | None:
+    """Return the recording subdirectory path if recording_id is safe (no path traversal).
+
+    Resolves the candidate path and checks it is a direct child of recordings_dir,
+    defending against percent-encoded ``../`` or other traversal attempts.
+    Returns None if the ID would escape the recordings directory.
+    """
+    recordings_root = sm.recordings_dir.resolve()
+    candidate = (sm.recordings_dir / recording_id).resolve()
+    # Must be exactly one level below recordings_dir, not a sibling or ancestor
+    if candidate.parent != recordings_root:
+        return None
+    return candidate
+
+
 def _generate_mjpeg():
     state_machine = get_state_machine()
     camera = get_camera()
@@ -187,8 +202,8 @@ def delete_recordings(ids: list[str]):
     sm = get_state_machine()
     deleted = []
     for rec_id in ids:
-        rec_dir = sm.recordings_dir / rec_id
-        if rec_dir.is_dir():
+        rec_dir = _safe_recording_id(sm, rec_id)
+        if rec_dir is not None and rec_dir.is_dir():
             shutil.rmtree(rec_dir)
             deleted.append(rec_id)
     return {"deleted": deleted}
@@ -197,7 +212,10 @@ def delete_recordings(ids: list[str]):
 @app.get("/recordings/{recording_id}/thumbnail")
 def get_thumbnail(recording_id: str):
     sm = get_state_machine()
-    filepath = sm.recordings_dir / recording_id / "thumbnail.jpg"
+    rec_dir = _safe_recording_id(sm, recording_id)
+    if rec_dir is None:
+        return JSONResponse(status_code=404, content={"error": "Recording not found"})
+    filepath = rec_dir / "thumbnail.jpg"
     if not filepath.exists():
         return JSONResponse(status_code=404, content={"error": "Thumbnail not found"})
     return FileResponse(filepath, media_type="image/jpeg")
@@ -206,7 +224,10 @@ def get_thumbnail(recording_id: str):
 @app.get("/recordings/{recording_id}/detections")
 def get_detections(recording_id: str):
     sm = get_state_machine()
-    det_path = sm.recordings_dir / recording_id / "detections.json"
+    rec_dir = _safe_recording_id(sm, recording_id)
+    if rec_dir is None:
+        return JSONResponse(status_code=404, content={"error": "Recording not found"})
+    det_path = rec_dir / "detections.json"
     if not det_path.exists():
         return JSONResponse(status_code=404, content={"error": "Not yet analyzed"})
     return JSONResponse(content=json.loads(det_path.read_text()))
@@ -215,9 +236,12 @@ def get_detections(recording_id: str):
 @app.get("/recordings/{recording_id}/frames/{filename}")
 def get_detection_frame(recording_id: str, filename: str):
     sm = get_state_machine()
-    # Use Path.name to prevent path traversal
+    rec_dir = _safe_recording_id(sm, recording_id)
+    if rec_dir is None:
+        return JSONResponse(status_code=404, content={"error": "Recording not found"})
+    # Use Path.name to prevent path traversal within the frames subdirectory
     safe_name = Path(filename).name
-    frame_path = sm.recordings_dir / recording_id / "frames" / safe_name
+    frame_path = rec_dir / "frames" / safe_name
     if not frame_path.exists():
         return JSONResponse(status_code=404, content={"error": "Frame not found"})
     return FileResponse(frame_path, media_type="image/jpeg")
@@ -226,7 +250,10 @@ def get_detection_frame(recording_id: str, filename: str):
 @app.get("/recordings/{recording_id}")
 def get_recording(recording_id: str):
     sm = get_state_machine()
-    filepath = sm.recordings_dir / recording_id / "video.mp4"
+    rec_dir = _safe_recording_id(sm, recording_id)
+    if rec_dir is None:
+        return JSONResponse(status_code=404, content={"error": "Recording not found"})
+    filepath = rec_dir / "video.mp4"
     if not filepath.exists():
         return JSONResponse(status_code=404, content={"error": "Recording not found"})
     return FileResponse(
