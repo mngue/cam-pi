@@ -41,6 +41,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
   const [showFilterModal, setShowFilterModal] = useState(false);
+  const [subjectFilter, setSubjectFilter] = useState<'all' | 'human' | 'cat'>('all');
   const [draftFrom, setDraftFrom] = useState("");
   const [draftTo, setDraftTo] = useState("");
   const filterFromRef = useRef("");
@@ -184,6 +185,11 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const hasFilter = !!(filterFrom || filterTo);
+  const filteredRecordings = recordings.filter(rec => {
+    if (subjectFilter === 'human') return rec.has_human;
+    if (subjectFilter === 'cat') return rec.has_cat;
+    return true;
+  });
 
   const openFilterModal = () => {
     setDraftFrom(filterFrom);
@@ -322,13 +328,27 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         </div>
       </div>
       {filterModal}
+      <div className="subject-filter">
+        <button
+          className={`subject-filter-btn ${subjectFilter === 'all' ? 'active' : ''}`}
+          onClick={() => setSubjectFilter('all')}
+        >All</button>
+        <button
+          className={`subject-filter-btn ${subjectFilter === 'human' ? 'active' : ''}`}
+          onClick={() => setSubjectFilter('human')}
+        >👤 Humans</button>
+        <button
+          className={`subject-filter-btn ${subjectFilter === 'cat' ? 'active' : ''}`}
+          onClick={() => setSubjectFilter('cat')}
+        >🐱 Cats</button>
+      </div>
       {editing && recordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
           {recordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
         </button>
       )}
       <ul className="recording-list">
-        {recordings.map((rec) => (
+        {filteredRecordings.map((rec) => (
           <li key={rec.id} className={`recording-item ${editing && selected.has(rec.id) ? "selected" : ""}`}>
             {editing && (
               <label className="recording-checkbox" onClick={(e) => e.stopPropagation()}>
@@ -349,6 +369,10 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               ) : (
                 <span className="recording-icon">📹</span>
               )}
+              <span className="recording-badges">
+                {rec.has_human && <span className="badge badge-human" title="Human detected">👤</span>}
+                {rec.has_cat && <span className="badge badge-cat" title="Cat detected">🐱</span>}
+              </span>
               <span className="recording-info">
                 <span className="recording-time">{rec.timestamp}</span>
                 <span className="recording-meta">
