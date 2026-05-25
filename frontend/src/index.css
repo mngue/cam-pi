@@ -601,8 +601,28 @@ header h1 {
 
 .recording-badges {
   display: flex;
-  gap: 0.15rem;
-  font-size: 0.85rem;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.badge-human {
+  background: #1e3a5f;
+  color: #7eb8f7;
+}
+
+.badge-cat {
+  background: #3a2a1e;
+  color: #f7b87e;
 }
 
 .recording-meta {

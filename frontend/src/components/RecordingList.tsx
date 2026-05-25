@@ -364,8 +364,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
                 </span>
                 {(rec.has_human || rec.has_cat) && (
                   <span className="recording-badges">
-                    {rec.has_human && <span className="badge badge-human" title="Human detected">👤</span>}
-                    {rec.has_cat && <span className="badge badge-cat" title="Cat detected">🐱</span>}
+                    {rec.has_human && <span className="badge badge-human">Human</span>}
+                    {rec.has_cat && <span className="badge badge-cat">Cat</span>}
                   </span>
                 )}
               </span>
