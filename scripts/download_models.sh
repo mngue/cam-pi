@@ -15,32 +15,21 @@ mkdir -p "$MODELS_DIR"
 PROTOTXT="$MODELS_DIR/MobileNetSSD_deploy.prototxt"
 CAFFEMODEL="$MODELS_DIR/MobileNetSSD_deploy.caffemodel"
 
+MIRROR="https://raw.githubusercontent.com/djmv/MobilNet_SSD_opencv/master"
+
 if [ ! -f "$PROTOTXT" ]; then
     echo "Downloading MobileNetSSD_deploy.prototxt..."
-    curl -fsSL \
-        "https://raw.githubusercontent.com/chuanqi305/MobileNet-SSD/master/MobileNetSSD_deploy.prototxt" \
-        -o "$PROTOTXT"
+    curl -fsSL "$MIRROR/MobileNetSSD_deploy.prototxt" -o "$PROTOTXT"
     echo "  done ($(wc -c < "$PROTOTXT") bytes)"
 fi
 
 if [ ! -f "$CAFFEMODEL" ]; then
     echo "Downloading MobileNetSSD_deploy.caffemodel (~23 MB)..."
-    # VOC-trained model from chuanqi305/MobileNet-SSD (includes person=15, cat=8)
-    curl -fsSL -L \
-        "https://drive.google.com/uc?export=download&id=0B3gersZ2cHIxRm5PMWRoTkdHdHc" \
-        -o "$CAFFEMODEL"
+    curl -fsSL "$MIRROR/MobileNetSSD_deploy.caffemodel" -o "$CAFFEMODEL"
     FILESIZE=$(wc -c < "$CAFFEMODEL" 2>/dev/null || echo "0")
     if [ "${FILESIZE:-0}" -lt 10000000 ]; then
         rm -f "$CAFFEMODEL"
-        echo ""
-        echo "  ERROR: Download failed — Google Drive returned an HTML page instead of the binary."
-        echo "  This happens when Google Drive requires a browser-based confirmation."
-        echo ""
-        echo "  To download manually:"
-        echo "    1. Open https://drive.google.com/file/d/0B3gersZ2cHIxRm5PMWRoTkdHdHc/view in a browser"
-        echo "    2. Download the file and place it at:"
-        echo "       $CAFFEMODEL"
-        echo ""
+        echo "ERROR: Download appears incomplete (got ${FILESIZE} bytes, expected ~23 MB)."
         exit 1
     fi
     echo "  done (${FILESIZE} bytes)"
