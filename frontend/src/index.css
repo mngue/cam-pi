@@ -601,6 +601,38 @@ header h1 {
   text-align: center;
 }
 
+.subject-filter {
+  display: flex;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+}
+
+.subject-filter-btn {
+  flex: 1;
+  padding: 0.3rem 0.5rem;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--btn-color-muted);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--btn-shadow);
+  cursor: pointer;
+  transition: var(--btn-transition);
+  white-space: nowrap;
+}
+
+.subject-filter-btn:hover {
+  color: var(--btn-color);
+  border-color: var(--btn-border-color-hover);
+}
+
+.subject-filter-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--btn-bg);
+}
+
 .recording-list {
   list-style: none;
 }
