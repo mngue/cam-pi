@@ -263,34 +263,6 @@ body {
     overflow-y: visible;
   }
 
-  .modal-body {
-    flex-direction: column;
-  }
-
-  .modal-video {
-    max-height: 40vh;
-  }
-
-  .detections-panel {
-    flex: 0 0 auto;
-    flex-direction: row;
-    max-height: none;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-
-  .detections-panel-title {
-    display: none;
-  }
-
-  .detection-frames {
-    flex-direction: row;
-    gap: 0.5rem;
-  }
-
-  .detection-frame {
-    flex: 0 0 100px;
-  }
 }
 
 /* =============================================
@@ -923,6 +895,37 @@ header h1 {
 
 .detection-label {
   white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .modal-body {
+    flex-direction: column;
+  }
+
+  .modal-video {
+    max-height: 40vh;
+  }
+
+  .detections-panel {
+    flex: 0 0 auto;
+    flex-direction: row;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .detections-panel-title {
+    display: none;
+  }
+
+  .detection-frames {
+    flex-direction: row;
+    gap: 0.5rem;
+  }
+
+  .detection-frame {
+    flex: 0 0 100px;
+  }
 }
 
 /* =============================================
