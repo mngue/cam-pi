@@ -824,27 +824,23 @@ header h1 {
 
 .modal-body {
   display: flex;
-  flex-direction: row;
+  flex-direction: column;
   gap: 0.75rem;
-  align-items: flex-start;
   overflow: hidden;
 }
 
 .modal-video {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 100%;
+  width: 100%;
   max-height: 70vh;
   display: block;
 }
 
 .detections-panel {
-  flex: 0 0 140px;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  max-height: 70vh;
-  overflow-y: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .detections-panel-title {
@@ -857,11 +853,12 @@ header h1 {
 
 .detection-frames {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: 0.5rem;
 }
 
 .detection-frame {
+  flex: 0 0 120px;
   cursor: pointer;
   border-radius: var(--radius);
   overflow: hidden;
@@ -898,33 +895,16 @@ header h1 {
 }
 
 @media (max-width: 768px) {
-  .modal-body {
-    flex-direction: column;
-  }
-
   .modal-video {
     max-height: 40vh;
-  }
-
-  .detections-panel {
-    flex: 0 0 auto;
-    flex-direction: row;
-    max-height: none;
-    overflow-x: auto;
-    overflow-y: hidden;
   }
 
   .detections-panel-title {
     display: none;
   }
 
-  .detection-frames {
-    flex-direction: row;
-    gap: 0.5rem;
-  }
-
   .detection-frame {
-    flex: 0 0 100px;
+    flex: 0 0 90px;
   }
 }
 
