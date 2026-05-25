@@ -1,12 +1,13 @@
 VENV := backend/.venv
 PIP  := $(VENV)/bin/pip
 
-.PHONY: help install install-backend install-frontend run run-no-build run-camera dev-backend dev-frontend svc-start svc-start-camera svc-stop svc-restart logs
+.PHONY: help install install-backend install-frontend download-models run run-no-build run-camera dev-backend dev-frontend svc-start svc-start-camera svc-stop svc-restart logs
 
 help:
 	@echo "  make install            Create venv and install all dependencies"
 	@echo "  make install-backend    Create venv and install Python packages"
 	@echo "  make install-frontend   Install npm packages"
+	@echo "  make download-models    Download MobileNet-SSD model files for subject detection"
 	@echo "  make run                Build frontend and start hub server"
 	@echo "  make run-no-build       Start hub server without rebuilding frontend"
 	@echo "  make run-camera         Start camera-only server (no frontend)"
@@ -26,6 +27,9 @@ install-backend:
 
 install-frontend:
 	cd frontend && npm install
+
+download-models:
+	bash scripts/download_models.sh
 
 run:
 	./scripts/run.sh
