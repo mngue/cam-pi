@@ -140,6 +140,7 @@ body {
 .main-layout {
   display: flex;
   gap: var(--layout-gap);
+  align-items: flex-start;
 }
 
 .main-feed {
