@@ -5,6 +5,13 @@ import SettingsModal from "./components/SettingsModal";
 import { useTheme } from "./hooks/useTheme";
 import { Camera, DetectionFrame, DetectionResult, Recording } from "./types";
 
+// In dev mode the frontend runs on a different port than the backend.
+// Use the same hostname but point directly at the backend port so
+// we don't need a proxy and the MJPEG stream works reliably.
+const LOCAL_BASE = import.meta.env.DEV
+  ? `http://${window.location.hostname}:8000`
+  : "";
+
 function App() {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
@@ -20,15 +27,20 @@ function App() {
   });
 
   useEffect(() => {
-    fetch("/cameras")
+    fetch(`${LOCAL_BASE}/cameras`)
       .then((res) => res.json())
       .then((data: Camera[]) => {
-        setCameras(data);
-        if (data.length > 0) setActiveCamera(data[0]);
+        // In dev mode, local cameras have url:"" which resolves to the Vite
+        // port. Rewrite them to point at the backend port directly.
+        const patched = data.map((c) =>
+          c.url === "" ? { ...c, url: LOCAL_BASE } : c
+        );
+        setCameras(patched);
+        if (patched.length > 0) setActiveCamera(patched[0]);
       })
       .catch(() => {
         // Fallback: single local camera (backward compat)
-        const fallback = { id: "local", name: "Camera", url: "" };
+        const fallback = { id: "local", name: "Camera", url: LOCAL_BASE };
         setCameras([fallback]);
         setActiveCamera(fallback);
       });
