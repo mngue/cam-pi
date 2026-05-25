@@ -29,6 +29,7 @@ The recording ID is the timestamp string (e.g., `2026-05-25_10-30-00`).
 ### Migration
 
 On `CameraStateMachine.__init__()`, a migration pass runs automatically:
+
 - Scans `recordings/` for flat `.mp4` files
 - Creates `recordings/{stem}/` subdirectory
 - Moves `{stem}.mp4` → `{stem}/video.mp4`
@@ -42,6 +43,7 @@ On `CameraStateMachine.__init__()`, a migration pass runs automatically:
 ### `backend/detection.py` (new)
 
 `SubjectDetector` class:
+
 - Loads MobileNet-SSD at instantiation from `backend/models/`
 - Raises a clear error at startup if model files are missing
 - `detect(frame: bytes) -> list[Detection]` — resizes to 300×300, runs inference, filters to `person` and `cat` classes with confidence ≥ 0.5 (configurable), returns list of `Detection(class_name, confidence, box)` where box coords are fractions of frame size (portable across resolutions)
@@ -50,6 +52,7 @@ On `CameraStateMachine.__init__()`, a migration pass runs automatically:
 ### `backend/models/` (new)
 
 Two model files (~23 MB total):
+
 - `MobileNetSSD_deploy.prototxt`
 - `MobileNetSSD_deploy.caffemodel`
 
@@ -60,6 +63,7 @@ Downloaded via `scripts/download_models.sh` from the OpenCV samples repository. 
 **`_record()`:** After the existing `camera.stop()` → `_free_disk_space()` → state transition sequence completes, spawn a daemon thread running `_analyze_recording(recording_dir)`. The state machine returns to MONITORING/STREAMING immediately; analysis runs in the background.
 
 **`_analyze_recording(recording_dir: Path)`:**
+
 1. Open `video.mp4` with `cv2.VideoCapture`; if it fails to open, log a warning and return without writing `detections.json` (clip will remain "unanalyzed")
 2. Extract 10 evenly-spaced frames across the full duration
 3. Run `SubjectDetector.detect()` on each frame
@@ -77,7 +81,11 @@ Downloaded via `scripts/download_models.sh` from the OpenCV samples repository. 
       "timestamp_sec": 9.0,
       "thumbnail": "003.jpg",
       "detections": [
-        {"class": "person", "confidence": 0.87, "box": {"x": 0.21, "y": 0.10, "w": 0.17, "h": 0.58}}
+        {
+          "class": "person",
+          "confidence": 0.87,
+          "box": { "x": 0.21, "y": 0.1, "w": 0.17, "h": 0.58 }
+        }
       ]
     }
   ]
@@ -98,19 +106,19 @@ Add `detection_confidence: float = 0.5` setting.
 
 **Updated endpoints:**
 
-| Endpoint | Change |
-|---|---|
-| `GET /recordings` | Each item gains `has_human`, `has_cat`, `analyzed` bool fields |
-| `GET /recordings/{id}` | Serve `recordings/{id}/video.mp4` |
-| `GET /recordings/{id}/thumbnail` | Serve `recordings/{id}/thumbnail.jpg` |
-| `DELETE /recordings` | `shutil.rmtree` the subdirectory |
+| Endpoint                         | Change                                                         |
+| -------------------------------- | -------------------------------------------------------------- |
+| `GET /recordings`                | Each item gains `has_human`, `has_cat`, `analyzed` bool fields |
+| `GET /recordings/{id}`           | Serve `recordings/{id}/video.mp4`                              |
+| `GET /recordings/{id}/thumbnail` | Serve `recordings/{id}/thumbnail.jpg`                          |
+| `DELETE /recordings`             | `shutil.rmtree` the subdirectory                               |
 
 **New endpoints:**
 
-| Endpoint | Purpose |
-|---|---|
-| `GET /recordings/{id}/detections` | Return `detections.json` (404 if not yet analyzed) |
-| `GET /recordings/{id}/frames/{filename}` | Serve an annotated detection frame JPEG |
+| Endpoint                                 | Purpose                                            |
+| ---------------------------------------- | -------------------------------------------------- |
+| `GET /recordings/{id}/detections`        | Return `detections.json` (404 if not yet analyzed) |
+| `GET /recordings/{id}/frames/{filename}` | Serve an annotated detection frame JPEG            |
 
 ## Frontend
 
