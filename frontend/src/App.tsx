@@ -1,14 +1,16 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
 import { useTheme } from "./hooks/useTheme";
-import { Camera, Recording } from "./types";
+import { Camera, DetectionResult, Recording } from "./types";
 
 function App() {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
+  const [detectionResult, setDetectionResult] = useState<DetectionResult | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [showSettings, setShowSettings] = useState(false);
   const { theme, toggle } = useTheme();
   const [streamTimeout, setStreamTimeout] = useState(() => {
@@ -53,6 +55,17 @@ function App() {
   }, [selectedRecording]);
 
   const baseUrl = activeCamera?.url ?? "";
+
+  useEffect(() => {
+    if (!selectedRecording) {
+      setDetectionResult(null);
+      return;
+    }
+    fetch(`${baseUrl}/recordings/${selectedRecording.id}/detections`)
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: DetectionResult | null) => setDetectionResult(data))
+      .catch(() => setDetectionResult(null));
+  }, [selectedRecording, baseUrl]);
 
   return (
     <div className="app">
@@ -116,12 +129,47 @@ function App() {
                 </div>
                 <button onClick={() => setSelectedRecording(null)}>✕</button>
               </div>
-              <video
-                src={`${baseUrl}/recordings/${selectedRecording.id}`}
-                controls
-                autoPlay
-                className="modal-video"
-              />
+              <div className="modal-body">
+                <video
+                  ref={videoRef}
+                  src={`${baseUrl}/recordings/${selectedRecording.id}`}
+                  controls
+                  autoPlay
+                  className="modal-video"
+                />
+                {detectionResult && detectionResult.frames.length > 0 && (
+                  <div className="detections-panel">
+                    <h4 className="detections-panel-title">Detections</h4>
+                    <div className="detection-frames">
+                      {detectionResult.frames.map(frame => (
+                        <div
+                          key={frame.frame_index}
+                          className="detection-frame"
+                          onClick={() => {
+                            if (videoRef.current) {
+                              videoRef.current.currentTime = frame.timestamp_sec;
+                            }
+                          }}
+                        >
+                          <img
+                            src={`${baseUrl}/recordings/${selectedRecording.id}/frames/${frame.thumbnail}`}
+                            alt={`Detection at ${frame.timestamp_sec}s`}
+                            className="detection-frame-img"
+                          />
+                          <div className="detection-frame-label">
+                            <span className="detection-frame-time">{frame.timestamp_sec}s</span>
+                            {frame.detections.map((d, i) => (
+                              <span key={i} className="detection-label">
+                                {d.class === 'person' ? '👤' : '🐱'} {Math.round(d.confidence * 100)}%
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
