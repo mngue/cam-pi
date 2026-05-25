@@ -356,11 +356,10 @@ header h1 {
 
 .feed-toolbar {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 1rem;
-  padding: 0.5rem;
-  background: var(--bg-elevated);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 0.5rem 0;
+  background: transparent;
 }
 
 .toolbar-button {
