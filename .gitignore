@@ -14,6 +14,7 @@ backend/settings.json
 backend/recordings.db
 backend/recordings.db-*
 
-# MobileNet-SSD model files (downloaded separately via scripts/download_models.sh)
+# Detection model files (downloaded separately via scripts/download_models.sh)
+backend/models/*.onnx
 backend/models/*.prototxt
 backend/models/*.caffemodel
