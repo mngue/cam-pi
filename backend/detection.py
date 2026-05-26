@@ -145,16 +145,18 @@ class SubjectDetector:
             return frame
 
         ih, iw = img.shape[:2]
+        # OpenCV uses BGR, so red is (0, 0, 255).
+        red = (0, 0, 255)
         for det in detections:
             x1 = int(det.x * iw)
             y1 = int(det.y * ih)
             x2 = int((det.x + det.w) * iw)
             y2 = int((det.y + det.h) * ih)
             label = f"{det.class_name} {det.confidence:.0%}"
-            cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.rectangle(img, (x1, y1), (x2, y2), red, 2)
             cv2.putText(
                 img, label, (x1, max(y1 - 6, 12)),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1,
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, red, 1,
             )
 
         success, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
