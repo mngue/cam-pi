@@ -152,6 +152,9 @@ function App() {
                     <h4 className="detections-panel-title">Detections</h4>
                     <div className="detection-frames">
                       {detectionResult.frames.map(frame => {
+                        const classes = new Set(frame.detections.map(d => d.class));
+                        const hasHuman = classes.has('person');
+                        const hasCat = classes.has('cat');
                         const tooltip = frame.detections
                           .map(d => `${d.class === 'person' ? '👤' : '🐱'} ${Math.round(d.confidence * 100)}%`)
                           .join('  ');
@@ -169,6 +172,20 @@ function App() {
                             />
                             <div className="detection-frame-label">
                               <span className="detection-frame-time">{frame.timestamp_sec}s</span>
+                              {(hasHuman || hasCat) && (
+                                <span className="detection-frame-badges">
+                                  {hasHuman && (
+                                    <span className="badge badge-human badge-icon-only" title="Human">
+                                      <img src="/human.jpeg" alt="Human" className="badge-icon" />
+                                    </span>
+                                  )}
+                                  {hasCat && (
+                                    <span className="badge badge-cat badge-icon-only" title="Cat">
+                                      <img src="/cat.jpeg" alt="Cat" className="badge-icon" />
+                                    </span>
+                                  )}
+                                </span>
+                              )}
                             </div>
                           </div>
                         );

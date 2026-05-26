@@ -13,6 +13,7 @@ backend/cameras.json
 backend/settings.json
 backend/recordings.db
 backend/recordings.db-*
+*.orig
 
 # Detection model files (downloaded separately via scripts/download_models.sh)
 backend/models/*.onnx
