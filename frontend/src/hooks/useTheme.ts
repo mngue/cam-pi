@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 
-export type Theme = 'dark' | 'win95';
+export type Theme = 'dark';
+
+const DEFAULT_THEME: Theme = 'dark';
 
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(
-    () => (localStorage.getItem('theme') as Theme) ?? 'dark'
+    () => (localStorage.getItem('theme') as Theme) ?? DEFAULT_THEME
   );
 
   useEffect(() => {
@@ -12,7 +14,5 @@ export function useTheme() {
     localStorage.setItem('theme', theme);
   }, [theme]);
 
-  const toggle = () => setTheme(t => (t === 'dark' ? 'win95' : 'dark'));
-
-  return { theme, toggle };
+  return { theme, setTheme };
 }

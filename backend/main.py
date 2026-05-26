@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
+import db
 from camera import get_camera
 from settings import get_settings
 from state import get_state_machine
@@ -75,6 +76,7 @@ async def lifespan(app: FastAPI):
     yield
     get_state_machine().stop()
     get_camera().stop()
+    db.close_db()
 
 
 _AUTH_USER = os.environ.get("CAMERA_USER", "admin")
@@ -188,9 +190,14 @@ def list_cameras():
 
 
 @app.get("/recordings")
-def list_recordings(limit: int = 20, before: str | None = None, after: str | None = None):
+def list_recordings(
+    limit: int = 20,
+    before: str | None = None,
+    after: str | None = None,
+    subject: str | None = None,
+):
     sm = get_state_machine()
-    results = sm.get_recordings(limit=limit, before=before, after=after)
+    results = sm.get_recordings(limit=limit, before=before, after=after, subject=subject)
     has_more = len(results) > limit
     recordings = results[:limit]
     return {"recordings": recordings, "has_more": has_more}
@@ -221,10 +228,10 @@ def get_detections(recording_id: str):
     rec_dir = _safe_recording_id(sm, recording_id)
     if rec_dir is None:
         return JSONResponse(status_code=404, content={"error": "Recording not found"})
-    det_path = rec_dir / "detections.json"
-    if not det_path.exists():
+    payload = db.get_recording_detections(recording_id)
+    if payload is None:
         return JSONResponse(status_code=404, content={"error": "Not yet analyzed"})
-    return JSONResponse(content=json.loads(det_path.read_text()))
+    return JSONResponse(content=payload)
 
 
 @app.get("/recordings/{recording_id}/frames/{filename}")

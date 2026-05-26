@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Recording } from "../types";
+import DateRangePicker from "./DateRangePicker";
 
 interface Props {
   onSelect: (recording: Recording) => void;
@@ -43,6 +44,7 @@ function toDatetimeLocal(date: Date): string {
 function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -56,25 +58,35 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [draftTo, setDraftTo] = useState("");
   const filterFromRef = useRef("");
   const filterToRef = useRef("");
+  const subjectFilterRef = useRef<'all' | 'human' | 'cat'>('all');
   filterFromRef.current = filterFrom;
   filterToRef.current = filterTo;
+  subjectFilterRef.current = subjectFilter;
   const sentinelRef = useRef<HTMLDivElement>(null);
   const recordingsRef = useRef<Recording[]>([]);
   recordingsRef.current = recordings;
+  // Track in-flight fetches so the IntersectionObserver can't kick off a
+  // cascade of paginated requests during the initial load.
+  const fetchInFlightRef = useRef(false);
 
   const fetchRecordings = useCallback(async (mode: "initial" | "more" | "poll" = "initial", before?: string) => {
+    if (fetchInFlightRef.current && mode !== "poll") return;
+    fetchInFlightRef.current = true;
     if (mode === "more") setLoadingMore(true);
+    else if (mode === "initial") setRefreshing(true);
 
     try {
       const params = new URLSearchParams({ limit: "20" });
       const fromVal = filterFromRef.current;
       const toVal = filterToRef.current;
+      const subjectVal = subjectFilterRef.current;
       if (before) {
         params.set("before", before);
       } else if (toVal) {
         params.set("before", toVal.replace("T", " "));
       }
       if (fromVal) params.set("after", fromVal.replace("T", " "));
+      if (subjectVal !== "all") params.set("subject", subjectVal);
 
       const res = await fetch(`${baseUrl}/recordings?${params}`);
       const data = await res.json();
@@ -87,9 +99,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       } else if (mode === "poll") {
         setRecordings((prev) => {
           if (prev.length === 0) return items;
+          const fresh = new Map(items.map((r) => [r.id, r]));
+          // Replace existing rows with fresh copies so newly-analyzed
+          // has_cat / has_human flips show up without a hard reload.
+          const updated = prev.map((r) => fresh.get(r.id) ?? r);
           const existingIds = new Set(prev.map((r) => r.id));
           const newItems = items.filter((r) => !existingIds.has(r.id));
-          return newItems.length > 0 ? [...newItems, ...prev] : prev;
+          return [...newItems, ...updated];
         });
       } else {
         setRecordings(items);
@@ -100,6 +116,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     } finally {
       setLoading(false);
       setLoadingMore(false);
+      setRefreshing(false);
+      fetchInFlightRef.current = false;
     }
   }, [baseUrl]);
 
@@ -110,12 +128,21 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   }, [fetchRecordings]);
 
   useEffect(() => {
+    fetchRecordings("initial");
+  }, [subjectFilter, fetchRecordings]);
+
+  useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!sentinel) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !loadingMore) {
+        if (
+          entries[0].isIntersecting &&
+          hasMore &&
+          !loadingMore &&
+          !fetchInFlightRef.current
+        ) {
           const lastRec = recordingsRef.current[recordingsRef.current.length - 1];
           if (lastRec) fetchRecordings("more", lastRec.timestamp);
         }
@@ -136,20 +163,14 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     });
   };
 
-  const filteredRecordings = recordings.filter(rec => {
-    if (subjectFilter === 'human') return rec.has_human;
-    if (subjectFilter === 'cat') return rec.has_cat;
-    return true;
-  });
-
   const selectAll = () => {
-    const allSelected = filteredRecordings.every((r) => selected.has(r.id));
+    const allSelected = recordings.every((r) => selected.has(r.id));
     setSelected((prev) => {
       const next = new Set(prev);
       if (allSelected) {
-        filteredRecordings.forEach((r) => next.delete(r.id));
+        recordings.forEach((r) => next.delete(r.id));
       } else {
-        filteredRecordings.forEach((r) => next.add(r.id));
+        recordings.forEach((r) => next.add(r.id));
       }
       return next;
     });
@@ -184,9 +205,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     filterToRef.current = to;
     setFilterFrom(from);
     setFilterTo(to);
-    setRecordings([]);
-    setHasMore(false);
-    setLoading(true);
+    // Don't clear `recordings` or flip the full-screen loader; keep the old
+    // list visible until the refetch completes to avoid flicker.
     setTimeout(() => fetchRecordings("initial"), 0);
   }, [fetchRecordings]);
 
@@ -224,6 +244,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
   const clearDateFilter = () => {
     applyFilter("", "");
+    setDraftFrom("");
+    setDraftTo("");
   };
 
   const hasDateFilter = !!(filterFrom || filterTo);
@@ -269,18 +291,22 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         </div>
         <div className="filter-section">
           <h4>Custom range</h4>
-          <div className="filter-range">
-            <label>
-              From
-              <input type="datetime-local" value={draftFrom} onChange={(e) => setDraftFrom(e.target.value)} />
-            </label>
-            <label>
-              To
-              <input type="datetime-local" value={draftTo} onChange={(e) => setDraftTo(e.target.value)} />
-            </label>
-          </div>
+          <DateRangePicker
+            from={draftFrom}
+            to={draftTo}
+            onChange={(f, t) => {
+              setDraftFrom(f);
+              setDraftTo(t);
+            }}
+          />
           <div className="filter-drawer-actions">
-            <button className="filter-modal-save" onClick={saveCustomRange}>Apply range</button>
+            <button
+              className="filter-modal-save"
+              onClick={saveCustomRange}
+              disabled={draftFrom === filterFrom && draftTo === filterTo}
+            >
+              Apply range
+            </button>
           </div>
         </div>
         {hasDateFilter && (
@@ -296,7 +322,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   }
 
   if (recordings.length === 0 && !loading) {
-    if (hasDateFilter) {
+    if (hasActiveFilter) {
       return (
         <div className="recordings">
           <div className="recordings-header">
@@ -317,7 +343,10 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   return (
     <div className="recordings">
       <div className="recordings-header">
-        <h2>Recordings {filterButton}</h2>
+        <h2>
+          Recordings {filterButton}
+          {refreshing && <span className="recordings-refreshing"> updating…</span>}
+        </h2>
         <div className="recordings-header-actions">
           {editing && selected.size > 0 && (
             <button className="delete-button" onClick={deleteSelected} disabled={deleting}>
@@ -330,13 +359,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         </div>
       </div>
       {filterDrawer}
-      {editing && filteredRecordings.length > 1 && (
+      {editing && recordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>
-          {filteredRecordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
+          {recordings.every((r) => selected.has(r.id)) ? "Deselect all" : "Select all"}
         </button>
       )}
       <ul className="recording-list">
-        {filteredRecordings.map((rec) => (
+        {recordings.map((rec) => (
           <li key={rec.id} className={`recording-item ${editing && selected.has(rec.id) ? "selected" : ""}`}>
             {editing && (
               <label className="recording-checkbox" onClick={(e) => e.stopPropagation()}>

@@ -20,7 +20,7 @@ function App() {
   const [previewFrame, setPreviewFrame] = useState<{ frame: DetectionFrame; recordingId: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const { theme, toggle } = useTheme();
+  useTheme();
   const [streamTimeout, setStreamTimeout] = useState(() => {
     const stored = localStorage.getItem("stream_timeout");
     return stored ? parseInt(stored, 10) : 60;
@@ -101,9 +101,6 @@ function App() {
           </nav>
         )}
         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <button className="theme-toggle" onClick={toggle} title="Toggle theme">
-            {theme === "dark" ? "95" : "☾"}
-          </button>
           <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
         </div>
       </header>

@@ -1,4 +1,3 @@
-import json
 import logging
 import shutil
 import threading
@@ -11,6 +10,7 @@ from pathlib import Path
 import cv2
 import psutil
 
+import db
 from camera import get_camera
 from detection import get_detector
 from motion import MotionDetector
@@ -26,10 +26,15 @@ class CameraState(Enum):
 
 
 class CameraStateMachine:
-    def __init__(self, recordings_dir: str = "recordings"):
+    def __init__(self, recordings_dir: str = "recordings", db_path: Path | None = None):
         self.recordings_dir = Path(recordings_dir)
         self.recordings_dir.mkdir(exist_ok=True)
         self._migrate_recordings()
+
+        # SQLite index lives next to the recordings dir. Schema is created on
+        # first call; the DB is *not* populated from disk on startup — run
+        # scripts/index_recordings.py once per Pi to seed it.
+        db.init_db(db_path or self.recordings_dir.parent / "recordings.db")
 
         self.presence_timeout = 5.0
         self.streaming_timeout = 30.0
@@ -43,11 +48,6 @@ class CameraStateMachine:
         self._monitor_thread: threading.Thread | None = None
         self._running = False
         self._last_notification_time = 0.0
-
-        # Recordings cache — rebuilt from disk only when recordings are mutated.
-        # None means the cache is dirty and must be rebuilt on next get_recordings() call.
-        self._recordings_cache: list[dict] | None = None
-        self._cache_lock = threading.Lock()
 
     @property
     def state(self) -> CameraState:
@@ -84,10 +84,6 @@ class CameraStateMachine:
             self._viewer_count = max(0, self._viewer_count - 1)
             if self._viewer_count == 0:
                 self._last_viewer_time = time.time()
-
-    def _invalidate_cache(self):
-        with self._cache_lock:
-            self._recordings_cache = None
 
     def _migrate_recordings(self):
         """Move flat {stem}.mp4 + {stem}.jpg files into {stem}/video.mp4 + {stem}/thumbnail.jpg."""
@@ -248,7 +244,16 @@ class CameraStateMachine:
             else:
                 self._set_state(CameraState.MONITORING)
 
-        self._invalidate_cache()
+        try:
+            size = db._dir_size(rec_dir)
+            db.insert_recording(
+                timestamp,
+                datetime.strptime(timestamp, "%Y-%m-%d_%H-%M-%S").strftime("%Y-%m-%d %H:%M:%S"),
+                size,
+                (rec_dir / "thumbnail.jpg").exists(),
+            )
+        except Exception:
+            logger.exception("Failed to insert recording %s into DB", timestamp)
 
         # Analysis runs in background after state transition completes
         threading.Thread(
@@ -256,7 +261,7 @@ class CameraStateMachine:
         ).start()
 
     def _analyze_recording(self, rec_dir: Path):
-        """Scan 10 evenly-spaced frames from the saved video and write detections.json."""
+        """Scan 10 evenly-spaced frames from the saved video and persist results to the DB."""
         video_path = rec_dir / "video.mp4"
         try:
             detector = get_detector()
@@ -335,14 +340,15 @@ class CameraStateMachine:
                     ],
                 })
 
-            result = {
-                "has_human": has_human,
-                "has_cat": has_cat,
-                "analyzed_at": datetime.now().isoformat(timespec="seconds"),
-                "frames": detection_frames,
-            }
-            (rec_dir / "detections.json").write_text(json.dumps(result, indent=2))
-            self._invalidate_cache()
+            db.update_analysis(
+                rec_dir.name,
+                has_human=has_human,
+                has_cat=has_cat,
+                analyzed_at=datetime.now().isoformat(timespec="seconds"),
+                frames=detection_frames,
+            )
+            # Refresh size now that frames/*.jpg have been written.
+            db.update_size(rec_dir.name, db._dir_size(rec_dir))
             logger.info(
                 "Detection analysis complete for %s: human=%s cat=%s (%d frame(s) with detections)",
                 rec_dir.name, has_human, has_cat, len(detection_frames),
@@ -372,11 +378,11 @@ class CameraStateMachine:
                             rec_dir.name, settings.retention_days,
                         )
                         shutil.rmtree(rec_dir)
+                        db.delete_recording(rec_dir.name)
                         rec_dirs.remove(rec_dir)
                 except ValueError:
                     continue
 
-        deleted_any = False
         while rec_dirs:
             free = shutil.disk_usage(self.recordings_dir).free
             if free >= min_bytes:
@@ -387,73 +393,19 @@ class CameraStateMachine:
                 free // 1_048_576, oldest.name,
             )
             shutil.rmtree(oldest)
-            deleted_any = True
-        if deleted_any:
-            self._invalidate_cache()
+            db.delete_recording(oldest.name)
 
-    def _build_recordings_cache(self) -> list[dict]:
-        """Scan recordings directory and build the full sorted list. Expensive — call rarely."""
-        recordings = []
-        for rec_dir in sorted(
-            (d for d in self.recordings_dir.iterdir() if d.is_dir() and (d / "video.mp4").exists()),
-            reverse=True,
-        ):
-            try:
-                dt = datetime.strptime(rec_dir.name, "%Y-%m-%d_%H-%M-%S")
-                timestamp = dt.strftime("%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                timestamp = rec_dir.name
-
-            # Sum only direct children (video, thumbnail, detections.json) plus the
-            # frames/ subdirectory in a single pass — avoids a recursive rglob walk.
-            size = 0
-            for entry in rec_dir.iterdir():
-                if entry.is_file():
-                    size += entry.stat().st_size
-                elif entry.is_dir():
-                    size += sum(f.stat().st_size for f in entry.iterdir() if f.is_file())
-
-            has_human = False
-            has_cat = False
-            analyzed = False
-            det_path = rec_dir / "detections.json"
-            if det_path.exists():
-                try:
-                    det_data = json.loads(det_path.read_text())
-                    has_human = bool(det_data.get("has_human", False))
-                    has_cat = bool(det_data.get("has_cat", False))
-                    analyzed = True
-                except Exception:
-                    pass
-
-            recordings.append({
-                "id": rec_dir.name,
-                "filename": "video.mp4",
-                "timestamp": timestamp,
-                "size": size,
-                "has_thumbnail": (rec_dir / "thumbnail.jpg").exists(),
-                "has_human": has_human,
-                "has_cat": has_cat,
-                "analyzed": analyzed,
-            })
-        return recordings
-
-    def get_recordings(self, limit: int = 0, before: str | None = None, after: str | None = None) -> list[dict]:
-        with self._cache_lock:
-            if self._recordings_cache is None:
-                self._recordings_cache = self._build_recordings_cache()
-            recordings = self._recordings_cache
-
-        if after:
-            recordings = [r for r in recordings if r["timestamp"] > after]
-        if before:
-            recordings = [r for r in recordings if r["timestamp"] < before]
-        if limit > 0:
-            return recordings[: limit + 1]
-        return recordings
+    def get_recordings(
+        self,
+        limit: int = 0,
+        before: str | None = None,
+        after: str | None = None,
+        subject: str | None = None,
+    ) -> list[dict]:
+        return db.list_recordings(limit=limit, before=before, after=after, subject=subject)
 
     def delete_recordings(self, ids: list[str]) -> list[str]:
-        """Delete recording subdirectories by ID and invalidate the cache."""
+        """Delete recording subdirectories by ID and remove their DB rows."""
         deleted = []
         for rec_id in ids:
             rec_dir = self.recordings_dir / rec_id
@@ -464,7 +416,7 @@ class CameraStateMachine:
                 shutil.rmtree(rec_dir)
                 deleted.append(rec_id)
         if deleted:
-            self._invalidate_cache()
+            db.delete_recordings(deleted)
         return deleted
 
 
