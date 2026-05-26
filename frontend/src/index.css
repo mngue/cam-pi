@@ -168,6 +168,9 @@ body {
   .main-layout {
     flex-direction: column;
   }
+  .main-feed {
+    width: 100%;
+  }
   .main-recordings {
     width: 100%;
     max-height: none;
@@ -326,7 +329,7 @@ header h1 {
   align-items: center;
   justify-content: center;
   width: 100%;
-  padding: 3rem 0;
+  aspect-ratio: 16 / 9;
   background: var(--bg);
 }
 
