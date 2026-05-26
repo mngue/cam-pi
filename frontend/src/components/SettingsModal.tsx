@@ -16,6 +16,7 @@ interface BackendSettings {
   notifications_enabled: boolean;
   ntfy_topic: string;
   notification_cooldown: number;
+  exposure_value: number;
 }
 
 function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutChange }: Props) {
@@ -114,6 +115,25 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     step={0.1}
                     value={settings.motion_min_area}
                     onChange={(e) => update("motion_min_area", parseFloat(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              {/* Camera */}
+              <div className="settings-section">
+                <h4>Camera</h4>
+                <div className="settings-range">
+                  <span>
+                    <span>Exposure (EV)</span>
+                    <span>{settings.exposure_value.toFixed(1)}</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={-8}
+                    max={8}
+                    step={0.5}
+                    value={settings.exposure_value}
+                    onChange={(e) => update("exposure_value", parseFloat(e.target.value))}
                   />
                 </div>
               </div>

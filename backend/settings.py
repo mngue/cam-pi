@@ -15,6 +15,7 @@ VALIDATION_RANGES = {
     "retention_days": (1, 365),
     "notification_cooldown": (30, 3600),
     "detection_confidence": (0.1, 1.0),
+    "exposure_value": (-8.0, 8.0),
 }
 
 
@@ -29,6 +30,7 @@ class Settings:
     ntfy_topic: str = ""
     notification_cooldown: int = 300
     detection_confidence: float = 0.5
+    exposure_value: float = -1.5
 
     def __post_init__(self):
         if not self.ntfy_topic:

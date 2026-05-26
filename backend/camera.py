@@ -13,6 +13,8 @@ from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder
 from picamera2.outputs import FfmpegOutput
 
+from settings import get_settings
+
 
 class AlsaFfmpegOutput(FfmpegOutput):
     """FfmpegOutput that uses ALSA instead of PulseAudio for audio capture."""
@@ -140,12 +142,13 @@ class Camera:
         self._configure()
 
     def _configure(self):
+        exposure_value = get_settings().exposure_value
         kwargs = {
             "main": {"size": self.resolution, "format": "RGB888"},
             "controls": {
                 "FrameRate": self.framerate,
                 "AeConstraintMode": 2,  # Shadows: expose for dark areas, not bright window
-                "ExposureValue": -1.5,  # Reduce overall brightness; tune toward 0 if too dark
+                "ExposureValue": exposure_value,
             },
             "buffer_count": 2,
         }
@@ -154,6 +157,17 @@ class Camera:
             logger.info("Forcing sensor mode %s", self._sensor_mode["size"])
         config = self.picam2.create_video_configuration(**kwargs)
         self.picam2.configure(config)
+        logger.info("Camera configured with ExposureValue=%s", exposure_value)
+
+    def set_exposure_value(self, value: float):
+        """Apply an ExposureValue change at runtime.
+
+        Picamera2 control updates persist across start/stop, so this is enough
+        even when the camera is currently idle in MONITORING.
+        """
+        with self._lock:
+            self.picam2.set_controls({"ExposureValue": float(value)})
+        logger.info("ExposureValue set to %s", value)
 
     def start(self):
         with self._lock:
