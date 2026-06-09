@@ -528,6 +528,8 @@ def test_preroll_clean_start_failure_tolerates_unregistered_cleanup_error(
     "stop_exception",
     [
         RuntimeError("Encoder already stopped"),
+        RuntimeError("Encoder not running"),
+        RuntimeError("Encoder not started"),
         KeyError("missing encoder"),
     ],
 )
