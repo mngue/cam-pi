@@ -113,8 +113,8 @@ def _alsa_device_exists(device: str) -> bool:
         return False
 
 
-def _create_recording_output(filepath: str):
-    if _alsa_device_exists(AUDIO_DEVICE):
+def _create_recording_output(filepath: str, include_audio: bool = True):
+    if include_audio and _alsa_device_exists(AUDIO_DEVICE):
         return AlsaFfmpegOutput(
             filepath,
             audio=True,
@@ -389,7 +389,7 @@ class Camera:
             else:
                 try:
                     recording_error = None
-                    file_output = _create_recording_output(filepath)
+                    file_output = _create_recording_output(filepath, include_audio=False)
                 except Exception:
                     logger.exception(
                         "Pre-roll output setup failed; falling back to normal recording"
