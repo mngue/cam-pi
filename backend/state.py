@@ -133,8 +133,25 @@ class CameraStateMachine:
             disk.free / 1_073_741_824,
         )
 
+    def _check_motion(self, camera, settings, previous_frame: bytes | None):
+        """Sample one frame from the running camera pipeline and detect motion."""
+        camera.start_monitoring_pipeline(settings.pre_record_seconds)
+        current_frame = camera.capture_detection_frame()
+
+        if previous_frame is None:
+            return current_frame, False, None
+
+        detected = self._motion_detector.detect(
+            previous_frame,
+            current_frame,
+            settings.motion_threshold,
+            settings.motion_min_area,
+        )
+        return current_frame, detected, current_frame if detected else None
+
     def _monitor_loop(self):
         camera = get_camera()
+        previous_motion_frame: bytes | None = None
         # Initialise cpu_percent tracking
         psutil.Process().cpu_percent(interval=None)
 
@@ -148,54 +165,49 @@ class CameraStateMachine:
                 time_since_viewer = now - self._last_viewer_time
                 time_since_heartbeat = now - self._last_viewer_heartbeat
 
-            # State transitions
             if current_state == CameraState.STREAMING:
                 if viewer_count == 0 and time_since_viewer >= self.presence_timeout:
-                    camera.stop()
                     with self._lock:
                         self._set_state(CameraState.MONITORING)
+                    current_state = CameraState.MONITORING
                 elif viewer_count > 0 and time_since_heartbeat >= self.streaming_timeout:
                     logger.warning(
                         "No viewer heartbeat for %.0fs, resetting %d stale viewer(s)",
                         time_since_heartbeat,
                         viewer_count,
                     )
-                    camera.stop()
                     with self._lock:
                         self._viewer_count = 0
                         self._set_state(CameraState.MONITORING)
-                time.sleep(0.5)
+                    viewer_count = 0
+                    current_state = CameraState.MONITORING
+            elif current_state == CameraState.MONITORING and viewer_count > 0:
+                with self._lock:
+                    self._set_state(CameraState.STREAMING)
+                current_state = CameraState.STREAMING
 
-            elif current_state == CameraState.MONITORING:
-                if viewer_count > 0:
-                    with self._lock:
-                        self._set_state(CameraState.STREAMING)
-                    continue
+            settings = get_settings()
 
-                settings = get_settings()
-                if not settings.motion_detection_enabled:
-                    time.sleep(2)
-                    continue
+            if not settings.motion_detection_enabled:
+                previous_motion_frame = None
+                camera.stop_monitoring_pipeline(stop_camera=viewer_count == 0)
+                time.sleep(2)
+                continue
 
-                # Start camera, capture two frames, then stop
-                # to free GPU/CMA memory during sleep
-                camera.start()
-                frame_a = camera.capture_frame()
-                time.sleep(1)
-                frame_b = camera.capture_frame()
-                camera.stop()
-
-                if self._motion_detector.detect(
-                    frame_a, frame_b,
-                    settings.motion_threshold,
-                    settings.motion_min_area,
-                ):
+            if current_state in (CameraState.MONITORING, CameraState.STREAMING):
+                previous_motion_frame, detected, thumbnail = self._check_motion(
+                    camera,
+                    settings,
+                    previous_motion_frame,
+                )
+                if detected:
                     with self._lock:
                         self._set_state(CameraState.RECORDING)
-                    logger.info("Motion detected, starting recording")
-                    self._record(thumbnail_frame=frame_b)
+                    logger.info("Motion detected, starting pre-roll recording")
+                    self._record(thumbnail_frame=thumbnail)
+                    previous_motion_frame = None
                 else:
-                    time.sleep(2)
+                    time.sleep(1)
 
             elif current_state == CameraState.RECORDING:
                 # Recording handled by _record(), just wait
@@ -232,10 +244,13 @@ class CameraStateMachine:
 
         self._notify(f"Motion detected at {timestamp.replace('_', ' ')}")
 
+        settings = get_settings()
         camera = get_camera()
-        camera.start()
-        camera.record_video(str(filepath), get_settings().recording_duration)
-        camera.stop()
+        camera.record_with_preroll(
+            str(filepath),
+            settings.recording_duration,
+            settings.pre_record_seconds,
+        )
         self._free_disk_space()
 
         with self._lock:

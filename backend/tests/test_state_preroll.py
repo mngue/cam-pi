@@ -1,0 +1,178 @@
+import importlib
+import sys
+import types
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+
+class FakeMotionDetector:
+    def detect(self, frame_a, frame_b, threshold, min_area):
+        return False
+
+
+class FakeProcess:
+    def cpu_percent(self, interval=None):
+        return 0.0
+
+    def memory_info(self):
+        return types.SimpleNamespace(rss=0)
+
+
+class FakeCamera:
+    def __init__(self):
+        self.started_pipelines = []
+        self.stopped_pipelines = []
+        self.frames = [b"a", b"b"]
+        self.recordings = []
+        self.start_calls = 0
+        self.record_video_calls = []
+        self.stop_calls = 0
+
+    def start_monitoring_pipeline(self, pre_roll_seconds):
+        self.started_pipelines.append(pre_roll_seconds)
+
+    def stop_monitoring_pipeline(self, stop_camera=True):
+        self.stopped_pipelines.append(stop_camera)
+
+    def capture_detection_frame(self):
+        return self.frames.pop(0) if self.frames else b"b"
+
+    def record_with_preroll(self, filepath, duration, pre_roll_seconds):
+        self.recordings.append((Path(filepath).name, duration, pre_roll_seconds))
+        Path(filepath).write_bytes(b"video")
+
+    def start(self):
+        self.start_calls += 1
+
+    def record_video(self, filepath, duration):
+        self.record_video_calls.append((Path(filepath).name, duration))
+
+    def stop(self):
+        self.stop_calls += 1
+
+
+class FakeSettings:
+    motion_detection_enabled = True
+    motion_threshold = 25.0
+    motion_min_area = 0.5
+    recording_duration = 30
+    pre_record_seconds = 5
+    notifications_enabled = False
+    ntfy_topic = ""
+    notification_cooldown = 300
+    retention_days = 30
+
+
+@pytest.fixture
+def state_module(monkeypatch):
+    fake_motion = types.ModuleType("motion")
+    fake_motion.MotionDetector = FakeMotionDetector
+
+    fake_detection = types.ModuleType("detection")
+    fake_detection.get_detector = lambda: None
+
+    fake_camera = types.ModuleType("camera")
+    fake_camera.get_camera = lambda: FakeCamera()
+
+    fake_cv2 = types.ModuleType("cv2")
+    fake_cv2.CAP_PROP_FRAME_COUNT = 7
+    fake_cv2.CAP_PROP_FPS = 5
+    fake_cv2.CAP_PROP_POS_FRAMES = 1
+    fake_cv2.VideoCapture = lambda path: None
+
+    fake_psutil = types.ModuleType("psutil")
+    fake_psutil.Process = lambda: FakeProcess()
+    fake_psutil.virtual_memory = lambda: types.SimpleNamespace(percent=0)
+    fake_psutil.sensors_temperatures = lambda: {}
+
+    monkeypatch.setitem(sys.modules, "motion", fake_motion)
+    monkeypatch.setitem(sys.modules, "detection", fake_detection)
+    monkeypatch.setitem(sys.modules, "camera", fake_camera)
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
+
+    sys.modules.pop("state", None)
+    module = importlib.import_module("state")
+    yield module
+    sys.modules.pop("state", None)
+
+
+class FixedDateTime(datetime):
+    @classmethod
+    def now(cls):
+        return cls(2026, 6, 9, 12, 34, 56)
+
+
+def test_check_motion_uses_running_pipeline_and_returns_trigger_thumbnail(tmp_path, state_module):
+    camera = FakeCamera()
+    settings = FakeSettings()
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    sm._motion_detector.detect = lambda frame_a, frame_b, threshold, min_area: True
+
+    previous, detected, thumbnail = sm._check_motion(camera, settings, previous_frame=None)
+    previous, detected, thumbnail = sm._check_motion(camera, settings, previous_frame=previous)
+
+    assert camera.started_pipelines == [5, 5]
+    assert camera.stop_calls == 0
+    assert detected is True
+    assert previous == b"b"
+    assert thumbnail == b"b"
+
+
+def test_record_uses_preroll_api_without_direct_camera_lifecycle(tmp_path, monkeypatch, state_module):
+    camera = FakeCamera()
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: FakeSettings())
+    monkeypatch.setattr(state_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: None)
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    sm._record(thumbnail_frame=b"thumb")
+
+    rec_dir = tmp_path / "2026-06-09_12-34-56"
+    assert camera.recordings == [("video.mp4", 30, 5)]
+    assert camera.start_calls == 0
+    assert camera.record_video_calls == []
+    assert camera.stop_calls == 0
+    assert (rec_dir / "video.mp4").read_bytes() == b"video"
+    assert (rec_dir / "thumbnail.jpg").read_bytes() == b"thumb"
+
+
+def test_monitoring_viewer_transition_keeps_detection_pipeline(tmp_path, monkeypatch, state_module):
+    camera = FakeCamera()
+    settings = FakeSettings()
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(state_module.time, "time", lambda: 100.0)
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    with sm._lock:
+        sm._state = state_module.CameraState.MONITORING
+        sm._viewer_count = 1
+        sm._last_viewer_time = 100.0
+        sm._last_viewer_heartbeat = 100.0
+    sm._running = True
+
+    def stop_after_first_sleep(seconds):
+        sm._running = False
+
+    monkeypatch.setattr(state_module.time, "sleep", stop_after_first_sleep)
+
+    sm._monitor_loop()
+
+    assert sm.state == state_module.CameraState.STREAMING
+    assert camera.started_pipelines == [5]
+    assert camera.stop_calls == 0
