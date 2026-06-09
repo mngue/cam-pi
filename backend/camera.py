@@ -20,6 +20,15 @@ class PreRollCleanupError(RuntimeError):
     """Raised when an existing pre-roll encoder cannot be stopped cleanly."""
 
 
+def _is_unregistered_encoder_stop_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return (
+        "not registered" in message
+        or "not running" in message
+        or "not started" in message
+    )
+
+
 class AlsaFfmpegOutput(FfmpegOutput):
     """FfmpegOutput that uses ALSA instead of PulseAudio for audio capture."""
 
@@ -255,7 +264,8 @@ class Camera:
                     try:
                         self.picam2.stop_encoder(encoder)
                     except Exception as exc:
-                        raise PreRollCleanupError(str(exc)) from exc
+                        if not _is_unregistered_encoder_stop_error(exc):
+                            raise PreRollCleanupError(str(exc)) from exc
                 raise
 
             self._monitoring_encoder = encoder
