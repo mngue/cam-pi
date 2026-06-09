@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 import prctl
 from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder
-from picamera2.outputs import CircularOutput2, FfmpegOutput, PyavOutput
+from picamera2.outputs import CircularOutput2, FfmpegOutput
 
 from settings import get_settings
 
@@ -376,22 +376,9 @@ class Camera:
                 )
                 fallback_to_record_video = True
             else:
-                pyav_error = None
-
-                def on_pyav_error(error):
-                    nonlocal pyav_error
-                    if isinstance(error, Exception):
-                        pyav_error = error
-                    else:
-                        pyav_error = RuntimeError(str(error))
-
                 try:
                     recording_error = None
-                    pyav_output = PyavOutput(filepath)
-                    try:
-                        pyav_output.error_callback = on_pyav_error
-                    except Exception:
-                        logger.debug("PyAV output does not support error_callback")
+                    file_output = FfmpegOutput(filepath)
                 except Exception:
                     logger.exception(
                         "Pre-roll output setup failed; falling back to normal recording"
@@ -401,17 +388,17 @@ class Camera:
                 else:
                     circular_owns_output = False
                     try:
-                        output.open_output(pyav_output)
+                        output.open_output(file_output)
                         circular_owns_output = True
                         time.sleep(duration + pre_roll_seconds)
                     except Exception as exc:
                         logger.exception("Pre-roll recording failed")
                         recording_error = exc
                         if not circular_owns_output:
-                            stop_pyav_output = getattr(pyav_output, "stop", None)
-                            if callable(stop_pyav_output):
+                            stop_file_output = getattr(file_output, "stop", None)
+                            if callable(stop_file_output):
                                 try:
-                                    stop_pyav_output()
+                                    stop_file_output()
                                 except Exception:
                                     logger.exception(
                                         "Failed to stop unowned pre-roll output for %s",
@@ -426,8 +413,6 @@ class Camera:
                             )
                             if recording_error is None:
                                 recording_error = exc
-                        if pyav_error is not None and recording_error is None:
-                            recording_error = pyav_error
                     if recording_error is not None:
                         raise recording_error
 
