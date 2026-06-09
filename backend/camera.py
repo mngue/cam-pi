@@ -264,11 +264,13 @@ class Camera:
 
     def _stop_monitoring_resources_locked(self):
         """Stop circular pre-roll resources while self._lock is held."""
-        if self._monitoring_encoder is not None:
-            self.picam2.stop_encoder(self._monitoring_encoder)
-        self._monitoring_encoder = None
-        self._monitoring_output = None
-        self._monitoring_pre_roll_seconds = 0
+        try:
+            if self._monitoring_encoder is not None:
+                self.picam2.stop_encoder(self._monitoring_encoder)
+        finally:
+            self._monitoring_encoder = None
+            self._monitoring_output = None
+            self._monitoring_pre_roll_seconds = 0
 
     def _stop_monitoring_resources_for_recording_error(self):
         """Stop pre-roll resources while the lifecycle lock is already held."""
@@ -291,7 +293,7 @@ class Camera:
             with self._monitoring_lifecycle_lock:
                 with self._lock:
                     self._stop_monitoring_resources_locked()
-                self.record_video(filepath, duration)
+                self._record_video_unlocked(filepath, duration)
             return
 
         with self._monitoring_lifecycle_lock:
@@ -302,7 +304,7 @@ class Camera:
                 logger.exception(
                     "Pre-roll startup failed; falling back to normal recording"
                 )
-                self.record_video(filepath, duration)
+                self._record_video_unlocked(filepath, duration)
                 return
 
             with self._lock:
@@ -330,9 +332,16 @@ class Camera:
                         logger.exception("Failed to close pre-roll output for %s", filepath)
 
             if fallback_to_record_video:
-                self.record_video(filepath, duration)
+                self._record_video_unlocked(filepath, duration)
 
     def record_video(self, filepath: str, duration: float = 30.0):
+        """Record H264 video to MP4 file."""
+        with self._monitoring_lifecycle_lock:
+            with self._lock:
+                self._stop_monitoring_resources_locked()
+            self._record_video_unlocked(filepath, duration)
+
+    def _record_video_unlocked(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
         # Audio sync offset in seconds. Positive delays audio to match video encoder latency.
         # Increase if audio is still ahead; decrease if audio falls behind.
