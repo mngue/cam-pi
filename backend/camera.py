@@ -172,7 +172,7 @@ class Camera:
     def _configure(self):
         exposure_value = get_settings().exposure_value
         kwargs = {
-            "main": {"size": self.resolution, "format": "RGB888"},
+            "main": {"size": self.resolution, "format": "YUV420"},
             "controls": {
                 "FrameRate": self.framerate,
                 "AeConstraintMode": 2,  # Shadows: expose for dark areas, not bright window
@@ -274,14 +274,14 @@ class Camera:
             try:
                 encoder = H264Encoder(repeat=True, iperiod=max(1, self.framerate))
                 output = CircularOutput2(buffer_duration_ms=pre_roll_seconds * 1000)
-                self.picam2.start_encoder(encoder, output)
+                self.picam2.start_recording(encoder, output)
             except Exception:
                 self._monitoring_encoder = None
                 self._monitoring_output = None
                 self._monitoring_pre_roll_seconds = 0
                 if encoder is not None:
                     try:
-                        self.picam2.stop_encoder(encoder)
+                        self.picam2.stop_recording()
                     except Exception as exc:
                         if not _is_unregistered_encoder_stop_error(exc):
                             raise PreRollCleanupError(str(exc)) from exc
@@ -314,7 +314,7 @@ class Camera:
         """Stop circular pre-roll resources while self._lock is held."""
         try:
             if self._monitoring_encoder is not None:
-                self.picam2.stop_encoder(self._monitoring_encoder)
+                self.picam2.stop_recording()
         except Exception as exc:
             raise PreRollCleanupError(str(exc)) from exc
         finally:

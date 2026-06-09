@@ -78,7 +78,9 @@ class FakePicamera2:
         self.started = 0
         self.stopped = 0
         self.start_encoder_calls = []
+        self.start_recording_calls = []
         self.stop_encoder_calls = 0
+        self.stop_recording_calls = 0
         self.stopped_encoders = []
 
     def create_video_configuration(self, **kwargs):
@@ -108,6 +110,14 @@ class FakePicamera2:
         if self.fail_start_encoder_after_registering:
             raise RuntimeError("start encoder partial failure")
 
+    def start_recording(self, encoder, output):
+        if self.fail_start_encoder:
+            raise RuntimeError("start encoder failed")
+        self.start_encoder_calls.append((encoder, output))
+        self.start_recording_calls.append((encoder, output))
+        if self.fail_start_encoder_after_registering:
+            raise RuntimeError("start encoder partial failure")
+
     def stop_encoder(self, encoder=None):
         self.stop_encoder_calls += 1
         self.stopped_encoders.append(encoder)
@@ -127,6 +137,11 @@ class FakePicamera2:
             and encoder is self.start_encoder_calls[-1][0]
         ):
             raise RuntimeError("stop partial encoder failed")
+
+    def stop_recording(self):
+        self.stop_recording_calls += 1
+        encoder = self.start_recording_calls[-1][0] if self.start_recording_calls else None
+        self.stop_encoder(encoder)
 
     def capture_file(self, buffer, format):
         buffer.write(b"jpeg")
@@ -189,10 +204,18 @@ def test_start_monitoring_pipeline_starts_camera_and_circular_buffer(monkeypatch
 
     assert camera.picam2.started == 1
     assert len(camera.picam2.start_encoder_calls) == 1
+    assert len(camera.picam2.start_recording_calls) == 1
     encoder = camera.picam2.start_encoder_calls[0][0]
     output = camera.picam2.start_encoder_calls[0][1]
     assert encoder.kwargs == {"repeat": True, "iperiod": 10}
     assert output.buffer_duration_ms == 5000
+
+
+def test_video_configuration_uses_yuv_for_encoder_compatibility(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+
+    assert camera.picam2.configured["main"]["format"] == "YUV420"
 
 
 def test_monitoring_pipeline_sets_keyframe_interval_from_framerate(monkeypatch):
