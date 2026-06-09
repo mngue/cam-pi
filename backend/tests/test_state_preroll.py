@@ -53,6 +53,18 @@ class FakeCamera:
         self.stop_calls += 1
 
 
+class FailingMonitoringPipelineCamera(FakeCamera):
+    def start_monitoring_pipeline(self, pre_roll_seconds):
+        self.started_pipelines.append(pre_roll_seconds)
+        raise RuntimeError("pre-roll encoder failed")
+
+
+class FailingRecordingCamera(FakeCamera):
+    def record_with_preroll(self, filepath, duration, pre_roll_seconds):
+        self.recordings.append((Path(filepath).name, duration, pre_roll_seconds))
+        raise RuntimeError("recording failed")
+
+
 class FakeSettings:
     motion_detection_enabled = True
     motion_threshold = 25.0
@@ -124,6 +136,26 @@ def test_check_motion_uses_running_pipeline_and_returns_trigger_thumbnail(tmp_pa
     assert thumbnail == b"b"
 
 
+def test_check_motion_falls_back_to_camera_frame_when_preroll_start_fails(
+    tmp_path,
+    state_module,
+):
+    camera = FailingMonitoringPipelineCamera()
+    settings = FakeSettings()
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+
+    previous, detected, thumbnail = sm._check_motion(camera, settings, previous_frame=None)
+
+    assert camera.started_pipelines == [5]
+    assert previous == b"a"
+    assert detected is False
+    assert thumbnail is None
+    assert camera.stop_calls == 0
+
+
 def test_record_uses_preroll_api_without_direct_camera_lifecycle(tmp_path, monkeypatch, state_module):
     camera = FakeCamera()
     monkeypatch.setattr(state_module, "get_camera", lambda: camera)
@@ -146,6 +178,38 @@ def test_record_uses_preroll_api_without_direct_camera_lifecycle(tmp_path, monke
     assert camera.stop_calls == 0
     assert (rec_dir / "video.mp4").read_bytes() == b"video"
     assert (rec_dir / "thumbnail.jpg").read_bytes() == b"thumb"
+
+
+def test_record_failure_resets_state_without_indexing_partial_recording(
+    tmp_path,
+    monkeypatch,
+    state_module,
+):
+    camera = FailingRecordingCamera()
+    inserted = []
+    analyzed = []
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: FakeSettings())
+    monkeypatch.setattr(state_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: analyzed.append(rec_dir))
+    monkeypatch.setattr(state_module.db, "insert_recording", lambda *args: inserted.append(args))
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    with sm._lock:
+        sm._state = state_module.CameraState.RECORDING
+        sm._viewer_count = 0
+
+    sm._record(thumbnail_frame=b"thumb")
+
+    assert sm.state == state_module.CameraState.MONITORING
+    assert camera.recordings == [("video.mp4", 30, 5)]
+    assert inserted == []
+    assert analyzed == []
 
 
 def test_monitoring_viewer_transition_keeps_detection_pipeline(tmp_path, monkeypatch, state_module):

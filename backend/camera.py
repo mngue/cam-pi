@@ -16,6 +16,10 @@ from picamera2.outputs import CircularOutput2, FfmpegOutput, PyavOutput
 from settings import get_settings
 
 
+AUDIO_DEVICE = "hw:3,0"
+AUDIO_SYNC_SECONDS = 0.2
+
+
 class PreRollCleanupError(RuntimeError):
     """Raised when an existing pre-roll encoder cannot be stopped cleanly."""
 
@@ -269,6 +273,7 @@ class Camera:
             encoder = None
             try:
                 encoder = H264Encoder()
+                self._configure_pyav_audio(encoder)
                 output = CircularOutput2(buffer_duration_ms=pre_roll_seconds * 1000)
                 self.picam2.start_encoder(encoder, output)
             except Exception:
@@ -286,6 +291,14 @@ class Camera:
             self._monitoring_encoder = encoder
             self._monitoring_output = output
             self._monitoring_pre_roll_seconds = pre_roll_seconds
+
+    def _configure_pyav_audio(self, encoder):
+        """Enable PyAV audio on the pre-roll encoder when the configured ALSA mic exists."""
+        if not _alsa_device_exists(AUDIO_DEVICE):
+            return
+        encoder.audio = True
+        encoder.audio_input = {"file": AUDIO_DEVICE, "format": "alsa"}
+        encoder.audio_sync = int(AUDIO_SYNC_SECONDS * 1_000_000)
 
     def stop_monitoring_pipeline(self, stop_camera: bool = True):
         """Stop circular pre-roll resources, and optionally stop the camera."""
@@ -439,15 +452,13 @@ class Camera:
 
     def _record_video_unlocked(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
-        # Audio sync offset in seconds. Positive delays audio to match video encoder latency.
-        # Increase if audio is still ahead; decrease if audio falls behind.
-        audio_sync = 0.2
-
         encoder = H264Encoder()
-        audio_device = "hw:3,0"
-        if _alsa_device_exists(audio_device):
+        if _alsa_device_exists(AUDIO_DEVICE):
             output = AlsaFfmpegOutput(
-                filepath, audio=True, audio_device=audio_device, audio_sync=audio_sync
+                filepath,
+                audio=True,
+                audio_device=AUDIO_DEVICE,
+                audio_sync=AUDIO_SYNC_SECONDS,
             )
         else:
             output = FfmpegOutput(filepath)

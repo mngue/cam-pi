@@ -135,7 +135,12 @@ class CameraStateMachine:
 
     def _check_motion(self, camera, settings, previous_frame: bytes | None):
         """Sample one frame from the running camera pipeline and detect motion."""
-        camera.start_monitoring_pipeline(settings.pre_record_seconds)
+        try:
+            camera.start_monitoring_pipeline(settings.pre_record_seconds)
+        except Exception:
+            logger.exception(
+                "Pre-roll monitoring pipeline failed; using camera-only motion frame"
+            )
         current_frame = camera.capture_detection_frame()
 
         if previous_frame is None:
@@ -195,11 +200,17 @@ class CameraStateMachine:
                 continue
 
             if current_state in (CameraState.MONITORING, CameraState.STREAMING):
-                previous_motion_frame, detected, thumbnail = self._check_motion(
-                    camera,
-                    settings,
-                    previous_motion_frame,
-                )
+                try:
+                    previous_motion_frame, detected, thumbnail = self._check_motion(
+                        camera,
+                        settings,
+                        previous_motion_frame,
+                    )
+                except Exception:
+                    logger.exception("Motion check failed")
+                    previous_motion_frame = None
+                    time.sleep(1)
+                    continue
                 if detected:
                     with self._lock:
                         self._set_state(CameraState.RECORDING)
@@ -246,18 +257,29 @@ class CameraStateMachine:
 
         settings = get_settings()
         camera = get_camera()
-        camera.record_with_preroll(
-            str(filepath),
-            settings.recording_duration,
-            settings.pre_record_seconds,
-        )
-        self._free_disk_space()
+        recording_succeeded = False
+        try:
+            camera.record_with_preroll(
+                str(filepath),
+                settings.recording_duration,
+                settings.pre_record_seconds,
+            )
+            recording_succeeded = filepath.exists()
+            if not recording_succeeded:
+                logger.warning("Recording finished without creating %s", filepath)
+        except Exception:
+            logger.exception("Recording failed for %s", filepath)
+        finally:
+            with self._lock:
+                if self._viewer_count > 0:
+                    self._set_state(CameraState.STREAMING)
+                else:
+                    self._set_state(CameraState.MONITORING)
 
-        with self._lock:
-            if self._viewer_count > 0:
-                self._set_state(CameraState.STREAMING)
-            else:
-                self._set_state(CameraState.MONITORING)
+        if not recording_succeeded:
+            return
+
+        self._free_disk_space()
 
         try:
             size = db._dir_size(rec_dir)
