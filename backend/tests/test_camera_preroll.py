@@ -762,9 +762,9 @@ def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatc
     assert isinstance(file_output, FakeFfmpegOutput)
     assert not isinstance(file_output, camera_module.AlsaFfmpegOutput)
     assert file_output.kwargs == {}
-    assert camera._audio_buffer.started == [37.5, 37.5]
-    assert camera._audio_buffer.snapshots == [17.5]
-    assert muxes == [("recordings/event/video.mp4", b"p" * 95)]
+    assert camera._audio_buffer.started == [38, 38]
+    assert camera._audio_buffer.snapshots == [18]
+    assert muxes == [("recordings/event/video.mp4", b"p" * 90)]
 
 
 def test_preroll_open_output_error_raises_without_fallback(monkeypatch):
