@@ -709,7 +709,7 @@ def test_preroll_recording_uses_ffmpeg_output_for_mp4(monkeypatch):
     assert calls == []
 
 
-def test_preroll_recording_stays_video_only_when_alsa_audio_available(monkeypatch):
+def test_preroll_recording_offsets_audio_by_preroll_when_available(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: True)
     camera = camera_module.Camera()
@@ -724,9 +724,10 @@ def test_preroll_recording_stays_video_only_when_alsa_audio_available(monkeypatc
 
     output = camera.picam2.start_encoder_calls[0][1]
     file_output = output.opened[0]
-    assert isinstance(file_output, FakeFfmpegOutput)
-    assert not isinstance(file_output, camera_module.AlsaFfmpegOutput)
-    assert file_output.kwargs == {}
+    assert isinstance(file_output, camera_module.AlsaFfmpegOutput)
+    assert file_output.kwargs["audio"] is True
+    assert file_output.kwargs["audio_device"] == "hw:3,0"
+    assert file_output.kwargs["audio_sync"] == 5.2
 
 
 def test_preroll_open_output_error_raises_without_fallback(monkeypatch):
