@@ -113,6 +113,17 @@ def _alsa_device_exists(device: str) -> bool:
         return False
 
 
+def _create_recording_output(filepath: str):
+    if _alsa_device_exists(AUDIO_DEVICE):
+        return AlsaFfmpegOutput(
+            filepath,
+            audio=True,
+            audio_device=AUDIO_DEVICE,
+            audio_sync=AUDIO_SYNC_SECONDS,
+        )
+    return FfmpegOutput(filepath)
+
+
 def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
     """Pick the smallest sensor mode that uses the full sensor (no crop)."""
     native = picam2.camera_properties.get("PixelArraySize", None)
@@ -378,7 +389,7 @@ class Camera:
             else:
                 try:
                     recording_error = None
-                    file_output = FfmpegOutput(filepath)
+                    file_output = _create_recording_output(filepath)
                 except Exception:
                     logger.exception(
                         "Pre-roll output setup failed; falling back to normal recording"
@@ -429,15 +440,7 @@ class Camera:
     def _record_video_unlocked(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
         encoder = H264Encoder()
-        if _alsa_device_exists(AUDIO_DEVICE):
-            output = AlsaFfmpegOutput(
-                filepath,
-                audio=True,
-                audio_device=AUDIO_DEVICE,
-                audio_sync=AUDIO_SYNC_SECONDS,
-            )
-        else:
-            output = FfmpegOutput(filepath)
+        output = _create_recording_output(filepath)
         try:
             self.picam2.start_encoder(encoder, output)
         except Exception:

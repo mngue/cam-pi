@@ -37,8 +37,15 @@ class FakeCircularOutput2:
 
 
 class FakeFfmpegOutput:
-    def __init__(self, filename):
+    def __init__(self, filename, **kwargs):
         self.filename = filename
+        self.kwargs = kwargs
+        self.audio = kwargs.get("audio", False)
+        self.audio_device = kwargs.get("audio_device")
+        self.audio_sync = kwargs.get("audio_sync", 0)
+        self.audio_samplerate = kwargs.get("audio_samplerate", 48000)
+        self.audio_bitrate = kwargs.get("audio_bitrate", 128000)
+        self.audio_codec = kwargs.get("audio_codec", "aac")
         self.started = 0
         self.stopped = 0
 
@@ -677,6 +684,7 @@ def test_preroll_clean_start_failure_tolerates_other_unregistered_cleanup_errors
 
 def test_preroll_recording_uses_ffmpeg_output_for_mp4(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
+    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: False)
     camera = camera_module.Camera()
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
     monkeypatch.setattr(camera_module.time, "sleep", lambda duration: None)
@@ -699,6 +707,27 @@ def test_preroll_recording_uses_ffmpeg_output_for_mp4(monkeypatch):
     assert file_output.filename == "recordings/event/video.mp4"
     assert output.closed == 1
     assert calls == []
+
+
+def test_preroll_recording_uses_alsa_audio_output_when_available(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: True)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    monkeypatch.setattr(camera_module.time, "sleep", lambda duration: None)
+
+    camera.record_with_preroll(
+        "recordings/event/video.mp4",
+        duration=0,
+        pre_roll_seconds=5,
+    )
+
+    output = camera.picam2.start_encoder_calls[0][1]
+    file_output = output.opened[0]
+    assert isinstance(file_output, camera_module.AlsaFfmpegOutput)
+    assert file_output.kwargs["audio"] is True
+    assert file_output.kwargs["audio_device"] == "hw:3,0"
+    assert file_output.kwargs["audio_sync"] == 0.2
 
 
 def test_preroll_open_output_error_raises_without_fallback(monkeypatch):
