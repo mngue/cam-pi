@@ -16,16 +16,6 @@ if [[ -z "$UV_BIN" ]]; then
   fi
 fi
 
-PNPM_BIN="${PNPM_BIN:-}"
-if [[ -z "$PNPM_BIN" ]]; then
-  if command -v pnpm >/dev/null 2>&1; then
-    PNPM_BIN="$(command -v pnpm)"
-  else
-    echo "pnpm not found. Install pnpm or set PNPM_BIN=/path/to/pnpm." >&2
-    exit 1
-  fi
-fi
-
 # Preflight: check that MobileNet-SSD model files are present
 PROTOTXT="$ROOT/backend/models/MobileNetSSD_deploy.prototxt"
 CAFFEMODEL="$ROOT/backend/models/MobileNetSSD_deploy.caffemodel"
@@ -39,6 +29,16 @@ fi
 cd frontend
 # skip build if passing skip-build env var
 if [[ -z "$SKIP_BUILD" ]]; then
+  PNPM_BIN="${PNPM_BIN:-}"
+  if [[ -z "$PNPM_BIN" ]]; then
+    if command -v pnpm >/dev/null 2>&1; then
+      PNPM_BIN="$(command -v pnpm)"
+    else
+      echo "pnpm not found. Install pnpm or set PNPM_BIN=/path/to/pnpm." >&2
+      exit 1
+    fi
+  fi
+
   echo "Building frontend..."
   "$PNPM_BIN" run build
 else
