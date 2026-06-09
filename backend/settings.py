@@ -12,6 +12,7 @@ VALIDATION_RANGES = {
     "motion_threshold": (1.0, 100.0),
     "motion_min_area": (0.1, 10.0),
     "recording_duration": (5, 120),
+    "pre_record_seconds": (0, 15),
     "retention_days": (1, 365),
     "notification_cooldown": (30, 3600),
     "detection_confidence": (0.1, 1.0),
@@ -25,6 +26,7 @@ class Settings:
     motion_threshold: float = 25.0
     motion_min_area: float = 0.5
     recording_duration: int = 30
+    pre_record_seconds: int = 5
     retention_days: int = 30
     notifications_enabled: bool = True
     ntfy_topic: str = ""
