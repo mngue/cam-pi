@@ -9,6 +9,7 @@ import pytest
 class FakeCircularOutput2:
     block_open_event = None
     entered_open_event = None
+    pyav_error_on_open = None
 
     def __init__(self, buffer_duration_ms):
         self.buffer_duration_ms = buffer_duration_ms
@@ -17,6 +18,8 @@ class FakeCircularOutput2:
 
     def open_output(self, output):
         self.opened.append(output)
+        if self.pyav_error_on_open is not None:
+            output.error_callback(self.pyav_error_on_open)
         if self.entered_open_event is not None:
             self.entered_open_event.set()
         if self.block_open_event is not None:
@@ -46,6 +49,7 @@ class FakePicamera2:
     fail_stop_encoder_for = None
     fail_stop_encoder_for_last_started = False
     fail_stop_unregistered_encoder = False
+    unregistered_stop_exception = None
     fail_stop_camera = False
 
     def __init__(self):
@@ -90,6 +94,8 @@ class FakePicamera2:
             and encoder is not None
             and all(encoder is not call[0] for call in self.start_encoder_calls)
         ):
+            if self.unregistered_stop_exception is not None:
+                raise self.unregistered_stop_exception
             raise RuntimeError("encoder not registered")
         if self.fail_stop_encoder_for is not None and encoder is self.fail_stop_encoder_for:
             raise RuntimeError("stop encoder failed")
@@ -107,11 +113,13 @@ class FakePicamera2:
 def import_camera_with_fakes(monkeypatch):
     FakeCircularOutput2.block_open_event = None
     FakeCircularOutput2.entered_open_event = None
+    FakeCircularOutput2.pyav_error_on_open = None
     FakePicamera2.fail_start_encoder = False
     FakePicamera2.fail_start_encoder_after_registering = False
     FakePicamera2.fail_stop_encoder_for = None
     FakePicamera2.fail_stop_encoder_for_last_started = False
     FakePicamera2.fail_stop_unregistered_encoder = False
+    FakePicamera2.unregistered_stop_exception = None
     FakePicamera2.fail_stop_camera = False
 
     fake_picamera2 = types.ModuleType("picamera2")
@@ -506,3 +514,60 @@ def test_preroll_clean_start_failure_tolerates_unregistered_cleanup_error(
     assert camera._monitoring_encoder is None
     assert camera._monitoring_output is None
     assert camera._monitoring_pre_roll_seconds == 0
+
+
+@pytest.mark.parametrize(
+    "stop_exception",
+    [
+        RuntimeError("Encoder already stopped"),
+        KeyError("missing encoder"),
+    ],
+)
+def test_preroll_clean_start_failure_tolerates_other_unregistered_cleanup_errors(
+    monkeypatch,
+    stop_exception,
+):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    FakePicamera2.fail_start_encoder = True
+    FakePicamera2.fail_stop_unregistered_encoder = True
+    FakePicamera2.unregistered_stop_exception = stop_exception
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+
+    camera.record_with_preroll("recordings/event/video.mp4", duration=12, pre_roll_seconds=5)
+
+    assert calls == [("recordings/event/video.mp4", 12)]
+    assert camera._monitoring_encoder is None
+    assert camera._monitoring_output is None
+    assert camera._monitoring_pre_roll_seconds == 0
+
+
+def test_preroll_pyav_callback_error_after_open_raises_without_fallback(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    FakeCircularOutput2.pyav_error_on_open = RuntimeError("pyav mux failed")
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+
+    with pytest.raises(RuntimeError, match="pyav mux failed"):
+        camera.record_with_preroll(
+            "recordings/event/video.mp4",
+            duration=0,
+            pre_roll_seconds=5,
+        )
+
+    output = camera.picam2.start_encoder_calls[0][1]
+    pyav_output = output.opened[0]
+    assert callable(pyav_output.error_callback)
+    assert output.closed == 1
+    assert calls == []

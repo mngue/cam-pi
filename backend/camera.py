@@ -21,9 +21,12 @@ class PreRollCleanupError(RuntimeError):
 
 
 def _is_unregistered_encoder_stop_error(exc: Exception) -> bool:
+    if isinstance(exc, KeyError):
+        return True
     message = str(exc).lower()
     return (
-        "not registered" in message
+        "already stopped" in message
+        or "not registered" in message
         or "not running" in message
         or "not started" in message
     )
@@ -352,8 +355,22 @@ class Camera:
                 )
                 fallback_to_record_video = True
             else:
+                pyav_error = None
+
+                def on_pyav_error(error):
+                    nonlocal pyav_error
+                    if isinstance(error, Exception):
+                        pyav_error = error
+                    else:
+                        pyav_error = RuntimeError(str(error))
+
                 try:
-                    output.open_output(PyavOutput(filepath))
+                    pyav_output = PyavOutput(filepath)
+                    try:
+                        pyav_output.error_callback = on_pyav_error
+                    except Exception:
+                        logger.debug("PyAV output does not support error_callback")
+                    output.open_output(pyav_output)
                     time.sleep(duration)
                 except Exception:
                     logger.exception(
@@ -366,6 +383,8 @@ class Camera:
                         output.close_output()
                     except Exception:
                         logger.exception("Failed to close pre-roll output for %s", filepath)
+                    if pyav_error is not None:
+                        raise pyav_error
 
             if fallback_to_record_video:
                 self._record_video_unlocked(filepath, duration)
