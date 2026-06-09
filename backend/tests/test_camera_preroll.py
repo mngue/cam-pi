@@ -10,6 +10,7 @@ class FakeCircularOutput2:
     block_open_event = None
     entered_open_event = None
     pyav_error_on_open = None
+    open_output_error = None
 
     def __init__(self, buffer_duration_ms):
         self.buffer_duration_ms = buffer_duration_ms
@@ -20,6 +21,8 @@ class FakeCircularOutput2:
         self.opened.append(output)
         if self.pyav_error_on_open is not None:
             output.error_callback(self.pyav_error_on_open)
+        if self.open_output_error is not None:
+            raise self.open_output_error
         if self.entered_open_event is not None:
             self.entered_open_event.set()
         if self.block_open_event is not None:
@@ -114,6 +117,7 @@ def import_camera_with_fakes(monkeypatch):
     FakeCircularOutput2.block_open_event = None
     FakeCircularOutput2.entered_open_event = None
     FakeCircularOutput2.pyav_error_on_open = None
+    FakeCircularOutput2.open_output_error = None
     FakePicamera2.fail_start_encoder = False
     FakePicamera2.fail_start_encoder_after_registering = False
     FakePicamera2.fail_stop_encoder_for = None
@@ -569,5 +573,59 @@ def test_preroll_pyav_callback_error_after_open_raises_without_fallback(monkeypa
     output = camera.picam2.start_encoder_calls[0][1]
     pyav_output = output.opened[0]
     assert callable(pyav_output.error_callback)
+    assert output.closed == 1
+    assert calls == []
+
+
+def test_preroll_open_output_error_raises_without_fallback(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    FakeCircularOutput2.open_output_error = RuntimeError("open output failed")
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+
+    with pytest.raises(RuntimeError, match="open output failed"):
+        camera.record_with_preroll(
+            "recordings/event/video.mp4",
+            duration=0,
+            pre_roll_seconds=5,
+        )
+
+    output = camera.picam2.start_encoder_calls[0][1]
+    assert len(output.opened) == 1
+    assert output.closed == 1
+    assert calls == []
+
+
+def test_preroll_sleep_error_after_open_closes_and_raises_without_fallback(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+    monkeypatch.setattr(
+        camera_module.time,
+        "sleep",
+        lambda duration: (_ for _ in ()).throw(RuntimeError("recording sleep failed")),
+    )
+
+    with pytest.raises(RuntimeError, match="recording sleep failed"):
+        camera.record_with_preroll(
+            "recordings/event/video.mp4",
+            duration=12,
+            pre_roll_seconds=5,
+        )
+
+    output = camera.picam2.start_encoder_calls[0][1]
+    assert len(output.opened) == 1
     assert output.closed == 1
     assert calls == []
