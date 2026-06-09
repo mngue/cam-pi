@@ -131,10 +131,10 @@ def _safe_recording_id(sm, recording_id: str) -> Path | None:
 def _generate_mjpeg():
     state_machine = get_state_machine()
     camera = get_camera()
-    camera.start()
     state_machine.viewer_connected()
 
     try:
+        camera.start()
         for frame in camera.stream_frames():
             state_machine.viewer_heartbeat()
             yield (b"--frame\r\n" b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")

@@ -205,7 +205,8 @@ class Camera:
     def capture_frame(self) -> bytes:
         """Capture a single JPEG frame."""
         buffer = io.BytesIO()
-        self.picam2.capture_file(buffer, format="jpeg")
+        with self._lock:
+            self.picam2.capture_file(buffer, format="jpeg")
         return buffer.getvalue()
 
     def stream_frames(
@@ -226,8 +227,10 @@ class Camera:
             start = time.time()
             buffer.seek(0)
             buffer.truncate()
-            self.picam2.capture_file(buffer, format="jpeg")
-            yield buffer.getvalue()
+            with self._lock:
+                self.picam2.capture_file(buffer, format="jpeg")
+                frame = buffer.getvalue()
+            yield frame
             elapsed = time.time() - start
             if elapsed < interval:
                 time.sleep(interval - elapsed)

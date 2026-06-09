@@ -176,3 +176,68 @@ def test_monitoring_viewer_transition_keeps_detection_pipeline(tmp_path, monkeyp
     assert sm.state == state_module.CameraState.STREAMING
     assert camera.started_pipelines == [5]
     assert camera.stop_calls == 0
+
+
+def test_monitor_loop_records_on_motion_and_resets_detection_baseline(
+    tmp_path,
+    monkeypatch,
+    state_module,
+):
+    camera = FakeCamera()
+    camera.frames = [b"a", b"b", b"c"]
+    settings = FakeSettings()
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(state_module.time, "time", lambda: 100.0)
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    with sm._lock:
+        sm._state = state_module.CameraState.MONITORING
+        sm._viewer_count = 0
+    sm._running = True
+
+    detect_calls = []
+
+    def detect(frame_a, frame_b, threshold, min_area):
+        detect_calls.append((frame_a, frame_b, threshold, min_area))
+        return True
+
+    sm._motion_detector.detect = detect
+
+    previous_frames = []
+    original_check_motion = sm._check_motion
+
+    def check_motion(camera_arg, settings_arg, previous_frame):
+        previous_frames.append(previous_frame)
+        return original_check_motion(camera_arg, settings_arg, previous_frame)
+
+    monkeypatch.setattr(sm, "_check_motion", check_motion)
+
+    recordings = []
+
+    def record(thumbnail_frame=None):
+        recordings.append((sm.state, thumbnail_frame))
+        with sm._lock:
+            sm._set_state(state_module.CameraState.MONITORING)
+
+    monkeypatch.setattr(sm, "_record", record)
+
+    sleep_calls = 0
+
+    def stop_after_second_sleep(seconds):
+        nonlocal sleep_calls
+        sleep_calls += 1
+        if sleep_calls == 2:
+            sm._running = False
+
+    monkeypatch.setattr(state_module.time, "sleep", stop_after_second_sleep)
+
+    sm._monitor_loop()
+
+    assert recordings == [(state_module.CameraState.RECORDING, b"b")]
+    assert previous_frames == [None, b"a", None]
+    assert detect_calls == [(b"a", b"b", 25.0, 0.5)]
+    assert camera.started_pipelines == [5, 5, 5]

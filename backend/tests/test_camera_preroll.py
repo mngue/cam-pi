@@ -169,6 +169,17 @@ def import_camera_with_fakes(monkeypatch):
     return importlib.import_module("camera")
 
 
+class RecordingLock:
+    def __init__(self):
+        self.locked = False
+
+    def __enter__(self):
+        self.locked = True
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.locked = False
+
+
 def test_start_monitoring_pipeline_starts_camera_and_circular_buffer(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     camera = camera_module.Camera()
@@ -179,6 +190,28 @@ def test_start_monitoring_pipeline_starts_camera_and_circular_buffer(monkeypatch
     assert len(camera.picam2.start_encoder_calls) == 1
     output = camera.picam2.start_encoder_calls[0][1]
     assert output.buffer_duration_ms == 5000
+
+
+def test_capture_paths_serialize_picamera_capture(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    capture_lock = RecordingLock()
+    camera._lock = capture_lock
+    locked_states = []
+
+    def capture_file(buffer, format):
+        locked_states.append(capture_lock.locked)
+        buffer.write(b"jpeg")
+
+    monkeypatch.setattr(camera.picam2, "capture_file", capture_file)
+
+    assert camera.capture_frame() == b"jpeg"
+
+    camera._running = True
+    stream = camera.stream_frames(timeout=1)
+    assert next(stream) == b"jpeg"
+
+    assert locked_states == [True, True]
 
 
 def test_record_with_preroll_opens_and_closes_mp4_output(monkeypatch):
