@@ -242,6 +242,7 @@ class Camera:
 
             self._stop_monitoring_resources_locked()
 
+            encoder = None
             try:
                 encoder = H264Encoder()
                 output = CircularOutput2(buffer_duration_ms=pre_roll_seconds * 1000)
@@ -250,6 +251,11 @@ class Camera:
                 self._monitoring_encoder = None
                 self._monitoring_output = None
                 self._monitoring_pre_roll_seconds = 0
+                if encoder is not None:
+                    try:
+                        self.picam2.stop_encoder(encoder)
+                    except Exception as exc:
+                        raise PreRollCleanupError(str(exc)) from exc
                 raise
 
             self._monitoring_encoder = encoder
@@ -267,8 +273,10 @@ class Camera:
                     cleanup_error = exc
 
                 if stop_camera and self._running:
-                    self.picam2.stop()
-                    self._running = False
+                    try:
+                        self.picam2.stop()
+                    finally:
+                        self._running = False
 
             if cleanup_error is not None:
                 raise cleanup_error
@@ -374,8 +382,10 @@ class Camera:
         else:
             output = FfmpegOutput(filepath)
         self.picam2.start_encoder(encoder, output)
-        time.sleep(duration)
-        self.picam2.stop_encoder()
+        try:
+            time.sleep(duration)
+        finally:
+            self.picam2.stop_encoder(encoder)
 
 
 # Singleton instance

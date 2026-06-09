@@ -42,7 +42,10 @@ class FakeH264Encoder:
 
 class FakePicamera2:
     fail_start_encoder = False
+    fail_start_encoder_after_registering = False
     fail_stop_encoder_for = None
+    fail_stop_encoder_for_last_started = False
+    fail_stop_camera = False
 
     def __init__(self):
         self.camera_properties = {"PixelArraySize": (2048, 1536), "Model": "fake"}
@@ -68,17 +71,27 @@ class FakePicamera2:
 
     def stop(self):
         self.stopped += 1
+        if self.fail_stop_camera:
+            raise RuntimeError("stop camera failed")
 
     def start_encoder(self, encoder, output):
         if self.fail_start_encoder:
             raise RuntimeError("start encoder failed")
         self.start_encoder_calls.append((encoder, output))
+        if self.fail_start_encoder_after_registering:
+            raise RuntimeError("start encoder partial failure")
 
     def stop_encoder(self, encoder=None):
         self.stop_encoder_calls += 1
         self.stopped_encoders.append(encoder)
         if self.fail_stop_encoder_for is not None and encoder is self.fail_stop_encoder_for:
             raise RuntimeError("stop encoder failed")
+        if (
+            self.fail_stop_encoder_for_last_started
+            and self.start_encoder_calls
+            and encoder is self.start_encoder_calls[-1][0]
+        ):
+            raise RuntimeError("stop partial encoder failed")
 
     def capture_file(self, buffer, format):
         buffer.write(b"jpeg")
@@ -88,7 +101,10 @@ def import_camera_with_fakes(monkeypatch):
     FakeCircularOutput2.block_open_event = None
     FakeCircularOutput2.entered_open_event = None
     FakePicamera2.fail_start_encoder = False
+    FakePicamera2.fail_start_encoder_after_registering = False
     FakePicamera2.fail_stop_encoder_for = None
+    FakePicamera2.fail_stop_encoder_for_last_started = False
+    FakePicamera2.fail_stop_camera = False
 
     fake_picamera2 = types.ModuleType("picamera2")
     fake_picamera2.Picamera2 = FakePicamera2
@@ -378,3 +394,83 @@ def test_preroll_reconfigure_stop_failure_does_not_fallback_to_record_video(
     assert camera._monitoring_encoder is None
     assert camera._monitoring_output is None
     assert camera._monitoring_pre_roll_seconds == 0
+
+
+def test_record_video_stops_encoder_if_recording_sleep_raises(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: False)
+    monkeypatch.setattr(
+        camera_module.time,
+        "sleep",
+        lambda duration: (_ for _ in ()).throw(RuntimeError("sleep failed")),
+    )
+
+    with pytest.raises(RuntimeError, match="sleep failed"):
+        camera.record_video("recordings/event/video.mp4", duration=12)
+
+    direct_encoder = camera.picam2.start_encoder_calls[0][0]
+    assert camera.picam2.stopped_encoders == [direct_encoder]
+
+
+def test_preroll_partial_start_failure_cleans_local_encoder_then_falls_back(
+    monkeypatch,
+):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    FakePicamera2.fail_start_encoder_after_registering = True
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+
+    camera.record_with_preroll("recordings/event/video.mp4", duration=12, pre_roll_seconds=5)
+
+    partial_encoder = camera.picam2.start_encoder_calls[0][0]
+    assert camera.picam2.stopped_encoders == [partial_encoder]
+    assert calls == [("recordings/event/video.mp4", 12)]
+    assert camera._monitoring_encoder is None
+    assert camera._monitoring_output is None
+    assert camera._monitoring_pre_roll_seconds == 0
+
+
+def test_preroll_partial_start_cleanup_failure_does_not_fallback(
+    monkeypatch,
+):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    FakePicamera2.fail_start_encoder_after_registering = True
+    FakePicamera2.fail_stop_encoder_for_last_started = True
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+
+    with pytest.raises(camera_module.PreRollCleanupError, match="stop partial encoder failed"):
+        camera.record_with_preroll(
+            "recordings/event/video.mp4",
+            duration=12,
+            pre_roll_seconds=5,
+        )
+
+    assert calls == []
+    assert camera._monitoring_encoder is None
+    assert camera._monitoring_output is None
+    assert camera._monitoring_pre_roll_seconds == 0
+
+
+def test_stop_monitoring_pipeline_clears_running_if_camera_stop_raises(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    FakePicamera2.fail_stop_camera = True
+
+    with pytest.raises(RuntimeError, match="stop camera failed"):
+        camera.stop_monitoring_pipeline(stop_camera=True)
+
+    assert camera.picam2.stopped == 1
+    assert camera._running is False
