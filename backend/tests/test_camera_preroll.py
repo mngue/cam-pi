@@ -64,7 +64,7 @@ class FakeAudioRingBuffer:
         self.started = []
         self.stopped = 0
         self.snapshots = []
-        self.snapshot_bytes = b"pcm"
+        self.snapshot_bytes = b"p" * 100
         FakeAudioRingBuffer.instances.append(self)
 
     def start(self, buffer_seconds):
@@ -206,6 +206,8 @@ def import_camera_with_fakes(monkeypatch):
     sys.modules.pop("camera", None)
     camera_module = importlib.import_module("camera")
     monkeypatch.setattr(camera_module, "AudioRingBuffer", FakeAudioRingBuffer)
+    monkeypatch.setattr(camera_module, "AUDIO_SAMPLE_RATE", 10)
+    monkeypatch.setattr(camera_module, "AUDIO_SAMPLE_WIDTH_BYTES", 1)
     return camera_module
 
 
@@ -760,9 +762,9 @@ def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatc
     assert isinstance(file_output, FakeFfmpegOutput)
     assert not isinstance(file_output, camera_module.AlsaFfmpegOutput)
     assert file_output.kwargs == {}
-    assert camera._audio_buffer.started == [37, 37]
-    assert camera._audio_buffer.snapshots == [17]
-    assert muxes == [("recordings/event/video.mp4", b"pcm")]
+    assert camera._audio_buffer.started == [37.5, 37.5]
+    assert camera._audio_buffer.snapshots == [17.5]
+    assert muxes == [("recordings/event/video.mp4", b"p" * 95)]
 
 
 def test_preroll_open_output_error_raises_without_fallback(monkeypatch):

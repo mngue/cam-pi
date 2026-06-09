@@ -21,6 +21,7 @@ from settings import get_settings
 
 AUDIO_DEVICE = "hw:3,0"
 AUDIO_SYNC_SECONDS = 0.2
+AUDIO_PREROLL_ADVANCE_SECONDS = 0.5
 AUDIO_SAMPLE_RATE = 48_000
 AUDIO_CHANNELS = 1
 AUDIO_SAMPLE_WIDTH_BYTES = 2
@@ -234,6 +235,14 @@ def _write_pcm_wav(filepath: Path, pcm: bytes):
         wav.setsampwidth(AUDIO_SAMPLE_WIDTH_BYTES)
         wav.setframerate(AUDIO_SAMPLE_RATE)
         wav.writeframes(pcm)
+
+
+def _advance_pcm_audio(pcm: bytes, seconds: float) -> bytes:
+    """Shift PCM audio earlier by dropping leading samples."""
+    bytes_to_drop = max(0, int(seconds * AUDIO_SAMPLE_RATE * AUDIO_CHANNELS * AUDIO_SAMPLE_WIDTH_BYTES))
+    if bytes_to_drop <= 0:
+        return pcm
+    return pcm[bytes_to_drop:]
 
 
 def _mux_audio_into_mp4(filepath: str, pcm: bytes):
@@ -457,7 +466,12 @@ class Camera:
             self._stop_audio_buffer_locked()
             return
         try:
-            self._audio_buffer.start(pre_roll_seconds + get_settings().recording_duration + 2)
+            self._audio_buffer.start(
+                pre_roll_seconds
+                + get_settings().recording_duration
+                + AUDIO_PREROLL_ADVANCE_SECONDS
+                + 2
+            )
         except Exception:
             logger.exception("Audio pre-roll buffer failed to start")
             self._stop_audio_buffer_locked()
@@ -560,7 +574,10 @@ class Camera:
                         output.open_output(file_output)
                         circular_owns_output = True
                         time.sleep(duration)
-                        audio_pcm = self._audio_buffer.snapshot(pre_roll_seconds + duration)
+                        audio_pcm = self._audio_buffer.snapshot(
+                            pre_roll_seconds + duration + AUDIO_PREROLL_ADVANCE_SECONDS
+                        )
+                        audio_pcm = _advance_pcm_audio(audio_pcm, AUDIO_PREROLL_ADVANCE_SECONDS)
                     except Exception as exc:
                         logger.exception("Pre-roll recording failed")
                         recording_error = exc
