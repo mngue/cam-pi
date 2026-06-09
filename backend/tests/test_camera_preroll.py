@@ -58,7 +58,8 @@ class FakeFfmpegOutput:
 
 
 class FakeH264Encoder:
-    pass
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
 
 
 class FakePicamera2:
@@ -188,8 +189,20 @@ def test_start_monitoring_pipeline_starts_camera_and_circular_buffer(monkeypatch
 
     assert camera.picam2.started == 1
     assert len(camera.picam2.start_encoder_calls) == 1
+    encoder = camera.picam2.start_encoder_calls[0][0]
     output = camera.picam2.start_encoder_calls[0][1]
+    assert encoder.kwargs == {"repeat": True, "iperiod": 10}
     assert output.buffer_duration_ms == 5000
+
+
+def test_monitoring_pipeline_sets_keyframe_interval_from_framerate(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera(framerate=3)
+
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+
+    encoder = camera.picam2.start_encoder_calls[0][0]
+    assert encoder.kwargs == {"repeat": True, "iperiod": 3}
 
 
 def test_monitoring_pipeline_does_not_enable_audio_when_alsa_device_exists(monkeypatch):

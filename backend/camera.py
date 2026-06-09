@@ -272,7 +272,7 @@ class Camera:
 
             encoder = None
             try:
-                encoder = H264Encoder()
+                encoder = H264Encoder(repeat=True, iperiod=max(1, self.framerate))
                 output = CircularOutput2(buffer_duration_ms=pre_roll_seconds * 1000)
                 self.picam2.start_encoder(encoder, output)
             except Exception:
