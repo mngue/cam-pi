@@ -4,7 +4,7 @@ This file provides guidance to agents when working with code in this repository.
 
 ## Project Overview
 
-Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAPI backend controls a picamera2 camera through a state machine, React frontend provides live MJPEG viewing and recording playback. Deployed as a systemd service, accessed remotely via Tailscale (no auth layer by design).
+Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAPI backend controls a picamera2 camera through a state machine, React frontend provides live MJPEG viewing and recording playback. Motion clips include configurable video/audio pre-roll. Deployed as a systemd service, accessed remotely via Tailscale (no auth layer by design).
 
 ## Commands
 
@@ -52,24 +52,37 @@ The core logic is a three-state machine in `CameraStateMachine`:
 STREAMING ←→ MONITORING → RECORDING → STREAMING/MONITORING
 ```
 
-- **STREAMING**: Active viewer connected, camera sends MJPEG frames
-- **MONITORING**: No viewers, camera captures frames periodically for motion detection
-- **RECORDING**: Motion detected, records 30-second H.264 MP4 to `backend/recordings/`
+- **STREAMING**: Active viewer connected, camera sends MJPEG frames while the monitoring pipeline can stay warm for motion detection/pre-roll
+- **MONITORING**: No viewers, camera remains running for motion sampling and maintains circular video/audio pre-roll buffers when enabled
+- **RECORDING**: Motion detected, writes an event MP4 under `backend/recordings/{timestamp}/`
 
 Transitions: viewer connects → STREAMING; 5s without viewers → MONITORING; motion detected → RECORDING; recording done → back based on viewer presence.
 
+Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `camera.start_monitoring_pipeline(settings.pre_record_seconds)` before sampling frames so the pre-roll buffers are already warm when motion triggers.
+
 ### Backend modules
 
-- **main.py**: FastAPI app, API endpoints, serves built frontend from `frontend/dist/`
-- **camera.py**: Picamera2 singleton wrapper — frame capture, MJPEG streaming, H.264 recording
+- **main.py**: FastAPI app, API endpoints, settings endpoints, serves built frontend from `frontend/dist/`
+- **camera.py**: Picamera2 singleton wrapper — YUV420 video configuration, JPEG capture/MJPEG streaming, circular H.264 video pre-roll, rolling PCM audio pre-roll via `arecord`, FFmpeg MP4 muxing
 - **motion.py**: OpenCV frame differencing (downscale to 320x240, Gaussian blur, threshold at 25.0 pixel diff / 0.5% area)
-- **state.py**: State machine, viewer tracking, monitoring loop (daemon thread), disk space management (auto-deletes oldest recordings when <1GB free)
+- **state.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, disk space management (auto-deletes oldest recordings when <1GB free)
+- **db.py**: SQLite recording index used for listing/filtering recordings and metadata
+
+### Recording pipeline
+
+- Camera is configured for a YUV420 main stream at the selected resolution/framerate.
+- Monitoring starts a Picamera2 `H264Encoder(repeat=True, iperiod=framerate)` into `CircularOutput2` for video pre-roll.
+- If ALSA device `hw:3,0` exists, `AudioRingBuffer` starts `arecord` and keeps raw 48kHz mono PCM for the pre-roll/post-trigger window.
+- On motion, `record_with_preroll()` opens an FFmpeg MP4 output for the circular video buffer, waits only the post-trigger recording duration, closes the video output, snapshots `pre_record_seconds + recording_duration` of audio, writes a temporary WAV, then muxes audio into the MP4 with FFmpeg.
+- If `pre_record_seconds` is 0, recording uses the direct `H264Encoder` + FFmpeg path with live ALSA audio when available.
+- Pre-roll audio buffering is separate from the Picamera2 encoder; do not re-enable encoder/PyAV audio for the circular video path.
 
 ### Frontend components
 
 - **App.tsx**: Root layout + modal video player
 - **LiveFeed.tsx**: MJPEG `<img>` tag pointing at `/stream`, polls `/status` every 5s, 60s auto-timeout, notifies `/stream/stop` on pause
 - **RecordingList.tsx**: Polls `/recordings` every 30s, multi-select with bulk delete
+- **SettingsModal.tsx**: Edits backend settings including pre-record seconds, recording duration, motion thresholds, notifications, and exposure
 
 ### API endpoints
 
@@ -81,6 +94,8 @@ Transitions: viewer connects → STREAMING; 5s without viewers → MONITORING; m
 | `/recordings`      | GET    | List recordings with metadata          |
 | `/recordings/{id}` | GET    | Stream MP4 file                        |
 | `/recordings`      | DELETE | Delete recordings by ID list           |
+| `/settings`        | GET    | Read backend settings                  |
+| `/settings`        | PATCH  | Update backend settings                |
 | `/cameras`         | GET    | List configured camera nodes           |
 | `/{path}`          | GET    | Serve frontend static files            |
 
@@ -88,18 +103,23 @@ Transitions: viewer connects → STREAMING; 5s without viewers → MONITORING; m
 
 Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost:8000`. Run backend and `pnpm run dev` simultaneously for frontend development with HMR.
 
-## Key Configuration (in code, no config file)
+## Key Configuration
 
-- Camera resolution: 1024x768 @ 10fps (camera.py)
-- Recording duration: 30s (state.py)
+- Camera resolution: derived from sensor mode unless explicitly passed; 10fps default (camera.py)
+- Camera video format: YUV420 main stream (camera.py)
+- Recording duration: 30s default, configurable in settings
+- Pre-record duration: 5s default, configurable in settings
+- Audio device: ALSA `hw:3,0`; pre-roll audio uses `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (camera.py)
 - Viewer timeout: 5s grace period (state.py)
-- Motion thresholds: 25.0 pixel diff, 0.5% area (state.py)
+- Motion thresholds: 25.0 pixel diff, 0.5% area defaults, configurable in settings
 - Min free disk: 1GB before auto-cleanup (state.py)
 - Frontend stream timeout: 60s auto-pause (LiveFeed.tsx)
 - Camera registry: `backend/cameras.json` (optional, single-camera fallback)
+- Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
 
 ## Tech Stack
 
-- **Backend**: Python 3.13, FastAPI, picamera2, OpenCV (headless), numpy, psutil
+- **Backend**: Python 3.13, FastAPI, picamera2, OpenCV (headless), numpy, psutil, FFmpeg/arecord on Raspberry Pi
 - **Frontend**: React 18, TypeScript, Vite
+- **Tooling**: uv for backend Python env, pnpm for frontend packages
 - **Deploy**: systemd on Raspberry Pi, Tailscale for remote access
