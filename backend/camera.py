@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 import prctl
 from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder
-from picamera2.outputs import FfmpegOutput
+from picamera2.outputs import CircularOutput2, FfmpegOutput, PyavOutput
 
 from settings import get_settings
 
@@ -139,6 +139,9 @@ class Camera:
         self._lock = threading.Lock()
         self._frame: bytes | None = None
         self._running = False
+        self._monitoring_encoder: H264Encoder | None = None
+        self._monitoring_output: CircularOutput2 | None = None
+        self._monitoring_pre_roll_seconds = 0
         self._configure()
 
     def _configure(self):
@@ -210,6 +213,88 @@ class Camera:
             elapsed = time.time() - start
             if elapsed < interval:
                 time.sleep(interval - elapsed)
+
+    def start_monitoring_pipeline(self, pre_roll_seconds: int = 5):
+        """Keep the camera running and maintain a circular encoded pre-roll buffer."""
+        pre_roll_seconds = max(0, int(pre_roll_seconds))
+        with self._lock:
+            if not self._running:
+                self.picam2.start()
+                self._running = True
+
+            if pre_roll_seconds <= 0:
+                return
+
+            if (
+                self._monitoring_encoder is not None
+                and self._monitoring_output is not None
+                and self._monitoring_pre_roll_seconds == pre_roll_seconds
+            ):
+                return
+
+            if self._monitoring_encoder is not None:
+                self.picam2.stop_encoder(self._monitoring_encoder)
+
+            self._monitoring_encoder = H264Encoder()
+            self._monitoring_output = CircularOutput2(
+                buffer_duration_ms=pre_roll_seconds * 1000
+            )
+            self.picam2.start_encoder(
+                self._monitoring_encoder,
+                self._monitoring_output,
+            )
+            self._monitoring_pre_roll_seconds = pre_roll_seconds
+
+    def stop_monitoring_pipeline(self, stop_camera: bool = True):
+        """Stop circular pre-roll resources, and optionally stop the camera."""
+        with self._lock:
+            if self._monitoring_encoder is not None:
+                self.picam2.stop_encoder(self._monitoring_encoder)
+                self._monitoring_encoder = None
+                self._monitoring_output = None
+                self._monitoring_pre_roll_seconds = 0
+
+            if stop_camera and self._running:
+                self.picam2.stop()
+                self._running = False
+
+    def capture_detection_frame(self) -> bytes:
+        """Capture a JPEG frame from the running camera for motion detection."""
+        self.start()
+        return self.capture_frame()
+
+    def record_with_preroll(
+        self,
+        filepath: str,
+        duration: float,
+        pre_roll_seconds: int = 5,
+    ):
+        """Record an MP4 containing circular pre-roll plus the post-trigger duration."""
+        if pre_roll_seconds <= 0:
+            self.record_video(filepath, duration)
+            return
+
+        self.start_monitoring_pipeline(pre_roll_seconds)
+        with self._lock:
+            output = self._monitoring_output
+
+        if output is None:
+            logger.warning("Pre-roll output unavailable; falling back to normal recording")
+            self.record_video(filepath, duration)
+            return
+
+        try:
+            output.open_output(PyavOutput(filepath))
+            time.sleep(duration)
+        except Exception:
+            logger.exception("Pre-roll recording failed; falling back to normal recording")
+            self.stop_monitoring_pipeline(stop_camera=False)
+            self.record_video(filepath, duration)
+        finally:
+            try:
+                output.close_output()
+            except Exception:
+                logger.exception("Failed to close pre-roll output for %s", filepath)
 
     def record_video(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
