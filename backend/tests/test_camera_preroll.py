@@ -56,6 +56,30 @@ class FakeFfmpegOutput:
         self.stopped += 1
 
 
+class FakeAudioRingBuffer:
+    instances = []
+
+    def __init__(self, device):
+        self.device = device
+        self.started = []
+        self.stopped = 0
+        self.snapshots = []
+        self.snapshot_bytes = b"pcm"
+        FakeAudioRingBuffer.instances.append(self)
+
+    def start(self, buffer_seconds):
+        self.started.append(buffer_seconds)
+
+    def stop(self):
+        self.stopped += 1
+
+    def snapshot(self, seconds):
+        self.snapshots.append(seconds)
+        if not self.started:
+            return b""
+        return self.snapshot_bytes
+
+
 class FakeH264Encoder:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
@@ -147,6 +171,7 @@ class FakePicamera2:
 
 
 def import_camera_with_fakes(monkeypatch):
+    FakeAudioRingBuffer.instances = []
     FakeCircularOutput2.block_open_event = None
     FakeCircularOutput2.entered_open_event = None
     FakeCircularOutput2.open_output_error = None
@@ -179,7 +204,9 @@ def import_camera_with_fakes(monkeypatch):
     monkeypatch.setitem(sys.modules, "picamera2.outputs", fake_outputs)
     monkeypatch.setitem(sys.modules, "prctl", fake_prctl)
     sys.modules.pop("camera", None)
-    return importlib.import_module("camera")
+    camera_module = importlib.import_module("camera")
+    monkeypatch.setattr(camera_module, "AudioRingBuffer", FakeAudioRingBuffer)
+    return camera_module
 
 
 class RecordingLock:
@@ -709,16 +736,22 @@ def test_preroll_recording_uses_ffmpeg_output_for_mp4(monkeypatch):
     assert calls == []
 
 
-def test_preroll_recording_stays_video_only_when_alsa_audio_available(monkeypatch):
+def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: True)
     camera = camera_module.Camera()
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
     monkeypatch.setattr(camera_module.time, "sleep", lambda duration: None)
+    muxes = []
+    monkeypatch.setattr(
+        camera_module,
+        "_mux_audio_into_mp4",
+        lambda filepath, pcm: muxes.append((filepath, pcm)),
+    )
 
     camera.record_with_preroll(
         "recordings/event/video.mp4",
-        duration=0,
+        duration=12,
         pre_roll_seconds=5,
     )
 
@@ -727,6 +760,9 @@ def test_preroll_recording_stays_video_only_when_alsa_audio_available(monkeypatc
     assert isinstance(file_output, FakeFfmpegOutput)
     assert not isinstance(file_output, camera_module.AlsaFfmpegOutput)
     assert file_output.kwargs == {}
+    assert camera._audio_buffer.started == [37, 37]
+    assert camera._audio_buffer.snapshots == [17]
+    assert muxes == [("recordings/event/video.mp4", b"pcm")]
 
 
 def test_preroll_open_output_error_raises_without_fallback(monkeypatch):

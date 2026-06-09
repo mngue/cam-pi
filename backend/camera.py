@@ -1,10 +1,13 @@
 import io
 import logging
+from collections import deque
+from pathlib import Path
 import signal
 import subprocess
 import threading
 import time
 from typing import Generator
+import wave
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +21,9 @@ from settings import get_settings
 
 AUDIO_DEVICE = "hw:3,0"
 AUDIO_SYNC_SECONDS = 0.2
+AUDIO_SAMPLE_RATE = 48_000
+AUDIO_CHANNELS = 1
+AUDIO_SAMPLE_WIDTH_BYTES = 2
 
 
 class PreRollCleanupError(RuntimeError):
@@ -38,6 +44,104 @@ def _is_unregistered_encoder_stop_error(exc: Exception) -> bool:
         or "not running" in message
         or "not started" in message
     )
+
+
+class AudioRingBuffer:
+    """Continuously capture raw PCM audio and keep only the most recent window."""
+
+    def __init__(
+        self,
+        device: str,
+        sample_rate: int = AUDIO_SAMPLE_RATE,
+        channels: int = AUDIO_CHANNELS,
+        sample_width_bytes: int = AUDIO_SAMPLE_WIDTH_BYTES,
+    ):
+        self.device = device
+        self.sample_rate = sample_rate
+        self.channels = channels
+        self.sample_width_bytes = sample_width_bytes
+        self.bytes_per_second = sample_rate * channels * sample_width_bytes
+        self._chunks: deque[bytes] = deque()
+        self._total_bytes = 0
+        self._max_bytes = 0
+        self._process: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._running = False
+
+    def start(self, buffer_seconds: float):
+        self._max_bytes = max(1, int(buffer_seconds * self.bytes_per_second))
+        if self._running:
+            with self._lock:
+                self._trim_locked()
+            return
+
+        command = [
+            "arecord",
+            "-D",
+            self.device,
+            "-f",
+            "S16_LE",
+            "-c",
+            str(self.channels),
+            "-r",
+            str(self.sample_rate),
+            "-t",
+            "raw",
+        ]
+        self._process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            preexec_fn=lambda: prctl.set_pdeathsig(signal.SIGKILL),
+        )
+        self._running = True
+        self._thread = threading.Thread(target=self._read_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._running = False
+        process = self._process
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+        self._process = None
+        self._thread = None
+        with self._lock:
+            self._chunks.clear()
+            self._total_bytes = 0
+
+    def snapshot(self, seconds: float) -> bytes:
+        target_bytes = max(0, int(seconds * self.bytes_per_second))
+        with self._lock:
+            data = b"".join(self._chunks)
+        if target_bytes <= 0 or len(data) <= target_bytes:
+            return data
+        return data[-target_bytes:]
+
+    def _read_loop(self):
+        assert self._process is not None
+        assert self._process.stdout is not None
+        while self._running:
+            chunk = self._process.stdout.read(4096)
+            if not chunk:
+                break
+            with self._lock:
+                self._chunks.append(chunk)
+                self._total_bytes += len(chunk)
+                self._trim_locked()
+        self._running = False
+
+    def _trim_locked(self):
+        while self._total_bytes > self._max_bytes and self._chunks:
+            chunk = self._chunks.popleft()
+            self._total_bytes -= len(chunk)
 
 
 class AlsaFfmpegOutput(FfmpegOutput):
@@ -124,6 +228,54 @@ def _create_recording_output(filepath: str, include_audio: bool = True):
     return FfmpegOutput(filepath)
 
 
+def _write_pcm_wav(filepath: Path, pcm: bytes):
+    with wave.open(str(filepath), "wb") as wav:
+        wav.setnchannels(AUDIO_CHANNELS)
+        wav.setsampwidth(AUDIO_SAMPLE_WIDTH_BYTES)
+        wav.setframerate(AUDIO_SAMPLE_RATE)
+        wav.writeframes(pcm)
+
+
+def _mux_audio_into_mp4(filepath: str, pcm: bytes):
+    if not pcm:
+        return
+
+    video_path = Path(filepath)
+    audio_path = video_path.with_suffix(".audio.wav")
+    muxed_path = video_path.with_suffix(".with_audio.mp4")
+    try:
+        _write_pcm_wav(audio_path, pcm)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "warning",
+                "-y",
+                "-i",
+                str(video_path),
+                "-i",
+                str(audio_path),
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-shortest",
+                str(muxed_path),
+            ],
+            check=True,
+        )
+        muxed_path.replace(video_path)
+    finally:
+        try:
+            audio_path.unlink()
+        except FileNotFoundError:
+            pass
+        try:
+            muxed_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
     """Pick the smallest sensor mode that uses the full sensor (no crop)."""
     native = picam2.camera_properties.get("PixelArraySize", None)
@@ -171,6 +323,7 @@ class Camera:
         self._monitoring_encoder: H264Encoder | None = None
         self._monitoring_output: CircularOutput2 | None = None
         self._monitoring_pre_roll_seconds = 0
+        self._audio_buffer = AudioRingBuffer(AUDIO_DEVICE)
         self._monitoring_lifecycle_lock = threading.Lock()
         self._configure()
 
@@ -271,6 +424,7 @@ class Camera:
                 and self._monitoring_output is not None
                 and self._monitoring_pre_roll_seconds == pre_roll_seconds
             ):
+                self._start_audio_buffer_locked(pre_roll_seconds)
                 return
 
             self._stop_monitoring_resources_locked()
@@ -280,10 +434,12 @@ class Camera:
                 encoder = H264Encoder(repeat=True, iperiod=max(1, self.framerate))
                 output = CircularOutput2(buffer_duration_ms=pre_roll_seconds * 1000)
                 self.picam2.start_recording(encoder, output)
+                self._start_audio_buffer_locked(pre_roll_seconds)
             except Exception:
                 self._monitoring_encoder = None
                 self._monitoring_output = None
                 self._monitoring_pre_roll_seconds = 0
+                self._stop_audio_buffer_locked()
                 if encoder is not None:
                     try:
                         self.picam2.stop_recording()
@@ -295,6 +451,22 @@ class Camera:
             self._monitoring_encoder = encoder
             self._monitoring_output = output
             self._monitoring_pre_roll_seconds = pre_roll_seconds
+
+    def _start_audio_buffer_locked(self, pre_roll_seconds: int):
+        if not _alsa_device_exists(AUDIO_DEVICE):
+            self._stop_audio_buffer_locked()
+            return
+        try:
+            self._audio_buffer.start(pre_roll_seconds + get_settings().recording_duration + 2)
+        except Exception:
+            logger.exception("Audio pre-roll buffer failed to start")
+            self._stop_audio_buffer_locked()
+
+    def _stop_audio_buffer_locked(self):
+        try:
+            self._audio_buffer.stop()
+        except Exception:
+            logger.exception("Audio pre-roll buffer failed to stop")
 
     def stop_monitoring_pipeline(self, stop_camera: bool = True):
         """Stop circular pre-roll resources, and optionally stop the camera."""
@@ -323,6 +495,7 @@ class Camera:
         except Exception as exc:
             raise PreRollCleanupError(str(exc)) from exc
         finally:
+            self._stop_audio_buffer_locked()
             self._monitoring_encoder = None
             self._monitoring_output = None
             self._monitoring_pre_roll_seconds = 0
@@ -382,10 +555,12 @@ class Camera:
                     fallback_to_record_video = True
                 else:
                     circular_owns_output = False
+                    audio_pcm = b""
                     try:
                         output.open_output(file_output)
                         circular_owns_output = True
                         time.sleep(duration)
+                        audio_pcm = self._audio_buffer.snapshot(pre_roll_seconds + duration)
                     except Exception as exc:
                         logger.exception("Pre-roll recording failed")
                         recording_error = exc
@@ -408,6 +583,10 @@ class Camera:
                                 recording_error = exc
                     if recording_error is not None:
                         raise recording_error
+                    try:
+                        _mux_audio_into_mp4(filepath, audio_pcm)
+                    except Exception:
+                        logger.exception("Failed to mux pre-roll audio into %s", filepath)
 
             if fallback_to_record_video:
                 self._record_video_unlocked(filepath, duration)
