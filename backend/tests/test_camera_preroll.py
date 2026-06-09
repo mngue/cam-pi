@@ -62,6 +62,7 @@ class FakeH264Encoder:
 
 
 class FakePicamera2:
+    fail_start_camera = False
     fail_start_encoder = False
     fail_start_encoder_after_registering = False
     fail_stop_encoder_for = None
@@ -91,6 +92,8 @@ class FakePicamera2:
 
     def start(self):
         self.started += 1
+        if self.fail_start_camera:
+            raise RuntimeError("start camera failed")
 
     def stop(self):
         self.stopped += 1
@@ -135,6 +138,7 @@ def import_camera_with_fakes(monkeypatch):
     FakeCircularOutput2.open_output_error = None
     FakeCircularOutput2.open_output_start_then_error = None
     FakeCircularOutput2.close_output_error = None
+    FakePicamera2.fail_start_camera = False
     FakePicamera2.fail_start_encoder = False
     FakePicamera2.fail_start_encoder_after_registering = False
     FakePicamera2.fail_stop_encoder_for = None
@@ -319,6 +323,33 @@ def test_stop_monitoring_pipeline_waits_for_zero_preroll_fallback_recording(
 
     assert not recording_thread.is_alive()
     assert not stop_thread.is_alive()
+
+
+def test_preroll_camera_start_failure_raises_without_record_video_fallback(
+    monkeypatch,
+):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    FakePicamera2.fail_start_camera = True
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+
+    with pytest.raises(RuntimeError, match="start camera failed"):
+        camera.record_with_preroll(
+            "recordings/event/video.mp4",
+            duration=12,
+            pre_roll_seconds=5,
+        )
+
+    assert calls == []
+    assert camera._running is False
+    assert camera._monitoring_encoder is None
+    assert camera._monitoring_output is None
+    assert camera._monitoring_pre_roll_seconds == 0
 
 
 def test_preroll_start_failure_clears_state_and_falls_back_to_record_video(

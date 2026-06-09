@@ -20,6 +20,10 @@ class PreRollCleanupError(RuntimeError):
     """Raised when an existing pre-roll encoder cannot be stopped cleanly."""
 
 
+class CameraStartError(RuntimeError):
+    """Raised when Picamera2 cannot start for monitoring."""
+
+
 def _is_unregistered_encoder_stop_error(exc: Exception) -> bool:
     if isinstance(exc, KeyError):
         return True
@@ -238,8 +242,13 @@ class Camera:
         """Start or reconfigure monitoring while the lifecycle lock is held."""
         with self._lock:
             if not self._running:
-                self.picam2.start()
-                self._running = True
+                try:
+                    self.picam2.start()
+                except Exception as exc:
+                    self._running = False
+                    raise CameraStartError(str(exc)) from exc
+                else:
+                    self._running = True
 
             if pre_roll_seconds <= 0:
                 self._stop_monitoring_resources_locked()
@@ -334,6 +343,11 @@ class Camera:
             fallback_to_record_video = False
             try:
                 self._start_monitoring_pipeline_locked(pre_roll_seconds)
+            except CameraStartError:
+                logger.exception(
+                    "Camera startup failed; not falling back to normal recording"
+                )
+                raise
             except PreRollCleanupError:
                 logger.exception(
                     "Pre-roll cleanup failed; not falling back to normal recording"
