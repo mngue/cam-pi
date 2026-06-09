@@ -1,6 +1,13 @@
 import json
-from pathlib import Path
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolated_db():
+    import db
+    db.close_db()
+    yield
+    db.close_db()
 
 
 def test_migrate_flat_recordings(tmp_path):
@@ -10,7 +17,7 @@ def test_migrate_flat_recordings(tmp_path):
     (tmp_path / "2026-05-25_11-00-00.mp4").write_bytes(b"fake video 2")
 
     from state import CameraStateMachine
-    CameraStateMachine(recordings_dir=str(tmp_path))
+    CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
 
     assert (tmp_path / "2026-05-25_10-30-00" / "video.mp4").exists()
     assert (tmp_path / "2026-05-25_10-30-00" / "thumbnail.jpg").exists()
@@ -27,7 +34,7 @@ def test_migrate_idempotent(tmp_path):
     (rec_dir / "video.mp4").write_bytes(b"fake video")
 
     from state import CameraStateMachine
-    CameraStateMachine(recordings_dir=str(tmp_path))
+    CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
 
     assert (rec_dir / "video.mp4").exists()
 
@@ -40,7 +47,9 @@ def test_get_recordings_lists_subdirectory_items(tmp_path):
     (rec_dir / "thumbnail.jpg").write_bytes(b"thumb")
 
     from state import CameraStateMachine
-    sm = CameraStateMachine(recordings_dir=str(tmp_path))
+    sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
+    import db
+    db.index_recording_dir(rec_dir)
     recs = sm.get_recordings()
 
     assert len(recs) == 1
@@ -64,7 +73,9 @@ def test_get_recordings_reads_detections_json(tmp_path):
     }))
 
     from state import CameraStateMachine
-    sm = CameraStateMachine(recordings_dir=str(tmp_path))
+    sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
+    import db
+    db.index_recording_dir(rec_dir)
     recs = sm.get_recordings()
 
     assert recs[0]["has_human"] is True

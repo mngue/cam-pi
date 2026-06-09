@@ -5,10 +5,10 @@ the running backend keeps the DB in sync incrementally (via _record /
 _analyze_recording / delete_recordings / _free_disk_space hooks).
 
 Usage:
-    cd backend && source .venv/bin/activate
-    python scripts/index_recordings.py            # index everything missing
-    python scripts/index_recordings.py --rebuild  # wipe + reindex from scratch
-    python scripts/index_recordings.py --prune    # also delete DB rows whose dir is gone
+    cd backend
+    uv run python scripts/index_recordings.py            # index everything missing
+    uv run python scripts/index_recordings.py --rebuild  # wipe + reindex from scratch
+    uv run python scripts/index_recordings.py --prune    # also delete DB rows whose dir is gone
 """
 
 from __future__ import annotations

@@ -17,6 +17,7 @@ def test_subject_detector_raises_when_models_missing(tmp_path, monkeypatch):
     """SubjectDetector raises FileNotFoundError when model files are absent."""
     import detection
     monkeypatch.setattr(detection, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(detection, "MODEL_PATH", tmp_path / "yolo11n.onnx")
     from detection import SubjectDetector
-    with pytest.raises(FileNotFoundError, match="MobileNet-SSD model files not found"):
+    with pytest.raises(FileNotFoundError, match="YOLO model not found"):
         SubjectDetector()

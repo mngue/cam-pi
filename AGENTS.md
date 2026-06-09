@@ -11,35 +11,36 @@ Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAP
 ### Run everything
 
 ```bash
-./run.sh                # Builds frontend, starts backend on :8000
-SKIP_BUILD=1 ./run.sh   # Skip frontend build
+make install-backend-pi   # On Raspberry Pi: apt camera bindings + uv venv with system site packages
+bash scripts/run.sh                # Builds frontend, starts backend on :8000
+SKIP_BUILD=1 bash scripts/run.sh   # Skip frontend build
 ```
 
 ### Frontend (React + Vite + TypeScript)
 
 ```bash
-cd frontend && npm install    # Install deps
-cd frontend && npm run dev    # Dev server with HMR (proxies API to :8000)
-cd frontend && npm run build  # Production build to dist/
+cd frontend && pnpm install    # Install deps
+cd frontend && pnpm run dev    # Dev server with HMR (proxies API to :8000)
+cd frontend && pnpm run build  # Production build to dist/
 ```
 
 ### Backend (Python + FastAPI)
 
 ```bash
-source backend/.venv/bin/activate
-cd backend && pip install -r requirements.txt
-cd backend && uvicorn main:app --host 0.0.0.0 --port 8000
+cd backend && uv sync --dev
+cd backend && uv run pytest -v
+cd backend && uv run uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
 ### systemd service
 
 ```bash
-./install-service.sh     # Install & start service
-./uninstall-service.sh   # Remove service
-./logs.sh                # Tail service logs
+bash scripts/install-service.sh     # Install & start service
+bash scripts/uninstall-service.sh   # Remove service
+bash scripts/logs.sh                # Tail service logs
 ```
 
-No test suite exists yet.
+Backend tests live in `backend/tests/` and run with `cd backend && uv run pytest -v`.
 
 ## Architecture
 
@@ -85,7 +86,7 @@ Transitions: viewer connects → STREAMING; 5s without viewers → MONITORING; m
 
 ### Dev proxy
 
-Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost:8000`. Run backend and `npm run dev` simultaneously for frontend development with HMR.
+Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost:8000`. Run backend and `pnpm run dev` simultaneously for frontend development with HMR.
 
 ## Key Configuration (in code, no config file)
 
