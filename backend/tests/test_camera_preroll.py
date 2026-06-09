@@ -34,6 +34,8 @@ class FakeH264Encoder:
 
 
 class FakePicamera2:
+    fail_start_encoder = False
+
     def __init__(self):
         self.camera_properties = {"PixelArraySize": (2048, 1536), "Model": "fake"}
         self.sensor_modes = []
@@ -60,6 +62,8 @@ class FakePicamera2:
         self.stopped += 1
 
     def start_encoder(self, encoder, output):
+        if self.fail_start_encoder:
+            raise RuntimeError("start encoder failed")
         self.start_encoder_calls.append((encoder, output))
 
     def stop_encoder(self, encoder=None):
@@ -73,6 +77,7 @@ class FakePicamera2:
 def import_camera_with_fakes(monkeypatch):
     FakeCircularOutput2.block_open_event = None
     FakeCircularOutput2.entered_open_event = None
+    FakePicamera2.fail_start_encoder = False
 
     fake_picamera2 = types.ModuleType("picamera2")
     fake_picamera2.Picamera2 = FakePicamera2
@@ -205,3 +210,75 @@ def test_stop_monitoring_pipeline_waits_for_active_preroll_recording(monkeypatch
     assert not stop_thread.is_alive()
     assert camera._monitoring_output is None
     assert output.closed == 1
+
+
+def test_stop_monitoring_pipeline_waits_for_zero_preroll_fallback_recording(
+    monkeypatch,
+):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    started_recording = threading.Event()
+    finish_recording = threading.Event()
+
+    def fake_record_video(filepath, duration):
+        started_recording.set()
+        finish_recording.wait(timeout=2)
+
+    monkeypatch.setattr(camera, "record_video", fake_record_video)
+
+    recording_thread = threading.Thread(
+        target=camera.record_with_preroll,
+        args=("recordings/event/video.mp4",),
+        kwargs={"duration": 12, "pre_roll_seconds": 0},
+    )
+    recording_thread.start()
+    assert started_recording.wait(timeout=2)
+
+    stop_thread = threading.Thread(
+        target=camera.stop_monitoring_pipeline,
+        kwargs={"stop_camera": False},
+    )
+    stop_thread.start()
+    stop_thread.join(timeout=0.05)
+
+    assert stop_thread.is_alive()
+
+    finish_recording.set()
+    recording_thread.join(timeout=2)
+    stop_thread.join(timeout=2)
+
+    assert not recording_thread.is_alive()
+    assert not stop_thread.is_alive()
+
+
+def test_preroll_start_failure_clears_state_and_falls_back_to_record_video(
+    monkeypatch,
+):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    FakePicamera2.fail_start_encoder = True
+    calls = []
+    monkeypatch.setattr(
+        camera, "record_video", lambda filepath, duration: calls.append((filepath, duration))
+    )
+
+    camera.record_with_preroll("recordings/event/video.mp4", duration=12, pre_roll_seconds=5)
+
+    assert camera._monitoring_encoder is None
+    assert camera._monitoring_output is None
+    assert camera._monitoring_pre_roll_seconds == 0
+    assert calls == [("recordings/event/video.mp4", 12)]
+
+
+def test_start_monitoring_pipeline_zero_clears_existing_monitoring_encoder(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    encoder = camera._monitoring_encoder
+
+    camera.start_monitoring_pipeline(pre_roll_seconds=0)
+
+    assert camera.picam2.stopped_encoders == [encoder]
+    assert camera._monitoring_encoder is None
+    assert camera._monitoring_output is None
+    assert camera._monitoring_pre_roll_seconds == 0

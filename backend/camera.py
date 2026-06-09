@@ -216,32 +216,41 @@ class Camera:
         """Keep the camera running and maintain a circular encoded pre-roll buffer."""
         pre_roll_seconds = max(0, int(pre_roll_seconds))
         with self._monitoring_lifecycle_lock:
-            with self._lock:
-                if not self._running:
-                    self.picam2.start()
-                    self._running = True
+            self._start_monitoring_pipeline_locked(pre_roll_seconds)
 
-                if pre_roll_seconds <= 0:
-                    return
+    def _start_monitoring_pipeline_locked(self, pre_roll_seconds: int):
+        """Start or reconfigure monitoring while the lifecycle lock is held."""
+        with self._lock:
+            if not self._running:
+                self.picam2.start()
+                self._running = True
 
-                if (
-                    self._monitoring_encoder is not None
-                    and self._monitoring_output is not None
-                    and self._monitoring_pre_roll_seconds == pre_roll_seconds
-                ):
-                    return
-
+            if pre_roll_seconds <= 0:
                 self._stop_monitoring_resources_locked()
+                return
 
-                self._monitoring_encoder = H264Encoder()
-                self._monitoring_output = CircularOutput2(
-                    buffer_duration_ms=pre_roll_seconds * 1000
-                )
-                self.picam2.start_encoder(
-                    self._monitoring_encoder,
-                    self._monitoring_output,
-                )
-                self._monitoring_pre_roll_seconds = pre_roll_seconds
+            if (
+                self._monitoring_encoder is not None
+                and self._monitoring_output is not None
+                and self._monitoring_pre_roll_seconds == pre_roll_seconds
+            ):
+                return
+
+            self._stop_monitoring_resources_locked()
+
+            try:
+                encoder = H264Encoder()
+                output = CircularOutput2(buffer_duration_ms=pre_roll_seconds * 1000)
+                self.picam2.start_encoder(encoder, output)
+            except Exception:
+                self._monitoring_encoder = None
+                self._monitoring_output = None
+                self._monitoring_pre_roll_seconds = 0
+                raise
+
+            self._monitoring_encoder = encoder
+            self._monitoring_output = output
+            self._monitoring_pre_roll_seconds = pre_roll_seconds
 
     def stop_monitoring_pipeline(self, stop_camera: bool = True):
         """Stop circular pre-roll resources, and optionally stop the camera."""
@@ -279,13 +288,23 @@ class Camera:
     ):
         """Record an MP4 containing circular pre-roll plus the post-trigger duration."""
         if pre_roll_seconds <= 0:
-            self.stop_monitoring_pipeline(stop_camera=False)
-            self.record_video(filepath, duration)
+            with self._monitoring_lifecycle_lock:
+                with self._lock:
+                    self._stop_monitoring_resources_locked()
+                self.record_video(filepath, duration)
             return
 
-        self.start_monitoring_pipeline(pre_roll_seconds)
-        fallback_to_record_video = False
         with self._monitoring_lifecycle_lock:
+            fallback_to_record_video = False
+            try:
+                self._start_monitoring_pipeline_locked(pre_roll_seconds)
+            except Exception:
+                logger.exception(
+                    "Pre-roll startup failed; falling back to normal recording"
+                )
+                self.record_video(filepath, duration)
+                return
+
             with self._lock:
                 output = self._monitoring_output
 
@@ -310,8 +329,8 @@ class Camera:
                     except Exception:
                         logger.exception("Failed to close pre-roll output for %s", filepath)
 
-        if fallback_to_record_video:
-            self.record_video(filepath, duration)
+            if fallback_to_record_video:
+                self.record_video(filepath, duration)
 
     def record_video(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
