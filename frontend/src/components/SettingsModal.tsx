@@ -12,6 +12,7 @@ interface BackendSettings {
   motion_threshold: number;
   motion_min_area: number;
   recording_duration: number;
+  pre_record_seconds: number;
   retention_days: number;
   notifications_enabled: boolean;
   ntfy_topic: string;
@@ -153,6 +154,20 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     step={5}
                     value={settings.recording_duration}
                     onChange={(e) => update("recording_duration", parseInt(e.target.value))}
+                  />
+                </div>
+                <div className="settings-range">
+                  <span>
+                    <span>Pre-record (seconds)</span>
+                    <span>{settings.pre_record_seconds}</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={15}
+                    step={1}
+                    value={settings.pre_record_seconds}
+                    onChange={(e) => update("pre_record_seconds", parseInt(e.target.value))}
                   />
                 </div>
                 <div className="settings-range">
