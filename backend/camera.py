@@ -16,6 +16,10 @@ from picamera2.outputs import CircularOutput2, FfmpegOutput, PyavOutput
 from settings import get_settings
 
 
+class PreRollCleanupError(RuntimeError):
+    """Raised when an existing pre-roll encoder cannot be stopped cleanly."""
+
+
 class AlsaFfmpegOutput(FfmpegOutput):
     """FfmpegOutput that uses ALSA instead of PulseAudio for audio capture."""
 
@@ -255,18 +259,27 @@ class Camera:
     def stop_monitoring_pipeline(self, stop_camera: bool = True):
         """Stop circular pre-roll resources, and optionally stop the camera."""
         with self._monitoring_lifecycle_lock:
+            cleanup_error = None
             with self._lock:
-                self._stop_monitoring_resources_locked()
+                try:
+                    self._stop_monitoring_resources_locked()
+                except Exception as exc:
+                    cleanup_error = exc
 
                 if stop_camera and self._running:
                     self.picam2.stop()
                     self._running = False
+
+            if cleanup_error is not None:
+                raise cleanup_error
 
     def _stop_monitoring_resources_locked(self):
         """Stop circular pre-roll resources while self._lock is held."""
         try:
             if self._monitoring_encoder is not None:
                 self.picam2.stop_encoder(self._monitoring_encoder)
+        except Exception as exc:
+            raise PreRollCleanupError(str(exc)) from exc
         finally:
             self._monitoring_encoder = None
             self._monitoring_output = None
@@ -300,6 +313,11 @@ class Camera:
             fallback_to_record_video = False
             try:
                 self._start_monitoring_pipeline_locked(pre_roll_seconds)
+            except PreRollCleanupError:
+                logger.exception(
+                    "Pre-roll cleanup failed; not falling back to normal recording"
+                )
+                raise
             except Exception:
                 logger.exception(
                     "Pre-roll startup failed; falling back to normal recording"
