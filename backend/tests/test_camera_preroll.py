@@ -1,9 +1,13 @@
 import importlib
 import sys
+import threading
 import types
 
 
 class FakeCircularOutput2:
+    block_open_event = None
+    entered_open_event = None
+
     def __init__(self, buffer_duration_ms):
         self.buffer_duration_ms = buffer_duration_ms
         self.opened = []
@@ -11,6 +15,10 @@ class FakeCircularOutput2:
 
     def open_output(self, output):
         self.opened.append(output)
+        if self.entered_open_event is not None:
+            self.entered_open_event.set()
+        if self.block_open_event is not None:
+            self.block_open_event.wait(timeout=2)
 
     def close_output(self):
         self.closed += 1
@@ -33,6 +41,7 @@ class FakePicamera2:
         self.stopped = 0
         self.start_encoder_calls = []
         self.stop_encoder_calls = 0
+        self.stopped_encoders = []
 
     def create_video_configuration(self, **kwargs):
         self.config = kwargs
@@ -55,12 +64,16 @@ class FakePicamera2:
 
     def stop_encoder(self, encoder=None):
         self.stop_encoder_calls += 1
+        self.stopped_encoders.append(encoder)
 
     def capture_file(self, buffer, format):
         buffer.write(b"jpeg")
 
 
 def import_camera_with_fakes(monkeypatch):
+    FakeCircularOutput2.block_open_event = None
+    FakeCircularOutput2.entered_open_event = None
+
     fake_picamera2 = types.ModuleType("picamera2")
     fake_picamera2.Picamera2 = FakePicamera2
 
@@ -119,3 +132,76 @@ def test_zero_preroll_uses_existing_record_video(monkeypatch):
     camera.record_with_preroll("recordings/event/video.mp4", duration=12, pre_roll_seconds=0)
 
     assert calls == [("recordings/event/video.mp4", 12)]
+
+
+def test_zero_preroll_stops_monitoring_pipeline_before_record_video(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    encoder = camera._monitoring_encoder
+    calls = []
+    monkeypatch.setattr(
+        camera, "record_video", lambda filepath, duration: calls.append((filepath, duration))
+    )
+
+    camera.record_with_preroll("recordings/event/video.mp4", duration=12, pre_roll_seconds=0)
+
+    assert camera.picam2.stopped_encoders == [encoder]
+    assert camera._monitoring_encoder is None
+    assert camera._monitoring_output is None
+    assert camera._monitoring_pre_roll_seconds == 0
+    assert calls == [("recordings/event/video.mp4", 12)]
+
+
+def test_stop_clears_monitoring_state_so_next_start_restarts_encoder(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    first_encoder = camera._monitoring_encoder
+    first_output = camera._monitoring_output
+
+    camera.stop()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+
+    assert camera.picam2.stopped_encoders == [first_encoder]
+    assert len(camera.picam2.start_encoder_calls) == 2
+    assert camera.picam2.start_encoder_calls[1][0] is not first_encoder
+    assert camera.picam2.start_encoder_calls[1][1] is not first_output
+    assert camera.picam2.started == 2
+    assert camera.picam2.stopped == 1
+
+
+def test_stop_monitoring_pipeline_waits_for_active_preroll_recording(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    output = camera._monitoring_output
+    FakeCircularOutput2.entered_open_event = threading.Event()
+    FakeCircularOutput2.block_open_event = threading.Event()
+
+    recording_thread = threading.Thread(
+        target=camera.record_with_preroll,
+        args=("recordings/event/video.mp4",),
+        kwargs={"duration": 0, "pre_roll_seconds": 5},
+    )
+    recording_thread.start()
+    assert FakeCircularOutput2.entered_open_event.wait(timeout=2)
+
+    stop_thread = threading.Thread(
+        target=camera.stop_monitoring_pipeline,
+        kwargs={"stop_camera": False},
+    )
+    stop_thread.start()
+    stop_thread.join(timeout=0.05)
+
+    assert stop_thread.is_alive()
+    assert camera._monitoring_output is output
+
+    FakeCircularOutput2.block_open_event.set()
+    recording_thread.join(timeout=2)
+    stop_thread.join(timeout=2)
+
+    assert not recording_thread.is_alive()
+    assert not stop_thread.is_alive()
+    assert camera._monitoring_output is None
+    assert output.closed == 1
