@@ -131,20 +131,14 @@ def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
         return None
     full_area = native[0] * native[1]
     # Filter to modes whose crop covers the full sensor
-    full_modes = [
-        m
-        for m in picam2.sensor_modes
-        if m["crop_limits"][2] * m["crop_limits"][3] >= full_area
-    ]
+    full_modes = [m for m in picam2.sensor_modes if m["crop_limits"][2] * m["crop_limits"][3] >= full_area]
     if not full_modes:
         return None
     # Pick smallest full-sensor mode (best perf without cropping)
     return min(full_modes, key=lambda m: m["size"][0] * m["size"][1])
 
 
-def _pick_resolution(
-    picam2: Picamera2, sensor_mode: dict | None = None
-) -> tuple[int, int]:
+def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tuple[int, int]:
     """Half the sensor mode resolution for output — full FOV, low bandwidth."""
     props = picam2.camera_properties
     if sensor_mode:
@@ -362,19 +356,13 @@ class Camera:
             try:
                 self._start_monitoring_pipeline_locked(pre_roll_seconds)
             except CameraStartError:
-                logger.exception(
-                    "Camera startup failed; not falling back to normal recording"
-                )
+                logger.exception("Camera startup failed; not falling back to normal recording")
                 raise
             except PreRollCleanupError:
-                logger.exception(
-                    "Pre-roll cleanup failed; not falling back to normal recording"
-                )
+                logger.exception("Pre-roll cleanup failed; not falling back to normal recording")
                 raise
             except Exception:
-                logger.exception(
-                    "Pre-roll startup failed; falling back to normal recording"
-                )
+                logger.exception("Pre-roll startup failed; falling back to normal recording")
                 self._record_video_unlocked(filepath, duration)
                 return
 
@@ -382,18 +370,14 @@ class Camera:
                 output = self._monitoring_output
 
             if output is None:
-                logger.warning(
-                    "Pre-roll output unavailable; falling back to normal recording"
-                )
+                logger.warning("Pre-roll output unavailable; falling back to normal recording")
                 fallback_to_record_video = True
             else:
                 try:
                     recording_error = None
                     file_output = _create_recording_output(filepath, include_audio=False)
                 except Exception:
-                    logger.exception(
-                        "Pre-roll output setup failed; falling back to normal recording"
-                    )
+                    logger.exception("Pre-roll output setup failed; falling back to normal recording")
                     self._stop_monitoring_resources_for_recording_error()
                     fallback_to_record_video = True
                 else:
@@ -419,9 +403,7 @@ class Camera:
                         try:
                             output.close_output()
                         except Exception as exc:
-                            logger.exception(
-                                "Failed to close pre-roll output for %s", filepath
-                            )
+                            logger.exception("Failed to close pre-roll output for %s", filepath)
                             if recording_error is None:
                                 recording_error = exc
                     if recording_error is not None:
