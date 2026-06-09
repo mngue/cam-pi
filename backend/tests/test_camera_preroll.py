@@ -192,7 +192,7 @@ def test_start_monitoring_pipeline_starts_camera_and_circular_buffer(monkeypatch
     assert output.buffer_duration_ms == 5000
 
 
-def test_monitoring_pipeline_enables_pyav_audio_when_alsa_device_exists(monkeypatch):
+def test_monitoring_pipeline_does_not_enable_audio_when_alsa_device_exists(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: True)
     camera = camera_module.Camera()
@@ -200,9 +200,9 @@ def test_monitoring_pipeline_enables_pyav_audio_when_alsa_device_exists(monkeypa
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
 
     encoder = camera.picam2.start_encoder_calls[0][0]
-    assert encoder.audio is True
-    assert encoder.audio_input == {"file": "hw:3,0", "format": "alsa"}
-    assert encoder.audio_sync == 200000
+    assert not hasattr(encoder, "audio")
+    assert not hasattr(encoder, "audio_input")
+    assert not hasattr(encoder, "audio_sync")
 
 
 def test_capture_paths_serialize_picamera_capture(monkeypatch):
