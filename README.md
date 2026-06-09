@@ -10,11 +10,20 @@ After cloning, download the MobileNet-SSD model files (~23 MB) needed for subjec
 bash scripts/download_models.sh
 ```
 
-Then build and run normally:
+Then build and run the full app:
 
 ```bash
 make install-backend-pi
-bash scripts/run.sh
+make run
+```
+
+Every Pi runs the same backend and serves the built frontend from `frontend/dist`.
+Without `backend/cameras.json`, the UI shows the local camera only. Add
+`backend/cameras.json` on whichever Pi you want to use as the hub, and that UI
+will list the configured cameras.
+
+```bash
+cp backend/cameras.json.example backend/cameras.json
 ```
 
 ## Backend development
@@ -51,4 +60,10 @@ cd frontend
 pnpm install
 pnpm run dev
 pnpm run build
+```
+
+For local HMR development, run both dev servers:
+
+```bash
+make dev
 ```

@@ -3,35 +3,24 @@ set -e
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-if [[ -n "$CAMERA_ONLY" ]]; then
-  echo "Installing camera-only service (no frontend)..."
-  RUN_SCRIPT="${PROJECT_DIR}/scripts/run-camera.sh"
-  SERVICE_DESC="Cat Cam Camera"
-  EXTRA_ENV=""
-else
-  PNPM_BIN="${PNPM_BIN:-}"
-  if [[ -z "$PNPM_BIN" ]]; then
-    if command -v pnpm >/dev/null 2>&1; then
-      PNPM_BIN="$(command -v pnpm)"
-    else
-      echo "pnpm not found. Install pnpm or set PNPM_BIN=/path/to/pnpm." >&2
-      exit 1
-    fi
-  fi
-
-  cd "$PROJECT_DIR/frontend"
-  # skip build if passing skip-build env var
-  if [[ -z "$SKIP_BUILD" ]]; then
-    echo "Building frontend..."
-    "$PNPM_BIN" run build
+PNPM_BIN="${PNPM_BIN:-}"
+if [[ -z "$PNPM_BIN" ]]; then
+  if command -v pnpm >/dev/null 2>&1; then
+    PNPM_BIN="$(command -v pnpm)"
   else
-    echo "Skipping frontend build"
+    echo "pnpm not found. Install pnpm or set PNPM_BIN=/path/to/pnpm." >&2
+    exit 1
   fi
-  cd "$PROJECT_DIR"
-  RUN_SCRIPT="${PROJECT_DIR}/scripts/run.sh"
-  SERVICE_DESC="Cat Cam Hub"
-  EXTRA_ENV="Environment=SKIP_BUILD=1"
 fi
+
+cd "$PROJECT_DIR/frontend"
+if [[ -z "$SKIP_BUILD" ]]; then
+  echo "Building frontend..."
+  "$PNPM_BIN" run build
+else
+  echo "Skipping frontend build"
+fi
+cd "$PROJECT_DIR"
 
 SERVICE_NAME="catcam"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
@@ -39,16 +28,16 @@ SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 echo "Creating systemd service..."
 sudo tee "$SERVICE_FILE" > /dev/null <<EOF
 [Unit]
-Description=${SERVICE_DESC}
+Description=Cat Cam
 After=network.target
 
 [Service]
 Type=simple
 User=$(whoami)
 WorkingDirectory=${PROJECT_DIR}
-${EXTRA_ENV}
+Environment=SKIP_BUILD=1
 ${NTFY_TOPIC:+Environment=NTFY_TOPIC=${NTFY_TOPIC}}
-ExecStart=${RUN_SCRIPT}
+ExecStart=${PROJECT_DIR}/scripts/run.sh
 Restart=on-failure
 RestartSec=5
 

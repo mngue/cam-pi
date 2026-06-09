@@ -12,8 +12,9 @@ Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAP
 
 ```bash
 make install-backend-pi   # On Raspberry Pi: apt camera bindings + uv venv with system site packages
-bash scripts/run.sh                # Builds frontend, starts backend on :8000
-SKIP_BUILD=1 bash scripts/run.sh   # Skip frontend build
+make run                  # Builds frontend, starts full app on :8000
+make run-no-build         # Starts full app without rebuilding frontend
+make dev                  # Starts backend and frontend dev servers
 ```
 
 ### Frontend (React + Vite + TypeScript)
@@ -35,14 +36,20 @@ cd backend && uv run uvicorn main:app --host 0.0.0.0 --port 8000
 ### systemd service
 
 ```bash
-bash scripts/install-service.sh     # Install & start service
-bash scripts/uninstall-service.sh   # Remove service
-bash scripts/logs.sh                # Tail service logs
+make svc-start            # Install deps and start service
+make svc-stop             # Stop and remove service
+make logs                 # Tail service logs
 ```
 
 Backend tests live in `backend/tests/` and run with `cd backend && uv run pytest -v`.
 
 ## Architecture
+
+Every Pi runs the same app shape: FastAPI backend, camera API, recordings API,
+and the built React frontend. A Pi without `backend/cameras.json` behaves as a
+single-camera node. A Pi with `backend/cameras.json` behaves as the hub UI and
+lists the configured camera nodes. There is no separate camera-only deployment
+path.
 
 ### State Machine (backend/state.py)
 
