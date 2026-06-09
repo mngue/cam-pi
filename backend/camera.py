@@ -378,12 +378,24 @@ class Camera:
                     self._stop_monitoring_resources_for_recording_error()
                     fallback_to_record_video = True
                 else:
+                    circular_owns_output = False
                     try:
                         output.open_output(pyav_output)
+                        circular_owns_output = True
                         time.sleep(duration)
                     except Exception as exc:
                         logger.exception("Pre-roll recording failed")
                         recording_error = exc
+                        if not circular_owns_output:
+                            stop_pyav_output = getattr(pyav_output, "stop", None)
+                            if callable(stop_pyav_output):
+                                try:
+                                    stop_pyav_output()
+                                except Exception:
+                                    logger.exception(
+                                        "Failed to stop unowned pre-roll output for %s",
+                                        filepath,
+                                    )
                     finally:
                         try:
                             output.close_output()
@@ -422,7 +434,15 @@ class Camera:
             )
         else:
             output = FfmpegOutput(filepath)
-        self.picam2.start_encoder(encoder, output)
+        try:
+            self.picam2.start_encoder(encoder, output)
+        except Exception:
+            try:
+                self.picam2.stop_encoder(encoder)
+            except Exception as exc:
+                if not _is_unregistered_encoder_stop_error(exc):
+                    raise PreRollCleanupError(str(exc)) from exc
+            raise
         try:
             time.sleep(duration)
         finally:

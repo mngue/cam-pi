@@ -11,6 +11,7 @@ class FakeCircularOutput2:
     entered_open_event = None
     pyav_error_on_open = None
     open_output_error = None
+    open_output_start_then_error = None
     close_output_error = None
 
     def __init__(self, buffer_duration_ms):
@@ -20,6 +21,9 @@ class FakeCircularOutput2:
 
     def open_output(self, output):
         self.opened.append(output)
+        if self.open_output_start_then_error is not None:
+            output.start()
+            raise self.open_output_start_then_error
         if self.pyav_error_on_open is not None:
             output.error_callback(self.pyav_error_on_open)
         if self.open_output_error is not None:
@@ -38,6 +42,14 @@ class FakeCircularOutput2:
 class FakePyavOutput:
     def __init__(self, filename):
         self.filename = filename
+        self.started = 0
+        self.stopped = 0
+
+    def start(self):
+        self.started += 1
+
+    def stop(self):
+        self.stopped += 1
 
 
 class FakeFfmpegOutput:
@@ -121,6 +133,7 @@ def import_camera_with_fakes(monkeypatch):
     FakeCircularOutput2.entered_open_event = None
     FakeCircularOutput2.pyav_error_on_open = None
     FakeCircularOutput2.open_output_error = None
+    FakeCircularOutput2.open_output_start_then_error = None
     FakeCircularOutput2.close_output_error = None
     FakePicamera2.fail_start_encoder = False
     FakePicamera2.fail_start_encoder_after_registering = False
@@ -660,3 +673,44 @@ def test_preroll_close_output_error_after_open_raises_without_fallback(monkeypat
     assert len(output.opened) == 1
     assert output.closed == 1
     assert calls == []
+
+
+def test_preroll_partial_open_failure_stops_started_pyav_without_fallback(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+    FakeCircularOutput2.open_output_start_then_error = RuntimeError(
+        "circular ownership failed"
+    )
+    calls = []
+    monkeypatch.setattr(
+        camera,
+        "_record_video_unlocked",
+        lambda filepath, duration: calls.append((filepath, duration)),
+    )
+
+    with pytest.raises(RuntimeError, match="circular ownership failed"):
+        camera.record_with_preroll(
+            "recordings/event/video.mp4",
+            duration=0,
+            pre_roll_seconds=5,
+        )
+
+    output = camera.picam2.start_encoder_calls[0][1]
+    pyav_output = output.opened[0]
+    assert pyav_output.started == 1
+    assert pyav_output.stopped == 1
+    assert calls == []
+
+
+def test_record_video_partial_start_failure_attempts_direct_encoder_cleanup(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    FakePicamera2.fail_start_encoder_after_registering = True
+    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: False)
+
+    with pytest.raises(RuntimeError, match="start encoder partial failure"):
+        camera.record_video("recordings/event/video.mp4", duration=0)
+
+    direct_encoder = camera.picam2.start_encoder_calls[0][0]
+    assert camera.picam2.stopped_encoders == [direct_encoder]
