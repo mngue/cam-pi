@@ -382,7 +382,7 @@ class Camera:
                     try:
                         output.open_output(pyav_output)
                         circular_owns_output = True
-                        time.sleep(duration)
+                        time.sleep(duration + pre_roll_seconds)
                     except Exception as exc:
                         logger.exception("Pre-roll recording failed")
                         recording_error = exc
