@@ -25,6 +25,26 @@ def test_update_accepts_valid_preroll_value(tmp_path, monkeypatch):
     assert json.loads(settings_file.read_text())["pre_record_seconds"] == 10
 
 
+def test_update_casts_string_preroll_value_to_int(tmp_path, monkeypatch):
+    import settings as settings_module
+    from settings import Settings
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setattr(settings_module, "SETTINGS_FILE", settings_file)
+    settings = Settings()
+
+    errors = settings.update({"pre_record_seconds": "10"})
+    saved_pre_record_seconds = json.loads(settings_file.read_text())[
+        "pre_record_seconds"
+    ]
+
+    assert errors == {}
+    assert settings.pre_record_seconds == 10
+    assert isinstance(settings.pre_record_seconds, int)
+    assert saved_pre_record_seconds == 10
+    assert isinstance(saved_pre_record_seconds, int)
+
+
 def test_update_rejects_invalid_preroll_value(tmp_path, monkeypatch):
     import settings as settings_module
     from settings import Settings

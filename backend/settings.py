@@ -68,11 +68,11 @@ class Settings:
                 if key in known_fields:
                     # Cast to the field's type
                     field_type = next(f.type for f in fields(self) if f.name == key)
-                    if field_type == "bool":
+                    if field_type == bool:
                         setattr(self, key, bool(value))
-                    elif field_type == "int":
+                    elif field_type == int:
                         setattr(self, key, int(value))
-                    elif field_type == "float":
+                    elif field_type == float:
                         setattr(self, key, float(value))
                     else:
                         setattr(self, key, value)
