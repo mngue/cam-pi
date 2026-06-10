@@ -123,8 +123,7 @@ class CameraStateMachine:
         cpu_temp = temps.get("cpu_thermal", [{}])[0]
         temp_c = getattr(cpu_temp, "current", 0)
         logger.debug(
-            "State: %s | CPU: %.1f%% | Temp: %.1f°C | Mem: %.1f MB (sys %.0f%%) | "
-            "Disk free: %.1f GB",
+            "State: %s | CPU: %.1f%% | Temp: %.1f°C | Mem: %.1f MB (sys %.0f%%) | Disk free: %.1f GB",
             self._state.value,
             cpu,
             temp_c,
@@ -138,9 +137,7 @@ class CameraStateMachine:
         try:
             camera.start_monitoring_pipeline(settings.pre_record_seconds)
         except Exception:
-            logger.exception(
-                "Pre-roll monitoring pipeline failed; using camera-only motion frame"
-            )
+            logger.exception("Pre-roll monitoring pipeline failed; using camera-only motion frame")
         current_frame = camera.capture_detection_frame()
 
         if previous_frame is None:
@@ -293,9 +290,7 @@ class CameraStateMachine:
             logger.exception("Failed to insert recording %s into DB", timestamp)
 
         # Analysis runs in background after state transition completes
-        threading.Thread(
-            target=self._analyze_recording, args=(rec_dir,), daemon=True
-        ).start()
+        threading.Thread(target=self._analyze_recording, args=(rec_dir,), daemon=True).start()
 
     def _analyze_recording(self, rec_dir: Path):
         """Scan 10 evenly-spaced frames from the saved video and persist results to the DB."""
@@ -358,24 +353,26 @@ class CameraStateMachine:
                 (frames_dir / thumb_name).write_bytes(annotated)
 
                 timestamp_sec = round(frame_idx / fps, 1)
-                detection_frames.append({
-                    "frame_index": frame_idx,
-                    "timestamp_sec": timestamp_sec,
-                    "thumbnail": thumb_name,
-                    "detections": [
-                        {
-                            "class": d.class_name,
-                            "confidence": round(d.confidence, 3),
-                            "box": {
-                                "x": round(d.x, 4),
-                                "y": round(d.y, 4),
-                                "w": round(d.w, 4),
-                                "h": round(d.h, 4),
-                            },
-                        }
-                        for d in dets
-                    ],
-                })
+                detection_frames.append(
+                    {
+                        "frame_index": frame_idx,
+                        "timestamp_sec": timestamp_sec,
+                        "thumbnail": thumb_name,
+                        "detections": [
+                            {
+                                "class": d.class_name,
+                                "confidence": round(d.confidence, 3),
+                                "box": {
+                                    "x": round(d.x, 4),
+                                    "y": round(d.y, 4),
+                                    "w": round(d.w, 4),
+                                    "h": round(d.h, 4),
+                                },
+                            }
+                            for d in dets
+                        ],
+                    }
+                )
 
             db.update_analysis(
                 rec_dir.name,
@@ -388,7 +385,10 @@ class CameraStateMachine:
             db.update_size(rec_dir.name, db._dir_size(rec_dir))
             logger.info(
                 "Detection analysis complete for %s: human=%s cat=%s (%d frame(s) with detections)",
-                rec_dir.name, has_human, has_cat, len(detection_frames),
+                rec_dir.name,
+                has_human,
+                has_cat,
+                len(detection_frames),
             )
         except Exception:
             logger.exception("Detection analysis failed for %s", rec_dir.name)
@@ -399,8 +399,7 @@ class CameraStateMachine:
         """Delete oldest recordings if free disk space is below 1 GB,
         and delete recordings older than retention_days."""
         rec_dirs = sorted(
-            d for d in self.recordings_dir.iterdir()
-            if d.is_dir() and (d / "video.mp4").exists()
+            d for d in self.recordings_dir.iterdir() if d.is_dir() and (d / "video.mp4").exists()
         )
 
         settings = get_settings()
@@ -412,7 +411,8 @@ class CameraStateMachine:
                     if (now - dt).days > settings.retention_days:
                         logger.info(
                             "Retention: deleting %s (older than %d days)",
-                            rec_dir.name, settings.retention_days,
+                            rec_dir.name,
+                            settings.retention_days,
                         )
                         shutil.rmtree(rec_dir)
                         db.delete_recording(rec_dir.name)
@@ -427,7 +427,8 @@ class CameraStateMachine:
             oldest = rec_dirs.pop(0)
             logger.warning(
                 "Low disk space (%d MB free), deleting %s",
-                free // 1_048_576, oldest.name,
+                free // 1_048_576,
+                oldest.name,
             )
             shutil.rmtree(oldest)
             db.delete_recording(oldest.name)
