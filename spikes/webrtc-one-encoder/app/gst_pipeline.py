@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from hashlib import sha1
+import os
 from pathlib import Path
 import re
 from threading import Event
@@ -20,6 +21,8 @@ SEGMENT_MAX_SIZE_TIME_NS = 1_000_000_000
 STOP_EOS_TIMEOUT_NS = 2_000_000_000
 BUS_POLL_TIMEOUT_NS = 0
 ANSWER_ICE_TIMEOUT_NS = 3_000_000_000
+DEFAULT_AUDIO_DEVICE = "hw:3,0"
+AUDIO_DEVICE_ENV = "CAT_CAM_SPIKE_AUDIO_DEVICE"
 
 
 class PipelineError(RuntimeError):
@@ -31,8 +34,10 @@ class PeerSession:
     peer_id: str
     safe_id: str
     elements: list[Any]
-    tee_src_pad: Any | None
-    webrtc_sink_pad: Any | None
+    video_tee_src_pad: Any | None
+    video_webrtc_sink_pad: Any | None
+    audio_tee_src_pad: Any | None
+    audio_webrtc_sink_pad: Any | None
     webrtc: Any
 
 
@@ -190,6 +195,7 @@ class PipelineController:
 
     def _pipeline_description(self) -> str:
         location = _gst_string(str(SEGMENT_PATTERN))
+        audio_device = _gst_string(os.environ.get(AUDIO_DEVICE_ENV, DEFAULT_AUDIO_DEVICE))
         return (
             "libcamerasrc name=camera_source "
             f"! video/x-raw,width={WIDTH},height={HEIGHT},framerate={FRAMERATE}/1 "
@@ -198,7 +204,12 @@ class PipelineController:
             "! tee name=encoded "
             "encoded. ! queue "
             f"! splitmuxsink max-size-time={SEGMENT_MAX_SIZE_TIME_NS} "
-            f"location={location}"
+            f"location={location} "
+            f"alsasrc device={audio_device} "
+            "! audio/x-raw,rate=48000,channels=1 "
+            "! audioconvert "
+            "! audioresample "
+            "! tee name=audio allow-not-linked=true"
         )
 
     def _current_pipeline_state(self) -> str:
@@ -349,24 +360,34 @@ class PipelineController:
         if self._pipeline is None:
             raise PipelineError("GStreamer pipeline is not running")
 
-        tee = self._pipeline.get_by_name("encoded")
-        if tee is None:
+        video_tee = self._pipeline.get_by_name("encoded")
+        if video_tee is None:
             raise PipelineError("GStreamer pipeline does not contain encoded tee")
 
-        safe_id = _safe_element_name(peer_id)
-        queue = _make_element(gst, "queue", f"queue_{safe_id}")
-        pay = _make_element(gst, "rtph264pay", f"rtph264pay_{safe_id}")
-        webrtc = _make_element(gst, "webrtcbin", f"webrtc_{safe_id}")
-        pay.set_property("config-interval", 1)
-        pay.set_property("pt", 96)
+        audio_tee = self._pipeline.get_by_name("audio")
+        if audio_tee is None:
+            raise PipelineError("GStreamer pipeline does not contain audio tee")
 
-        elements = [queue, pay, webrtc]
+        safe_id = _safe_element_name(peer_id)
+        video_queue = _make_element(gst, "queue", f"video_queue_{safe_id}")
+        video_pay = _make_element(gst, "rtph264pay", f"rtph264pay_{safe_id}")
+        audio_queue = _make_element(gst, "queue", f"audio_queue_{safe_id}")
+        opus = _make_element(gst, "opusenc", f"opusenc_{safe_id}")
+        audio_pay = _make_element(gst, "rtpopuspay", f"rtpopuspay_{safe_id}")
+        webrtc = _make_element(gst, "webrtcbin", f"webrtc_{safe_id}")
+        video_pay.set_property("config-interval", 1)
+        video_pay.set_property("pt", 96)
+        audio_pay.set_property("pt", 97)
+
+        elements = [video_queue, video_pay, audio_queue, opus, audio_pay, webrtc]
         session = PeerSession(
             peer_id=peer_id,
             safe_id=safe_id,
             elements=elements,
-            tee_src_pad=None,
-            webrtc_sink_pad=None,
+            video_tee_src_pad=None,
+            video_webrtc_sink_pad=None,
+            audio_tee_src_pad=None,
+            audio_webrtc_sink_pad=None,
             webrtc=webrtc,
         )
 
@@ -374,29 +395,55 @@ class PipelineController:
             for element in elements:
                 self._pipeline.add(element)
 
-            tee_src_pad = _request_pad(tee, "src_%u")
-            if tee_src_pad is None:
+            video_tee_src_pad = _request_pad(video_tee, "src_%u")
+            if video_tee_src_pad is None:
                 raise PipelineError("Failed to request tee source pad for WebRTC peer")
-            session.tee_src_pad = tee_src_pad
+            session.video_tee_src_pad = video_tee_src_pad
 
-            queue_sink_pad = queue.get_static_pad("sink")
-            if queue_sink_pad is None:
-                raise PipelineError("Queue element has no sink pad")
-            if not _pad_link_ok(tee_src_pad.link(queue_sink_pad)):
+            video_queue_sink_pad = video_queue.get_static_pad("sink")
+            if video_queue_sink_pad is None:
+                raise PipelineError("Video queue element has no sink pad")
+            if not _pad_link_ok(video_tee_src_pad.link(video_queue_sink_pad)):
                 raise PipelineError("Failed to link encoded tee to peer queue")
 
-            if not queue.link(pay):
-                raise PipelineError("Failed to link peer queue to RTP payloader")
+            if not video_queue.link(video_pay):
+                raise PipelineError("Failed to link peer video queue to RTP payloader")
 
-            pay_src_pad = pay.get_static_pad("src")
-            if pay_src_pad is None:
-                raise PipelineError("RTP payloader has no source pad")
-            webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
-            if webrtc_sink_pad is None:
-                raise PipelineError("Failed to request webrtcbin sink pad")
-            session.webrtc_sink_pad = webrtc_sink_pad
-            if not _pad_link_ok(pay_src_pad.link(webrtc_sink_pad)):
-                raise PipelineError("Failed to link RTP payloader to webrtcbin")
+            video_pay_src_pad = video_pay.get_static_pad("src")
+            if video_pay_src_pad is None:
+                raise PipelineError("Video RTP payloader has no source pad")
+            video_webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
+            if video_webrtc_sink_pad is None:
+                raise PipelineError("Failed to request webrtcbin video sink pad")
+            session.video_webrtc_sink_pad = video_webrtc_sink_pad
+            if not _pad_link_ok(video_pay_src_pad.link(video_webrtc_sink_pad)):
+                raise PipelineError("Failed to link video RTP payloader to webrtcbin")
+
+            audio_tee_src_pad = _request_pad(audio_tee, "src_%u")
+            if audio_tee_src_pad is None:
+                raise PipelineError("Failed to request audio tee source pad for WebRTC peer")
+            session.audio_tee_src_pad = audio_tee_src_pad
+
+            audio_queue_sink_pad = audio_queue.get_static_pad("sink")
+            if audio_queue_sink_pad is None:
+                raise PipelineError("Audio queue element has no sink pad")
+            if not _pad_link_ok(audio_tee_src_pad.link(audio_queue_sink_pad)):
+                raise PipelineError("Failed to link audio tee to peer queue")
+
+            if not audio_queue.link(opus):
+                raise PipelineError("Failed to link peer audio queue to Opus encoder")
+            if not opus.link(audio_pay):
+                raise PipelineError("Failed to link Opus encoder to RTP payloader")
+
+            audio_pay_src_pad = audio_pay.get_static_pad("src")
+            if audio_pay_src_pad is None:
+                raise PipelineError("Audio RTP payloader has no source pad")
+            audio_webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
+            if audio_webrtc_sink_pad is None:
+                raise PipelineError("Failed to request webrtcbin audio sink pad")
+            session.audio_webrtc_sink_pad = audio_webrtc_sink_pad
+            if not _pad_link_ok(audio_pay_src_pad.link(audio_webrtc_sink_pad)):
+                raise PipelineError("Failed to link audio RTP payloader to webrtcbin")
 
             self._attach_peer_state_handlers(session)
             for element in elements:
@@ -459,32 +506,61 @@ class PipelineController:
                 except Exception:
                     pass
 
-        if session.tee_src_pad is not None:
+        if session.video_tee_src_pad is not None:
             try:
                 queue_sink_pad = session.elements[0].get_static_pad("sink")
                 if queue_sink_pad is not None:
-                    session.tee_src_pad.unlink(queue_sink_pad)
+                    session.video_tee_src_pad.unlink(queue_sink_pad)
             except Exception:
                 pass
 
-        if session.webrtc_sink_pad is not None:
+        if session.video_webrtc_sink_pad is not None:
             try:
                 pay_src_pad = session.elements[1].get_static_pad("src")
                 if pay_src_pad is not None:
-                    pay_src_pad.unlink(session.webrtc_sink_pad)
+                    pay_src_pad.unlink(session.video_webrtc_sink_pad)
             except Exception:
                 pass
 
-        if session.webrtc_sink_pad is not None:
+        if session.audio_tee_src_pad is not None:
             try:
-                session.webrtc.release_request_pad(session.webrtc_sink_pad)
+                queue_sink_pad = session.elements[2].get_static_pad("sink")
+                if queue_sink_pad is not None:
+                    session.audio_tee_src_pad.unlink(queue_sink_pad)
             except Exception:
                 pass
 
-        tee = pipeline.get_by_name("encoded") if pipeline is not None else None
-        if tee is not None and session.tee_src_pad is not None:
+        if session.audio_webrtc_sink_pad is not None:
             try:
-                tee.release_request_pad(session.tee_src_pad)
+                pay_src_pad = session.elements[4].get_static_pad("src")
+                if pay_src_pad is not None:
+                    pay_src_pad.unlink(session.audio_webrtc_sink_pad)
+            except Exception:
+                pass
+
+        if session.video_webrtc_sink_pad is not None:
+            try:
+                session.webrtc.release_request_pad(session.video_webrtc_sink_pad)
+            except Exception:
+                pass
+
+        if session.audio_webrtc_sink_pad is not None:
+            try:
+                session.webrtc.release_request_pad(session.audio_webrtc_sink_pad)
+            except Exception:
+                pass
+
+        video_tee = pipeline.get_by_name("encoded") if pipeline is not None else None
+        if video_tee is not None and session.video_tee_src_pad is not None:
+            try:
+                video_tee.release_request_pad(session.video_tee_src_pad)
+            except Exception:
+                pass
+
+        audio_tee = pipeline.get_by_name("audio") if pipeline is not None else None
+        if audio_tee is not None and session.audio_tee_src_pad is not None:
+            try:
+                audio_tee.release_request_pad(session.audio_tee_src_pad)
             except Exception:
                 pass
 

@@ -134,6 +134,8 @@ async function connect() {
       }
     };
     currentPeer.addTransceiver("video", { direction: "recvonly" });
+    currentPeer.addTransceiver("audio", { direction: "recvonly" });
+    live.muted = false;
     const offer = await currentPeer.createOffer();
     await currentPeer.setLocalDescription(offer);
     await waitForIceGatheringComplete(currentPeer);
@@ -172,6 +174,7 @@ async function connect() {
     }
 
     await currentPeer.setRemoteDescription(answer);
+    live.muted = false;
 
     log("WebRTC offer sent; answer applied.");
   } catch (error) {
