@@ -83,7 +83,10 @@ function App() {
   return (
     <div className="app">
       <header>
-        <h1>Cat Cam</h1>
+        <div className="brand-group">
+          <h1>Cat Cam</h1>
+          <span>{activeCamera?.name ?? "Camera node"}</span>
+        </div>
         {cameras.length > 1 && (
           <nav className="camera-tabs">
             {cameras.map((cam) => (
@@ -100,7 +103,7 @@ function App() {
             ))}
           </nav>
         )}
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        <div className="header-actions">
           <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
         </div>
       </header>
