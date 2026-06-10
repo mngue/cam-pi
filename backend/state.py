@@ -46,6 +46,7 @@ class CameraStateMachine:
         self._lock = threading.Lock()
         self._motion_detector = MotionDetector()
         self._monitor_thread: threading.Thread | None = None
+        self._recording_thread: threading.Thread | None = None
         self._running = False
         self._last_notification_time = 0.0
 
@@ -84,6 +85,24 @@ class CameraStateMachine:
             self._viewer_count = max(0, self._viewer_count - 1)
             if self._viewer_count == 0:
                 self._last_viewer_time = time.time()
+
+    def start_manual_recording(self) -> bool:
+        """Start a recording clip on demand.
+
+        Returns False if a recording is already in progress.
+        """
+        with self._lock:
+            if self._state == CameraState.RECORDING:
+                return False
+            self._set_state(CameraState.RECORDING)
+
+        self._recording_thread = threading.Thread(
+            target=self._record,
+            kwargs={"trigger": "Manual recording"},
+            daemon=True,
+        )
+        self._recording_thread.start()
+        return True
 
     def _migrate_recordings(self):
         """Move flat {stem}.mp4 + {stem}.jpg files into {stem}/video.mp4 + {stem}/thumbnail.jpg."""
@@ -209,10 +228,14 @@ class CameraStateMachine:
                     time.sleep(1)
                     continue
                 if detected:
+                    should_record = False
                     with self._lock:
-                        self._set_state(CameraState.RECORDING)
-                    logger.info("Motion detected, starting pre-roll recording")
-                    self._record(thumbnail_frame=thumbnail)
+                        if self._state != CameraState.RECORDING:
+                            self._set_state(CameraState.RECORDING)
+                            should_record = True
+                    if should_record:
+                        logger.info("Motion detected, starting pre-roll recording")
+                        self._record(thumbnail_frame=thumbnail)
                     previous_motion_frame = None
                 else:
                     time.sleep(1)
@@ -241,7 +264,7 @@ class CameraStateMachine:
         except Exception as e:
             logger.warning("Failed to send notification: %s", e)
 
-    def _record(self, thumbnail_frame: bytes | None = None):
+    def _record(self, thumbnail_frame: bytes | None = None, trigger: str = "Motion detected"):
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         rec_dir = self.recordings_dir / timestamp
         rec_dir.mkdir(exist_ok=True)
@@ -250,7 +273,7 @@ class CameraStateMachine:
         if thumbnail_frame:
             (rec_dir / "thumbnail.jpg").write_bytes(thumbnail_frame)
 
-        self._notify(f"Motion detected at {timestamp.replace('_', ' ')}")
+        self._notify(f"{trigger} at {timestamp.replace('_', ' ')}")
 
         settings = get_settings()
         camera = get_camera()

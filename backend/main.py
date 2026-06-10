@@ -203,6 +203,14 @@ def list_recordings(
     return {"recordings": recordings, "has_more": has_more}
 
 
+@app.post("/recordings/start")
+def start_recording():
+    sm = get_state_machine()
+    if not sm.start_manual_recording():
+        return JSONResponse(status_code=409, content={"error": "Recording already in progress"})
+    return JSONResponse(status_code=202, content={"status": "recording"})
+
+
 @app.delete("/recordings")
 def delete_recordings(ids: list[str]):
     sm = get_state_machine()

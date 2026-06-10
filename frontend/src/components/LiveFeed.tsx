@@ -18,6 +18,7 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
   const [error, setError] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(true);
   const [streamKey, setStreamKey] = useState(Date.now());
+  const [recordingStarting, setRecordingStarting] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
@@ -72,21 +73,22 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
     };
   }, [baseUrl]);
 
-  useEffect(() => {
-    const fetchStatus = async () => {
-      try {
-        const res = await fetch(`${baseUrl}/status`);
-        const data = await res.json();
-        setStatus(data);
-      } catch {
-        setError("Failed to connect to camera");
-      }
-    };
+  const fetchStatus = useCallback(async () => {
+    try {
+      const res = await fetch(`${baseUrl}/status`);
+      const data = await res.json();
+      setStatus(data);
+      setError(null);
+    } catch {
+      setError("Failed to connect to camera");
+    }
+  }, [baseUrl]);
 
+  useEffect(() => {
     fetchStatus();
     const interval = setInterval(fetchStatus, 2000);
     return () => clearInterval(interval);
-  }, [baseUrl]);
+  }, [fetchStatus]);
 
   const handleResume = () => {
     setStreamKey(Date.now());
@@ -108,11 +110,36 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
     }
   };
 
+  const handleStartRecording = async () => {
+    setRecordingStarting(true);
+    try {
+      const res = await fetch(`${baseUrl}/recordings/start`, { method: "POST" });
+      if (res.status === 409) {
+        setStatus((current) => (current ? { ...current, mode: "recording" } : current));
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`Failed to start recording: ${res.status}`);
+      }
+      setStatus((current) => (current ? { ...current, mode: "recording" } : current));
+      await fetchStatus();
+    } catch (err) {
+      console.error("Start recording failed:", err);
+    } finally {
+      setRecordingStarting(false);
+    }
+  };
+
   const isLive = streaming && active;
+  const isRecording = status?.mode === "recording";
 
   return (
     <div className="live-feed">
       <div className="feed-header">
+        <div className="feed-title">
+          <span className="feed-title-kicker">Live</span>
+          <span>Camera Feed</span>
+        </div>
         <span className="status-indicator">
           {status?.mode === "streaming" && <span className="dot live" />}
           {status?.mode === "monitoring" && <span className="dot monitoring" />}
@@ -148,6 +175,14 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
           </button>
           <button className="toolbar-button" onClick={handleSnapshot} title="Save snapshot">
             📷
+          </button>
+          <button
+            className="toolbar-button record-button"
+            onClick={handleStartRecording}
+            disabled={isRecording || recordingStarting}
+            title={isRecording ? "Recording in progress" : "Start recording"}
+          >
+            REC
           </button>
         </div>
       )}

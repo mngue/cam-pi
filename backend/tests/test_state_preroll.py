@@ -1,5 +1,6 @@
 import importlib
 import sys
+import threading
 import types
 from datetime import datetime
 from pathlib import Path
@@ -210,6 +211,58 @@ def test_record_failure_resets_state_without_indexing_partial_recording(
     assert camera.recordings == [("video.mp4", 30, 5)]
     assert inserted == []
     assert analyzed == []
+
+
+def test_start_manual_recording_transitions_and_records_in_background(
+    tmp_path,
+    monkeypatch,
+    state_module,
+):
+    camera = FakeCamera()
+    started = []
+    recording_started = threading.Event()
+    release_recording = threading.Event()
+
+    def record_with_preroll(filepath, duration, pre_roll_seconds):
+        started.append((Path(filepath).name, duration, pre_roll_seconds))
+        recording_started.set()
+        release_recording.wait(timeout=2)
+        Path(filepath).write_bytes(b"video")
+
+    camera.record_with_preroll = record_with_preroll
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: FakeSettings())
+    monkeypatch.setattr(state_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: None)
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+
+    assert sm.start_manual_recording() is True
+
+    try:
+        assert recording_started.wait(timeout=2)
+        assert sm.state == state_module.CameraState.RECORDING
+        assert started == [("video.mp4", 30, 5)]
+    finally:
+        release_recording.set()
+        assert sm._recording_thread is not None
+        sm._recording_thread.join(timeout=2)
+
+
+def test_start_manual_recording_rejects_when_already_recording(tmp_path, state_module):
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    with sm._lock:
+        sm._state = state_module.CameraState.RECORDING
+
+    assert sm.start_manual_recording() is False
 
 
 def test_monitoring_viewer_transition_keeps_detection_pipeline(tmp_path, monkeypatch, state_module):
