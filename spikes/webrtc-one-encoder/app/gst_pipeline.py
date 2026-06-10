@@ -604,7 +604,10 @@ class PipelineController:
                 raise PipelineError("Video RTP payloader has no source pad")
             video_webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
             if video_webrtc_sink_pad is None:
-                raise PipelineError("Failed to request webrtcbin video sink pad")
+                raise PipelineError(
+                    "Failed to request webrtcbin video sink pad; "
+                    f"available pad templates: {_pad_template_names(webrtc)}"
+                )
             session.video_webrtc_sink_pad = video_webrtc_sink_pad
             if not _pad_link_ok(video_pay_src_pad.link(video_webrtc_sink_pad)):
                 raise PipelineError("Failed to link video RTP payloader to webrtcbin")
@@ -630,7 +633,10 @@ class PipelineController:
                 raise PipelineError("Audio RTP payloader has no source pad")
             audio_webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
             if audio_webrtc_sink_pad is None:
-                raise PipelineError("Failed to request webrtcbin audio sink pad")
+                raise PipelineError(
+                    "Failed to request webrtcbin audio sink pad; "
+                    f"available pad templates: {_pad_template_names(webrtc)}"
+                )
             session.audio_webrtc_sink_pad = audio_webrtc_sink_pad
             if not _pad_link_ok(audio_pay_src_pad.link(audio_webrtc_sink_pad)):
                 raise PipelineError("Failed to link audio RTP payloader to webrtcbin")
@@ -997,13 +1003,59 @@ def _make_element(gst: Any, factory_name: str, element_name: str) -> Any:
 def _request_pad(element: Any, template: str) -> Any | None:
     request_pad_simple = getattr(element, "request_pad_simple", None)
     if request_pad_simple is not None:
-        return request_pad_simple(template)
+        pad = request_pad_simple(template)
+        if pad is not None:
+            return pad
 
     get_request_pad = getattr(element, "get_request_pad", None)
     if get_request_pad is not None:
-        return get_request_pad(template)
+        pad = get_request_pad(template)
+        if pad is not None:
+            return pad
+
+    get_pad_template = getattr(element, "get_pad_template", None)
+    request_pad = getattr(element, "request_pad", None)
+    if get_pad_template is not None and request_pad is not None:
+        pad_template = get_pad_template(template)
+        if pad_template is not None:
+            try:
+                pad = request_pad(pad_template, None, None)
+            except TypeError:
+                pad = request_pad(pad_template, None)
+            if pad is not None:
+                return pad
 
     return None
+
+
+def _pad_template_names(element: Any) -> str:
+    factory = getattr(element, "get_factory", lambda: None)()
+    if factory is None:
+        return "unknown"
+
+    get_static_pad_templates = getattr(factory, "get_static_pad_templates", None)
+    if get_static_pad_templates is None:
+        return "unknown"
+
+    names: list[str] = []
+    try:
+        templates = get_static_pad_templates()
+    except Exception:
+        return "unknown"
+
+    for pad_template in templates:
+        name_template = getattr(pad_template, "name_template", None)
+        if name_template is None:
+            get_name_template = getattr(pad_template, "get_name_template", None)
+            if get_name_template is not None:
+                try:
+                    name_template = get_name_template()
+                except Exception:
+                    name_template = None
+        if name_template is not None:
+            names.append(str(name_template))
+
+    return ", ".join(names) if names else "none"
 
 
 def _pad_link_ok(result: Any) -> bool:
