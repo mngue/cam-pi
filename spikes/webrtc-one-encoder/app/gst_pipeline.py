@@ -1,11 +1,18 @@
 from dataclasses import dataclass
+from datetime import UTC
+from datetime import datetime
 from hashlib import sha1
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 from threading import Event
 from threading import RLock
+from threading import Thread
+from time import monotonic
 from time import monotonic_ns
+from time import sleep
 from typing import Any
 
 
@@ -18,6 +25,12 @@ RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
 SEGMENTS_DIR = RESULTS_DIR / "segments"
 SEGMENT_PATTERN = SEGMENTS_DIR / "%05d.mp4"
 SEGMENT_MAX_SIZE_TIME_NS = 1_000_000_000
+SEGMENT_RETENTION_COUNT = 10
+EVENTS_DIR = RESULTS_DIR / "events"
+EVENT_PREROLL_SEGMENTS = 5
+EVENT_POSTROLL_SEGMENTS = 10
+EVENT_POSTROLL_TIMEOUT_SECONDS = EVENT_POSTROLL_SEGMENTS + 15
+EVENT_SEGMENT_POLL_SECONDS = 0.25
 STOP_EOS_TIMEOUT_NS = 2_000_000_000
 BUS_POLL_TIMEOUT_NS = 0
 ANSWER_ICE_TIMEOUT_NS = 3_000_000_000
@@ -51,13 +64,20 @@ class PipelineController:
         self._pipeline_state = "stopped"
         self._error: str | None = None
         self._peers: dict[str, PeerSession] = {}
+        self._event_recording_active = False
+        self._last_event_dir: str | None = None
+        self._last_event_error: str | None = None
+        self._last_segment_retention_error: str | None = None
+        self._event_thread: Thread | None = None
 
     def start(self) -> None:
         with self._lock:
             SEGMENTS_DIR.mkdir(parents=True, exist_ok=True)
+            EVENTS_DIR.mkdir(parents=True, exist_ok=True)
             self._error = None
 
             if self._running:
+                self._prune_old_segments()
                 return
 
             try:
@@ -96,6 +116,7 @@ class PipelineController:
             self._poll_bus(BUS_POLL_TIMEOUT_NS)
             if self._pipeline is not None and self._running:
                 self._pipeline_state = self._current_pipeline_state()
+            self._prune_old_segments()
 
     def stop(self) -> None:
         with self._lock:
@@ -115,6 +136,7 @@ class PipelineController:
     def metrics(self) -> dict:
         with self._lock:
             self._poll_bus(BUS_POLL_TIMEOUT_NS)
+            self._prune_old_segments()
             if (
                 self._pipeline is not None
                 and self._running
@@ -127,10 +149,57 @@ class PipelineController:
                 "viewer_count": len(self._peers),
                 "pipeline_state": self._pipeline_state,
                 "recording_segments": self._recording_segment_count(),
+                "event_recording_active": self._event_recording_active,
+                "last_event_dir": self._last_event_dir,
+                "last_event_error": self._last_event_error,
+                "last_segment_retention_error": self._last_segment_retention_error,
             }
             if self._error is not None:
                 data["error"] = self._error
             return data
+
+    def trigger_fake_motion(self) -> dict:
+        with self._lock:
+            if self._event_recording_active:
+                raise PipelineError("Fake motion event is already running")
+
+            EVENTS_DIR.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            event_dir = _unique_event_dir(EVENTS_DIR, timestamp)
+            event_segment_dir = event_dir / "segments"
+            try:
+                event_segment_dir.mkdir(parents=True, exist_ok=False)
+                pre_roll = _newest_completed_segment_files(
+                    SEGMENTS_DIR,
+                    EVENT_PREROLL_SEGMENTS,
+                )
+                baseline_index = _newest_segment_index(SEGMENTS_DIR)
+                copied_pre_roll = [
+                    _copy_segment(path, event_segment_dir) for path in pre_roll
+                ]
+            except OSError as exc:
+                self._last_event_dir = str(event_dir)
+                self._last_event_error = f"Failed to stage fake motion event: {exc}"
+                raise PipelineError(self._last_event_error) from exc
+
+            self._event_recording_active = True
+            self._last_event_dir = str(event_dir)
+            self._last_event_error = None
+
+            self._event_thread = Thread(
+                target=self._record_fake_motion_event,
+                args=(event_dir, copied_pre_roll, baseline_index),
+                daemon=True,
+                name="fake-motion-event",
+            )
+            self._event_thread.start()
+
+            return {
+                "event_recording_active": True,
+                "event_dir": str(event_dir),
+                "pre_roll_segments": len(copied_pre_roll),
+                "post_roll_segments_target": EVENT_POSTROLL_SEGMENTS,
+            }
 
     def create_answer(self, peer_id: str, offer_sdp: str) -> dict:
         with self._lock:
@@ -355,6 +424,79 @@ class PipelineController:
         if not SEGMENTS_DIR.exists():
             return 0
         return sum(1 for path in SEGMENTS_DIR.glob("*.mp4") if path.is_file())
+
+    def _prune_old_segments(self) -> None:
+        completed = _completed_segment_files(SEGMENTS_DIR)
+        stale_segments = completed[:-SEGMENT_RETENTION_COUNT]
+        for path in stale_segments:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                self._last_segment_retention_error = (
+                    f"Failed to prune old segment {path.name}: {exc}"
+                )
+                return
+        self._last_segment_retention_error = None
+
+    def _record_fake_motion_event(
+        self,
+        event_dir: Path,
+        copied_pre_roll: list[Path],
+        baseline_index: int,
+    ) -> None:
+        event_segment_dir = event_dir / "segments"
+        post_roll: list[Path] = []
+        seen_indices: set[int] = set()
+        deadline = monotonic() + EVENT_POSTROLL_TIMEOUT_SECONDS
+
+        try:
+            while len(post_roll) < EVENT_POSTROLL_SEGMENTS:
+                completed = _completed_segment_files(SEGMENTS_DIR)
+                for source in completed:
+                    index = _segment_index(source)
+                    if (
+                        index is None
+                        or index <= baseline_index
+                        or index in seen_indices
+                    ):
+                        continue
+                    try:
+                        post_roll.append(_copy_segment(source, event_segment_dir))
+                    except FileNotFoundError:
+                        continue
+                    seen_indices.add(index)
+                    if len(post_roll) >= EVENT_POSTROLL_SEGMENTS:
+                        break
+
+                with self._lock:
+                    self._prune_old_segments()
+
+                if len(post_roll) >= EVENT_POSTROLL_SEGMENTS:
+                    break
+                if monotonic() >= deadline:
+                    raise PipelineError(
+                        "Timed out waiting for 10 completed post-trigger segments"
+                    )
+                sleep(EVENT_SEGMENT_POLL_SECONDS)
+
+            concat_inputs = copied_pre_roll + post_roll
+            if not concat_inputs:
+                raise PipelineError("No completed segments were available to concatenate")
+
+            concat_list = event_dir / "concat.txt"
+            output_path = event_dir / "video.mp4"
+            _write_ffmpeg_concat_list(concat_list, concat_inputs)
+            _concat_segments(concat_list, output_path)
+        except Exception as exc:
+            with self._lock:
+                self._last_event_error = str(exc)
+        finally:
+            with self._lock:
+                self._event_recording_active = False
+                self._event_thread = None
+                self._prune_old_segments()
 
     def _create_peer_branch(self, gst: Any, peer_id: str) -> PeerSession:
         if self._pipeline is None:
@@ -653,6 +795,114 @@ def _error_message(error: Any) -> str:
 def _gst_string(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+def _completed_segment_files(segment_dir: Path) -> list[Path]:
+    segments = _segment_files(segment_dir)
+    if len(segments) <= 1:
+        return []
+    return segments[:-1]
+
+
+def _newest_completed_segment_files(segment_dir: Path, count: int) -> list[Path]:
+    if count <= 0:
+        return []
+    return _completed_segment_files(segment_dir)[-count:]
+
+
+def _segment_files(segment_dir: Path) -> list[Path]:
+    if not segment_dir.exists():
+        return []
+    return sorted(
+        (path for path in segment_dir.glob("*.mp4") if path.is_file()),
+        key=_segment_sort_key,
+    )
+
+
+def _segment_sort_key(path: Path) -> tuple[int, int, str]:
+    index = _segment_index(path)
+    if index is not None:
+        return (0, index, path.name)
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        mtime_ns = 0
+    return (1, mtime_ns, path.name)
+
+
+def _segment_index(path: Path) -> int | None:
+    if path.stem.isdecimal():
+        return int(path.stem)
+    return None
+
+
+def _newest_segment_index(segment_dir: Path) -> int:
+    indexes = [
+        index
+        for index in (_segment_index(path) for path in _segment_files(segment_dir))
+        if index is not None
+    ]
+    return max(indexes, default=-1)
+
+
+def _copy_segment(source: Path, destination_dir: Path) -> Path:
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    destination = destination_dir / source.name
+    return Path(shutil.copy2(source, destination))
+
+
+def _write_ffmpeg_concat_list(list_path: Path, segment_paths: list[Path]) -> None:
+    list_path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"file '{_ffmpeg_concat_path(path)}'" for path in segment_paths]
+    list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _ffmpeg_concat_path(path: Path) -> str:
+    return str(path.resolve()).replace("'", "'\\''")
+
+
+def _concat_segments(list_path: Path, output_path: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise PipelineError("ffmpeg is unavailable; cannot concatenate event segments")
+
+    result = subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_path),
+            "-c",
+            "copy",
+            str(output_path),
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"ffmpeg exited with {result.returncode}"
+        raise PipelineError(f"Failed to concatenate event segments: {detail}")
+
+
+def _unique_event_dir(events_dir: Path, timestamp: str) -> Path:
+    event_dir = events_dir / timestamp
+    if not event_dir.exists():
+        return event_dir
+
+    suffix = 1
+    while True:
+        candidate = events_dir / f"{timestamp}-{suffix}"
+        if not candidate.exists():
+            return candidate
+        suffix += 1
 
 
 def _make_element(gst: Any, factory_name: str, element_name: str) -> Any:

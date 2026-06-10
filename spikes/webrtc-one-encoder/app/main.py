@@ -51,6 +51,15 @@ def metrics() -> dict:
     return pipeline_controller.metrics()
 
 
+@app.post("/fake-motion")
+def fake_motion() -> dict:
+    try:
+        return pipeline_controller.trigger_fake_motion()
+    except PipelineError as exc:
+        status_code = 409 if "already running" in str(exc) else 503
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
 @app.post("/webrtc/offer", response_model=WebRTCAnswer)
 def webrtc_offer(offer: WebRTCOffer, peer_id: str = Query(..., min_length=1)) -> dict:
     peer_id = _validate_peer_id(peer_id)

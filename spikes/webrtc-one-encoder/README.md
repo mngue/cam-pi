@@ -27,3 +27,27 @@ CAT_CAM_SPIKE_AUDIO_DEVICE=hw:3,0 uv run uvicorn app.main:app --host 0.0.0.0 --p
 ```
 
 Audio requires that the configured ALSA capture device is visible to `arecord -l` on the Raspberry Pi. Browser playback is enabled by the Connect click, which allows the page to unmute the live media element during the user gesture.
+
+## Fake Motion Pre-Roll Recording
+
+The spike keeps a rolling segment branch under:
+
+```text
+spikes/webrtc-one-encoder/results/segments/
+```
+
+Segments are one-second `.mp4` files. The app prunes this ring opportunistically while it is running, keeping the newest 10 completed segment files and avoiding the newest file because it may still be open by `splitmuxsink`.
+
+Click **Fake Motion** in the browser, or call:
+
+```bash
+curl -X POST http://localhost:8000/fake-motion
+```
+
+The trigger does not stop the GStreamer pipeline and does not disconnect WebRTC peers. It copies the newest 5 completed pre-roll segments, waits for 10 newly completed post-trigger segments, then concatenates those files into:
+
+```text
+spikes/webrtc-one-encoder/results/events/<timestamp>/video.mp4
+```
+
+Event creation uses the `ffmpeg` concat demuxer, so `ffmpeg` must be installed and available on `PATH`. Progress and failures are visible from `/metrics` as `event_recording_active`, `last_event_dir`, and `last_event_error`.

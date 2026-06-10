@@ -206,6 +206,29 @@ async function disconnect() {
   log("Disconnected.");
 }
 
+async function triggerFakeMotion() {
+  fakeMotionButton.disabled = true;
+  try {
+    const response = await fetch("/fake-motion", { method: "POST" });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        `Fake motion failed (${response.status}): ${JSON.stringify(body)}`,
+      );
+    }
+
+    log(
+      `Fake motion event started: ${body.event_dir} ` +
+        `(${body.pre_roll_segments} pre-roll segments copied)`,
+    );
+    await pollMetrics();
+  } catch (error) {
+    log(`Fake motion failed: ${error}`);
+  } finally {
+    fakeMotionButton.disabled = false;
+  }
+}
+
 function disconnectLocal(connection) {
   if (activeConnection === connection) {
     activeConnection = null;
@@ -226,7 +249,7 @@ disconnectButton.addEventListener("click", () => {
 });
 
 fakeMotionButton.addEventListener("click", () => {
-  log("Fake motion is not implemented until Task 6.");
+  void triggerFakeMotion();
 });
 
 setInterval(() => {
