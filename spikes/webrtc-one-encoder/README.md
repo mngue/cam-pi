@@ -14,9 +14,19 @@ The spike needs:
 
 - `libcamera-hello` can see the camera.
 - `arecord -l` can see the microphone.
-- GStreamer has `webrtcbin`, `tee`, `queue`, `h264parse`, `rtph264pay`, `opusenc`, and at least one usable H.264 encoder.
+- GStreamer has `webrtcbin`, `tee`, `queue`, `h264parse`, `rtph264pay`, `opusenc`, `appsink`, and at least one usable H.264 encoder.
 
 If `libcamerasrc` is unavailable, use a GStreamer source compatible with the installed Raspberry Pi OS image. If `v4l2h264enc` is unavailable, inspect the encoder list printed by the script and choose the hardware-backed encoder available on that Pi.
+
+## Low-Resolution Motion Analysis
+
+The camera raw stream is split before encoding. One branch feeds the single shared `v4l2h264enc` used by recording and WebRTC. The other branch is sampling-only:
+
+```text
+raw_video. -> queue -> videoscale -> videorate -> video/x-raw,width=320,height=240,framerate=5/1 -> appsink name=motion_sink
+```
+
+`motion_sink` is configured with `emit-signals=true max-buffers=1 drop=true`, so slow analysis cannot build an unbounded queue. Each received sample increments `motion_frames_seen` on the pipeline controller. `/metrics` exposes this cumulative count; while the pipeline is running on a Raspberry Pi with GStreamer available, it should increase at roughly five frames per second. The count is for confirming that the analysis branch is alive only; the spike still uses the fake-motion endpoint to create events from the shared encoded segment ring.
 
 ## Audio
 

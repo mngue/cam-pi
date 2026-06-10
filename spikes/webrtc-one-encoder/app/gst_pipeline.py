@@ -69,6 +69,7 @@ class PipelineController:
         self._last_event_error: str | None = None
         self._last_segment_retention_error: str | None = None
         self._event_thread: Thread | None = None
+        self.motion_frames_seen = 0
 
     def start(self) -> None:
         with self._lock:
@@ -96,6 +97,7 @@ class PipelineController:
             try:
                 pipeline = Gst.parse_launch(self._pipeline_description())
                 bus = pipeline.get_bus()
+                self._attach_motion_sink(pipeline)
             except Exception as exc:
                 self._pipeline_state = "error"
                 self._error = f"Failed to create GStreamer pipeline: {exc}"
@@ -153,6 +155,7 @@ class PipelineController:
                 "last_event_dir": self._last_event_dir,
                 "last_event_error": self._last_event_error,
                 "last_segment_retention_error": self._last_segment_retention_error,
+                "motion_frames_seen": self.motion_frames_seen,
             }
             if self._error is not None:
                 data["error"] = self._error
@@ -281,18 +284,39 @@ class PipelineController:
         return (
             "libcamerasrc name=camera_source "
             f"! video/x-raw,width={WIDTH},height={HEIGHT},framerate={FRAMERATE}/1 "
+            "! tee name=raw_video "
+            "raw_video. ! queue "
             "! v4l2h264enc "
             "! h264parse config-interval=1 "
             "! tee name=encoded "
             "encoded. ! queue "
             f"! splitmuxsink max-size-time={SEGMENT_MAX_SIZE_TIME_NS} "
             f"location={location} "
+            "raw_video. ! queue leaky=downstream max-size-buffers=1 "
+            "! videoscale "
+            "! videorate "
+            "! video/x-raw,width=320,height=240,framerate=5/1 "
+            "! appsink name=motion_sink emit-signals=true max-buffers=1 drop=true "
             f"alsasrc device={audio_device} "
             "! audio/x-raw,rate=48000,channels=1 "
             "! audioconvert "
             "! audioresample "
             "! tee name=audio allow-not-linked=true"
         )
+
+    def _attach_motion_sink(self, pipeline: Any) -> None:
+        motion_sink = pipeline.get_by_name("motion_sink")
+        if motion_sink is None:
+            raise PipelineError("GStreamer pipeline does not contain motion appsink")
+
+        motion_sink.connect("new-sample", self._on_motion_sample)
+
+    def _on_motion_sample(self, sink: Any) -> Any:
+        sample = sink.emit("pull-sample")
+        if sample is not None:
+            with self._lock:
+                self.motion_frames_seen += 1
+        return self._gst.FlowReturn.OK if self._gst is not None else 0
 
     def _current_pipeline_state(self) -> str:
         if self._pipeline is None or self._gst is None:
