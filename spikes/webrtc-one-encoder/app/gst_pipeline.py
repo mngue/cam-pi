@@ -1,4 +1,8 @@
+from dataclasses import dataclass
+from hashlib import sha1
 from pathlib import Path
+import re
+from threading import Event
 from threading import RLock
 from time import monotonic_ns
 from typing import Any
@@ -15,10 +19,21 @@ SEGMENT_PATTERN = SEGMENTS_DIR / "%05d.mp4"
 SEGMENT_MAX_SIZE_TIME_NS = 1_000_000_000
 STOP_EOS_TIMEOUT_NS = 2_000_000_000
 BUS_POLL_TIMEOUT_NS = 0
+ANSWER_ICE_TIMEOUT_NS = 3_000_000_000
 
 
 class PipelineError(RuntimeError):
     pass
+
+
+@dataclass
+class PeerSession:
+    peer_id: str
+    safe_id: str
+    elements: list[Any]
+    tee_src_pad: Any | None
+    webrtc_sink_pad: Any | None
+    webrtc: Any
 
 
 class PipelineController:
@@ -29,9 +44,8 @@ class PipelineController:
         self._gst: Any | None = None
         self._running = False
         self._pipeline_state = "stopped"
-        self._viewer_count = 0
         self._error: str | None = None
-        self._webrtc_handlers_attached = False
+        self._peers: dict[str, PeerSession] = {}
 
     def start(self) -> None:
         with self._lock:
@@ -45,8 +59,6 @@ class PipelineController:
                 import gi
 
                 gi.require_version("Gst", "1.0")
-                gi.require_version("GstSdp", "1.0")
-                gi.require_version("GstWebRTC", "1.0")
                 from gi.repository import Gst
             except (ImportError, ValueError) as exc:
                 self._pipeline_state = "error"
@@ -76,14 +88,13 @@ class PipelineController:
             self._pipeline = pipeline
             self._bus = bus
             self._running = True
-            self._webrtc_handlers_attached = False
-            self._attach_webrtc_state_handlers()
             self._poll_bus(BUS_POLL_TIMEOUT_NS)
             if self._pipeline is not None and self._running:
                 self._pipeline_state = self._current_pipeline_state()
 
     def stop(self) -> None:
         with self._lock:
+            self._cleanup_all_peers()
             pipeline = self._pipeline
             gst = self._gst
             if pipeline is not None and gst is not None:
@@ -93,8 +104,6 @@ class PipelineController:
             self._pipeline = None
             self._bus = None
             self._running = False
-            self._viewer_count = 0
-            self._webrtc_handlers_attached = False
             if self._pipeline_state != "error":
                 self._pipeline_state = "stopped"
 
@@ -110,7 +119,7 @@ class PipelineController:
 
             data = {
                 "running": self._running,
-                "viewer_count": self._viewer_count,
+                "viewer_count": len(self._peers),
                 "pipeline_state": self._pipeline_state,
                 "recording_segments": self._recording_segment_count(),
             }
@@ -118,7 +127,7 @@ class PipelineController:
                 data["error"] = self._error
             return data
 
-    def create_answer(self, offer_sdp: str) -> dict:
+    def create_answer(self, peer_id: str, offer_sdp: str) -> dict:
         with self._lock:
             self.start()
             if not self._running or self._pipeline is None:
@@ -138,39 +147,45 @@ class PipelineController:
                 self._error = message
                 raise PipelineError(message) from exc
 
-            webrtc = self._webrtc_element()
-            self._attach_webrtc_state_handlers()
-            offer = self._session_description_from_sdp(
-                GstSdp,
-                GstWebRTC,
-                GstWebRTC.WebRTCSDPType.OFFER,
-                offer_sdp,
-            )
+            self._cleanup_peer(peer_id)
+            session = self._create_peer_branch(Gst, peer_id)
+            self._peers[peer_id] = session
 
-            remote_promise = Gst.Promise.new()
-            webrtc.emit("set-remote-description", offer, remote_promise)
-            remote_promise.wait()
+            try:
+                offer = self._session_description_from_sdp(
+                    GstSdp,
+                    GstWebRTC,
+                    GstWebRTC.WebRTCSDPType.OFFER,
+                    offer_sdp,
+                )
 
-            answer_promise = Gst.Promise.new()
-            webrtc.emit("create-answer", None, answer_promise)
-            answer_promise.wait()
-            reply = answer_promise.get_reply()
-            answer = reply.get_value("answer") if reply is not None else None
-            if answer is None:
-                message = "GStreamer did not produce a WebRTC answer"
-                self._error = message
-                raise PipelineError(message)
+                remote_promise = Gst.Promise.new()
+                session.webrtc.emit("set-remote-description", offer, remote_promise)
+                remote_promise.wait()
 
-            local_promise = Gst.Promise.new()
-            webrtc.emit("set-local-description", answer, local_promise)
-            local_promise.wait()
+                answer_promise = Gst.Promise.new()
+                session.webrtc.emit("create-answer", None, answer_promise)
+                answer_promise.wait()
+                reply = answer_promise.get_reply()
+                answer = reply.get_value("answer") if reply is not None else None
+                if answer is None:
+                    raise PipelineError("GStreamer did not produce a WebRTC answer")
 
-            self._viewer_count += 1
-            return {"sdp": answer.sdp.as_text(), "type": "answer"}
+                local_promise = Gst.Promise.new()
+                session.webrtc.emit("set-local-description", answer, local_promise)
+                local_promise.wait()
+                self._wait_for_answer_ice_complete(session.webrtc)
+                return {
+                    "sdp": self._local_description_sdp_text(session.webrtc, answer),
+                    "type": "answer",
+                }
+            except Exception:
+                self._cleanup_peer(peer_id)
+                raise
 
-    def disconnect_peer(self) -> dict:
+    def disconnect_peer(self, peer_id: str) -> dict:
         with self._lock:
-            self._mark_peer_disconnected()
+            self._cleanup_peer(peer_id)
             return self.metrics()
 
     def _pipeline_description(self) -> str:
@@ -181,9 +196,6 @@ class PipelineController:
             "! v4l2h264enc "
             "! h264parse config-interval=1 "
             "! tee name=encoded "
-            "encoded. ! queue "
-            "! rtph264pay config-interval=1 pt=96 "
-            "! webrtcbin name=webrtc "
             "encoded. ! queue "
             f"! splitmuxsink max-size-time={SEGMENT_MAX_SIZE_TIME_NS} "
             f"location={location}"
@@ -268,7 +280,7 @@ class PipelineController:
             self._running = False
             if self._pipeline_state != "error":
                 self._pipeline_state = "stopped" if during_stop else "eos"
-            self._viewer_count = 0
+            self._cleanup_all_peers()
             if not during_stop:
                 self._clear_terminal_pipeline()
             return True
@@ -292,10 +304,11 @@ class PipelineController:
 
         self._running = False
         self._pipeline_state = "error"
-        self._viewer_count = 0
+        self._cleanup_all_peers()
         self._clear_terminal_pipeline()
 
     def _clear_terminal_pipeline(self) -> None:
+        self._cleanup_all_peers()
         pipeline = self._pipeline
         gst = self._gst
 
@@ -315,7 +328,6 @@ class PipelineController:
         self._running = False
         self._pipeline = None
         self._bus = None
-        self._webrtc_handlers_attached = False
 
     def _handle_state_changed_message(self, message: Any) -> None:
         if self._pipeline is None or getattr(message, "src", None) is not self._pipeline:
@@ -333,34 +345,87 @@ class PipelineController:
             return 0
         return sum(1 for path in SEGMENTS_DIR.glob("*.mp4") if path.is_file())
 
-    def _webrtc_element(self) -> Any:
+    def _create_peer_branch(self, gst: Any, peer_id: str) -> PeerSession:
         if self._pipeline is None:
             raise PipelineError("GStreamer pipeline is not running")
 
-        webrtc = self._pipeline.get_by_name("webrtc")
-        if webrtc is None:
-            raise PipelineError("GStreamer pipeline does not contain webrtcbin")
-        return webrtc
+        tee = self._pipeline.get_by_name("encoded")
+        if tee is None:
+            raise PipelineError("GStreamer pipeline does not contain encoded tee")
 
-    def _attach_webrtc_state_handlers(self) -> None:
-        if self._webrtc_handlers_attached or self._pipeline is None:
-            return
+        safe_id = _safe_element_name(peer_id)
+        queue = _make_element(gst, "queue", f"queue_{safe_id}")
+        pay = _make_element(gst, "rtph264pay", f"rtph264pay_{safe_id}")
+        webrtc = _make_element(gst, "webrtcbin", f"webrtc_{safe_id}")
+        pay.set_property("config-interval", 1)
+        pay.set_property("pt", 96)
 
-        webrtc = self._webrtc_element()
-        attached = False
+        elements = [queue, pay, webrtc]
+        session = PeerSession(
+            peer_id=peer_id,
+            safe_id=safe_id,
+            elements=elements,
+            tee_src_pad=None,
+            webrtc_sink_pad=None,
+            webrtc=webrtc,
+        )
+
+        try:
+            for element in elements:
+                self._pipeline.add(element)
+
+            tee_src_pad = _request_pad(tee, "src_%u")
+            if tee_src_pad is None:
+                raise PipelineError("Failed to request tee source pad for WebRTC peer")
+            session.tee_src_pad = tee_src_pad
+
+            queue_sink_pad = queue.get_static_pad("sink")
+            if queue_sink_pad is None:
+                raise PipelineError("Queue element has no sink pad")
+            if not _pad_link_ok(tee_src_pad.link(queue_sink_pad)):
+                raise PipelineError("Failed to link encoded tee to peer queue")
+
+            if not queue.link(pay):
+                raise PipelineError("Failed to link peer queue to RTP payloader")
+
+            pay_src_pad = pay.get_static_pad("src")
+            if pay_src_pad is None:
+                raise PipelineError("RTP payloader has no source pad")
+            webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
+            if webrtc_sink_pad is None:
+                raise PipelineError("Failed to request webrtcbin sink pad")
+            session.webrtc_sink_pad = webrtc_sink_pad
+            if not _pad_link_ok(pay_src_pad.link(webrtc_sink_pad)):
+                raise PipelineError("Failed to link RTP payloader to webrtcbin")
+
+            self._attach_peer_state_handlers(session)
+            for element in elements:
+                element.sync_state_with_parent()
+            return session
+        except Exception:
+            self._cleanup_session(session)
+            raise
+
+    def _attach_peer_state_handlers(self, session: PeerSession) -> None:
         for signal_name in (
             "notify::connection-state",
             "notify::ice-connection-state",
         ):
             try:
-                webrtc.connect(signal_name, self._on_webrtc_state_changed)
+                session.webrtc.connect(
+                    signal_name,
+                    self._on_webrtc_state_changed,
+                    session.peer_id,
+                )
             except Exception:
                 continue
-            attached = True
 
-        self._webrtc_handlers_attached = attached
-
-    def _on_webrtc_state_changed(self, element: Any, _pspec: Any) -> None:
+    def _on_webrtc_state_changed(
+        self,
+        element: Any,
+        _pspec: Any,
+        peer_id: str,
+    ) -> None:
         state_names = []
         for property_name in ("connection-state", "ice-connection-state"):
             try:
@@ -371,11 +436,100 @@ class PipelineController:
 
         if any(state in {"closed", "disconnected", "failed"} for state in state_names):
             with self._lock:
-                self._mark_peer_disconnected()
+                self._cleanup_peer(peer_id)
 
-    def _mark_peer_disconnected(self) -> None:
-        if self._viewer_count > 0:
-            self._viewer_count -= 1
+    def _cleanup_peer(self, peer_id: str) -> None:
+        session = self._peers.pop(peer_id, None)
+        if session is None:
+            return
+        self._cleanup_session(session)
+
+    def _cleanup_all_peers(self) -> None:
+        for peer_id in list(self._peers):
+            self._cleanup_peer(peer_id)
+
+    def _cleanup_session(self, session: PeerSession) -> None:
+        pipeline = self._pipeline
+        gst = self._gst
+
+        for element in reversed(session.elements):
+            if gst is not None:
+                try:
+                    element.set_state(gst.State.NULL)
+                except Exception:
+                    pass
+
+        if session.tee_src_pad is not None:
+            try:
+                queue_sink_pad = session.elements[0].get_static_pad("sink")
+                if queue_sink_pad is not None:
+                    session.tee_src_pad.unlink(queue_sink_pad)
+            except Exception:
+                pass
+
+        if session.webrtc_sink_pad is not None:
+            try:
+                pay_src_pad = session.elements[1].get_static_pad("src")
+                if pay_src_pad is not None:
+                    pay_src_pad.unlink(session.webrtc_sink_pad)
+            except Exception:
+                pass
+
+        if session.webrtc_sink_pad is not None:
+            try:
+                session.webrtc.release_request_pad(session.webrtc_sink_pad)
+            except Exception:
+                pass
+
+        tee = pipeline.get_by_name("encoded") if pipeline is not None else None
+        if tee is not None and session.tee_src_pad is not None:
+            try:
+                tee.release_request_pad(session.tee_src_pad)
+            except Exception:
+                pass
+
+        if pipeline is not None:
+            for element in reversed(session.elements):
+                try:
+                    pipeline.remove(element)
+                except Exception:
+                    pass
+
+    def _wait_for_answer_ice_complete(self, webrtc: Any) -> None:
+        complete = Event()
+
+        def on_ice_gathering_state_changed(element: Any, _pspec: Any) -> None:
+            try:
+                state = element.get_property("ice-gathering-state")
+            except Exception:
+                return
+            if _enum_value_name(state) == "complete":
+                complete.set()
+
+        try:
+            webrtc.connect(
+                "notify::ice-gathering-state",
+                on_ice_gathering_state_changed,
+            )
+        except Exception as exc:
+            raise PipelineError(
+                f"Cannot observe GStreamer ICE gathering completion: {exc}"
+            ) from exc
+
+        on_ice_gathering_state_changed(webrtc, None)
+        if complete.wait(ANSWER_ICE_TIMEOUT_NS / 1_000_000_000):
+            return
+
+        raise PipelineError("Timed out waiting for GStreamer ICE gathering to complete")
+
+    def _local_description_sdp_text(self, webrtc: Any, fallback: Any) -> str:
+        try:
+            local_description = webrtc.get_property("local-description")
+        except Exception:
+            local_description = None
+
+        description = local_description or fallback
+        return description.sdp.as_text()
 
     def _session_description_from_sdp(
         self,
@@ -423,6 +577,41 @@ def _error_message(error: Any) -> str:
 def _gst_string(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+def _make_element(gst: Any, factory_name: str, element_name: str) -> Any:
+    element = gst.ElementFactory.make(factory_name, element_name)
+    if element is None:
+        raise PipelineError(f"Failed to create GStreamer element {factory_name}")
+    return element
+
+
+def _request_pad(element: Any, template: str) -> Any | None:
+    request_pad_simple = getattr(element, "request_pad_simple", None)
+    if request_pad_simple is not None:
+        return request_pad_simple(template)
+
+    get_request_pad = getattr(element, "get_request_pad", None)
+    if get_request_pad is not None:
+        return get_request_pad(template)
+
+    return None
+
+
+def _pad_link_ok(result: Any) -> bool:
+    value_nick = getattr(result, "value_nick", None)
+    if value_nick is not None:
+        return str(value_nick) == "ok"
+    name = getattr(result, "name", None)
+    if name is not None:
+        return str(name).lower().endswith("ok")
+    return result == 0
+
+
+def _safe_element_name(peer_id: str) -> str:
+    safe_prefix = re.sub(r"[^A-Za-z0-9_]", "_", peer_id).strip("_") or "peer"
+    digest = sha1(peer_id.encode("utf-8")).hexdigest()[:10]
+    return f"{safe_prefix[:32]}_{digest}"
 
 
 def _enum_value_name(value: Any) -> str:

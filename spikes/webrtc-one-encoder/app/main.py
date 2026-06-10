@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -52,13 +52,21 @@ def metrics() -> dict:
 
 
 @app.post("/webrtc/offer", response_model=WebRTCAnswer)
-def webrtc_offer(offer: WebRTCOffer) -> dict:
+def webrtc_offer(offer: WebRTCOffer, peer_id: str = Query(..., min_length=1)) -> dict:
+    peer_id = _validate_peer_id(peer_id)
     try:
-        return pipeline_controller.create_answer(offer.sdp)
+        return pipeline_controller.create_answer(peer_id, offer.sdp)
     except PipelineError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.post("/webrtc/disconnect")
-def webrtc_disconnect() -> dict:
-    return pipeline_controller.disconnect_peer()
+def webrtc_disconnect(peer_id: str = Query(..., min_length=1)) -> dict:
+    return pipeline_controller.disconnect_peer(_validate_peer_id(peer_id))
+
+
+def _validate_peer_id(peer_id: str) -> str:
+    stripped = peer_id.strip()
+    if not stripped:
+        raise HTTPException(status_code=400, detail="peer_id must not be blank")
+    return stripped

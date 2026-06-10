@@ -6,6 +6,7 @@ const metricsOutput = document.getElementById("metrics");
 const logOutput = document.getElementById("log");
 
 let pc = null;
+let peerId = null;
 let disconnectNotified = true;
 
 function log(message) {
@@ -24,14 +25,62 @@ async function pollMetrics() {
   }
 }
 
-async function notifyDisconnect() {
+function generatePeerId() {
+  if (globalThis.crypto && globalThis.crypto.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  return `peer-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function waitForIceGatheringComplete(peerConnection) {
+  if (peerConnection.iceGatheringState === "complete") {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      peerConnection.removeEventListener(
+        "icegatheringstatechange",
+        onIceGatheringStateChange,
+      );
+      reject(new Error("Timed out waiting for browser ICE gathering to complete"));
+    }, 5000);
+
+    function onIceGatheringStateChange() {
+      if (peerConnection.iceGatheringState !== "complete") {
+        return;
+      }
+
+      clearTimeout(timeout);
+      peerConnection.removeEventListener(
+        "icegatheringstatechange",
+        onIceGatheringStateChange,
+      );
+      resolve();
+    }
+
+    peerConnection.addEventListener(
+      "icegatheringstatechange",
+      onIceGatheringStateChange,
+    );
+  });
+}
+
+async function notifyDisconnect(disconnectPeerId = peerId) {
   if (disconnectNotified) {
     return;
   }
 
   disconnectNotified = true;
+  if (!disconnectPeerId) {
+    return;
+  }
+
   try {
-    await fetch("/webrtc/disconnect", { method: "POST" });
+    await fetch(
+      `/webrtc/disconnect?peer_id=${encodeURIComponent(disconnectPeerId)}`,
+      { method: "POST" },
+    );
   } catch (error) {
     log(`Disconnect notification failed: ${error}`);
   }
@@ -44,33 +93,49 @@ async function connect() {
   }
 
   disconnectNotified = false;
+  peerId = generatePeerId();
   try {
     pc = new RTCPeerConnection({ iceServers: [] });
+    const currentPeer = pc;
+    const currentPeerId = peerId;
+    pc.ontrack = (event) => {
+      document.getElementById("live").srcObject = event.streams[0];
+    };
+    pc.onconnectionstatechange = () => {
+      log(`Connection state: ${currentPeer.connectionState}`);
+      if (["closed", "disconnected", "failed"].includes(currentPeer.connectionState)) {
+        void notifyDisconnect(currentPeerId);
+      }
+    };
+    pc.oniceconnectionstatechange = () => {
+      log(`ICE connection state: ${currentPeer.iceConnectionState}`);
+      if (
+        ["closed", "disconnected", "failed"].includes(
+          currentPeer.iceConnectionState,
+        )
+      ) {
+        void notifyDisconnect(currentPeerId);
+      }
+    };
     pc.addTransceiver("video", { direction: "recvonly" });
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    const response = await fetch("/webrtc/offer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(pc.localDescription),
-    });
+    await waitForIceGatheringComplete(pc);
+    const response = await fetch(
+      `/webrtc/offer?peer_id=${encodeURIComponent(currentPeerId)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(pc.localDescription),
+      },
+    );
     if (!response.ok) {
       const text = await response.text();
       throw new Error(`Offer failed (${response.status}): ${text}`);
     }
     const answer = await response.json();
     await pc.setRemoteDescription(answer);
-    pc.ontrack = (event) => {
-      document.getElementById("live").srcObject = event.streams[0];
-    };
 
-    const currentPeer = pc;
-    pc.onconnectionstatechange = () => {
-      log(`Connection state: ${currentPeer.connectionState}`);
-      if (["closed", "disconnected", "failed"].includes(currentPeer.connectionState)) {
-        void notifyDisconnect();
-      }
-    };
     log("WebRTC offer sent; answer applied.");
   } catch (error) {
     log(`Connect failed: ${error}`);
@@ -80,13 +145,15 @@ async function connect() {
 
 async function disconnect() {
   const currentPeer = pc;
+  const currentPeerId = peerId;
   pc = null;
+  peerId = null;
 
   if (currentPeer) {
     currentPeer.close();
   }
   live.srcObject = null;
-  await notifyDisconnect();
+  await notifyDisconnect(currentPeerId);
   log("Disconnected.");
 }
 
