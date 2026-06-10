@@ -15,6 +15,8 @@ from time import monotonic_ns
 from time import sleep
 from typing import Any
 
+import psutil
+
 
 WIDTH = 1280
 HEIGHT = 720
@@ -69,6 +71,7 @@ class PipelineController:
         self._last_event_error: str | None = None
         self._last_segment_retention_error: str | None = None
         self._event_thread: Thread | None = None
+        self._process = psutil.Process()
         self.motion_frames_seen = 0
 
     def start(self) -> None:
@@ -148,9 +151,13 @@ class PipelineController:
 
             data = {
                 "running": self._running,
+                "cpu_percent": float(self._process.cpu_percent(interval=None)),
+                "memory_mb": self._process.memory_info().rss / (1024 * 1024),
+                "temperature_c": _read_temperature_c(),
                 "viewer_count": len(self._peers),
                 "pipeline_state": self._pipeline_state,
                 "recording_segments": self._recording_segment_count(),
+                "segments_retained": self._completed_segment_count(),
                 "event_recording_active": self._event_recording_active,
                 "last_event_dir": self._last_event_dir,
                 "last_event_error": self._last_event_error,
@@ -462,6 +469,9 @@ class PipelineController:
         if not SEGMENTS_DIR.exists():
             return 0
         return sum(1 for path in SEGMENTS_DIR.glob("*.mp4") if path.is_file())
+
+    def _completed_segment_count(self) -> int:
+        return len(_completed_segment_files(SEGMENTS_DIR))
 
     def _prune_old_segments(self) -> None:
         completed = _completed_segment_files(SEGMENTS_DIR)
@@ -833,6 +843,19 @@ def _error_message(error: Any) -> str:
 def _gst_string(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+def _read_temperature_c() -> float | None:
+    temperature_path = Path("/sys/class/thermal/thermal_zone0/temp")
+    try:
+        raw_value = temperature_path.read_text(encoding="utf-8").strip()
+    except (FileNotFoundError, OSError):
+        return None
+
+    try:
+        return int(raw_value) / 1000
+    except ValueError:
+        return None
 
 
 def _completed_segment_files(segment_dir: Path) -> list[Path]:

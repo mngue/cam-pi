@@ -61,3 +61,41 @@ spikes/webrtc-one-encoder/results/events/<timestamp>/video.mp4
 ```
 
 Event creation uses the `ffmpeg` concat demuxer, so `ffmpeg` must be installed and available on `PATH`. Progress and failures are visible from `/metrics` as `event_recording_active`, `last_event_dir`, and `last_event_error`.
+
+## Multi-Viewer Resource Test
+
+Run this test on the Raspberry Pi after the package check passes. Start the app:
+
+```bash
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Open the page from three browser tabs or three devices, then click **Connect** in each one. Keep all viewers connected while checking:
+
+```bash
+curl http://localhost:8000/metrics
+```
+
+`/metrics` includes process CPU, process RSS memory, Pi temperature when `/sys/class/thermal/thermal_zone0/temp` exists, current viewer count, cumulative motion-analysis frames, retained completed recording segments, and fake-motion event status:
+
+```json
+{
+  "cpu_percent": 0.0,
+  "memory_mb": 0.0,
+  "temperature_c": null,
+  "viewer_count": 3,
+  "motion_frames_seen": 0,
+  "segments_retained": 0,
+  "event_recording_active": false
+}
+```
+
+`segments_retained` counts completed retained `.mp4` files in `results/segments/` after pruning. It intentionally excludes the newest segment file because `splitmuxsink` may still be writing it. `recording_segments` remains available as the total `.mp4` file count in that directory.
+
+For the report, copy the template and fill in local observations from the Pi:
+
+```bash
+cp results/report-template.md results/report-local.md
+```
+
+Do not commit filled local reports or generated `.mp4` files.
