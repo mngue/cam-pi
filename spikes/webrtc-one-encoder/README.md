@@ -23,10 +23,10 @@ If `libcamerasrc` is unavailable, use a GStreamer source compatible with the ins
 The camera raw stream is split before encoding. One branch feeds the single shared `v4l2h264enc` used by recording and WebRTC. The other branch is sampling-only:
 
 ```text
-raw_video. -> queue -> videoscale -> videorate -> video/x-raw,width=320,height=240,framerate=5/1 -> appsink name=motion_sink
+raw_video. -> queue -> videorate -> video/x-raw,framerate=5/1 -> videoscale -> video/x-raw,width=320,height=240 -> appsink name=motion_sink
 ```
 
-`motion_sink` is configured with `emit-signals=true max-buffers=1 drop=true`, so slow analysis cannot build an unbounded queue. Each received sample increments `motion_frames_seen` on the pipeline controller. `/metrics` exposes this cumulative count; while the pipeline is running on a Raspberry Pi with GStreamer available, it should increase at roughly five frames per second. The count is for confirming that the analysis branch is alive only; the spike still uses the fake-motion endpoint to create events from the shared encoded segment ring.
+The branch reduces frame rate before scaling so the expensive resize work only runs on the 5fps analysis stream. `motion_sink` is configured with `emit-signals=true max-buffers=1 drop=true`, so slow analysis cannot build an unbounded queue. Each received sample increments `motion_frames_seen` on the pipeline controller. `/metrics` exposes this cumulative count; while the pipeline is running on a Raspberry Pi with GStreamer available, it should increase at roughly five frames per second. The count is for confirming that the analysis branch is alive only; the spike still uses the fake-motion endpoint to create events from the shared encoded segment ring.
 
 ## Audio
 
