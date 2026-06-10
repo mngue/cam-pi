@@ -187,6 +187,7 @@ class PipelineController:
             self._pipeline_state = "error"
             self._running = False
             self._error = f"Failed to read GStreamer bus: {exc}"
+            self._clear_terminal_pipeline()
             return None
 
     def _handle_bus_message(self, message: Any, *, during_stop: bool) -> bool:
@@ -201,6 +202,8 @@ class PipelineController:
             self._running = False
             if self._pipeline_state != "error":
                 self._pipeline_state = "stopped" if during_stop else "eos"
+            if not during_stop:
+                self._clear_terminal_pipeline()
             return True
 
         if message.type == self._gst.MessageType.STATE_CHANGED:
@@ -222,8 +225,26 @@ class PipelineController:
 
         self._running = False
         self._pipeline_state = "error"
-        if self._pipeline is not None and self._gst is not None:
-            self._pipeline.set_state(self._gst.State.NULL)
+        self._clear_terminal_pipeline()
+
+    def _clear_terminal_pipeline(self) -> None:
+        pipeline = self._pipeline
+        gst = self._gst
+
+        if pipeline is not None and gst is not None:
+            try:
+                pipeline.set_state(gst.State.NULL)
+            except Exception as exc:
+                cleanup_error = (
+                    f"Failed to set GStreamer pipeline NULL after terminal condition: {exc}"
+                )
+                if self._error:
+                    self._error = f"{self._error}; {cleanup_error}"
+                else:
+                    self._error = cleanup_error
+                self._pipeline_state = "error"
+
+        self._running = False
         self._pipeline = None
         self._bus = None
 
