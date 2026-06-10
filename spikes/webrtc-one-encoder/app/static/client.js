@@ -7,7 +7,7 @@ const logOutput = document.getElementById("log");
 
 let pc = null;
 let peerId = null;
-let disconnectNotified = true;
+let activeConnection = null;
 
 function log(message) {
   const timestamp = new Date().toISOString();
@@ -66,19 +66,16 @@ function waitForIceGatheringComplete(peerConnection) {
   });
 }
 
-async function notifyDisconnect(disconnectPeerId = peerId) {
-  if (disconnectNotified) {
+async function notifyDisconnect(connection) {
+  if (!connection || connection.disconnectNotified) {
     return;
   }
 
-  disconnectNotified = true;
-  if (!disconnectPeerId) {
-    return;
-  }
+  connection.disconnectNotified = true;
 
   try {
     await fetch(
-      `/webrtc/disconnect?peer_id=${encodeURIComponent(disconnectPeerId)}`,
+      `/webrtc/disconnect?peer_id=${encodeURIComponent(connection.peerId)}`,
       { method: "POST" },
     );
   } catch (error) {
@@ -92,69 +89,129 @@ async function connect() {
     return;
   }
 
-  disconnectNotified = false;
-  peerId = generatePeerId();
+  const currentPeerId = generatePeerId();
+  const currentPeer = new RTCPeerConnection({ iceServers: [] });
+  const connection = {
+    peer: currentPeer,
+    peerId: currentPeerId,
+    cancelled: false,
+    offerSent: false,
+    offerInFlight: false,
+    offerSettled: false,
+    disconnectNotified: false,
+  };
+  pc = currentPeer;
+  peerId = currentPeerId;
+  activeConnection = connection;
+
   try {
-    pc = new RTCPeerConnection({ iceServers: [] });
-    const currentPeer = pc;
-    const currentPeerId = peerId;
-    pc.ontrack = (event) => {
+    currentPeer.ontrack = (event) => {
+      if (activeConnection !== connection) {
+        return;
+      }
       document.getElementById("live").srcObject = event.streams[0];
     };
-    pc.onconnectionstatechange = () => {
+    currentPeer.onconnectionstatechange = () => {
       log(`Connection state: ${currentPeer.connectionState}`);
       if (["closed", "disconnected", "failed"].includes(currentPeer.connectionState)) {
-        void notifyDisconnect(currentPeerId);
+        connection.cancelled = true;
+        if (connection.offerSent && !connection.offerInFlight) {
+          void notifyDisconnect(connection);
+        }
       }
     };
-    pc.oniceconnectionstatechange = () => {
+    currentPeer.oniceconnectionstatechange = () => {
       log(`ICE connection state: ${currentPeer.iceConnectionState}`);
       if (
         ["closed", "disconnected", "failed"].includes(
           currentPeer.iceConnectionState,
         )
       ) {
-        void notifyDisconnect(currentPeerId);
+        connection.cancelled = true;
+        if (connection.offerSent && !connection.offerInFlight) {
+          void notifyDisconnect(connection);
+        }
       }
     };
-    pc.addTransceiver("video", { direction: "recvonly" });
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await waitForIceGatheringComplete(pc);
-    const response = await fetch(
-      `/webrtc/offer?peer_id=${encodeURIComponent(currentPeerId)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(pc.localDescription),
-      },
-    );
+    currentPeer.addTransceiver("video", { direction: "recvonly" });
+    const offer = await currentPeer.createOffer();
+    await currentPeer.setLocalDescription(offer);
+    await waitForIceGatheringComplete(currentPeer);
+    if (activeConnection !== connection) {
+      connection.cancelled = true;
+      throw new Error("Connect cancelled before offer was sent");
+    }
+
+    connection.offerSent = true;
+    connection.offerInFlight = true;
+    let response;
+    try {
+      response = await fetch(
+        `/webrtc/offer?peer_id=${encodeURIComponent(currentPeerId)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(currentPeer.localDescription),
+        },
+      );
+    } finally {
+      connection.offerInFlight = false;
+      connection.offerSettled = true;
+    }
+    if (activeConnection !== connection) {
+      connection.cancelled = true;
+    }
     if (!response.ok) {
       const text = await response.text();
       throw new Error(`Offer failed (${response.status}): ${text}`);
     }
     const answer = await response.json();
-    await pc.setRemoteDescription(answer);
+    if (connection.cancelled || activeConnection !== connection) {
+      await notifyDisconnect(connection);
+      throw new Error("Connect cancelled after offer response");
+    }
+
+    await currentPeer.setRemoteDescription(answer);
 
     log("WebRTC offer sent; answer applied.");
   } catch (error) {
     log(`Connect failed: ${error}`);
-    await disconnect();
+    if (connection.offerSent && connection.offerSettled) {
+      await notifyDisconnect(connection);
+    }
+    if (activeConnection === connection) {
+      disconnectLocal(connection);
+    } else {
+      currentPeer.close();
+    }
   }
 }
 
 async function disconnect() {
-  const currentPeer = pc;
-  const currentPeerId = peerId;
-  pc = null;
-  peerId = null;
-
-  if (currentPeer) {
-    currentPeer.close();
+  const connection = activeConnection;
+  if (!connection) {
+    live.srcObject = null;
+    log("Disconnected.");
+    return;
   }
-  live.srcObject = null;
-  await notifyDisconnect(currentPeerId);
+
+  connection.cancelled = true;
+  disconnectLocal(connection);
+  if (connection.offerSent && !connection.offerInFlight) {
+    await notifyDisconnect(connection);
+  }
   log("Disconnected.");
+}
+
+function disconnectLocal(connection) {
+  if (activeConnection === connection) {
+    activeConnection = null;
+    pc = null;
+    peerId = null;
+  }
+
+  connection.peer.close();
+  live.srcObject = null;
 }
 
 connectButton.addEventListener("click", () => {
