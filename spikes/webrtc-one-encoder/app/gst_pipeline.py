@@ -17,6 +17,10 @@ STOP_EOS_TIMEOUT_NS = 2_000_000_000
 BUS_POLL_TIMEOUT_NS = 0
 
 
+class PipelineError(RuntimeError):
+    pass
+
+
 class PipelineController:
     def __init__(self) -> None:
         self._lock = RLock()
@@ -27,6 +31,7 @@ class PipelineController:
         self._pipeline_state = "stopped"
         self._viewer_count = 0
         self._error: str | None = None
+        self._webrtc_handlers_attached = False
 
     def start(self) -> None:
         with self._lock:
@@ -40,6 +45,8 @@ class PipelineController:
                 import gi
 
                 gi.require_version("Gst", "1.0")
+                gi.require_version("GstSdp", "1.0")
+                gi.require_version("GstWebRTC", "1.0")
                 from gi.repository import Gst
             except (ImportError, ValueError) as exc:
                 self._pipeline_state = "error"
@@ -69,6 +76,8 @@ class PipelineController:
             self._pipeline = pipeline
             self._bus = bus
             self._running = True
+            self._webrtc_handlers_attached = False
+            self._attach_webrtc_state_handlers()
             self._poll_bus(BUS_POLL_TIMEOUT_NS)
             if self._pipeline is not None and self._running:
                 self._pipeline_state = self._current_pipeline_state()
@@ -84,6 +93,8 @@ class PipelineController:
             self._pipeline = None
             self._bus = None
             self._running = False
+            self._viewer_count = 0
+            self._webrtc_handlers_attached = False
             if self._pipeline_state != "error":
                 self._pipeline_state = "stopped"
 
@@ -106,6 +117,61 @@ class PipelineController:
             if self._error is not None:
                 data["error"] = self._error
             return data
+
+    def create_answer(self, offer_sdp: str) -> dict:
+        with self._lock:
+            self.start()
+            if not self._running or self._pipeline is None:
+                message = self._error or "GStreamer pipeline is not running"
+                raise PipelineError(message)
+
+            try:
+                import gi
+
+                gi.require_version("Gst", "1.0")
+                gi.require_version("GstSdp", "1.0")
+                gi.require_version("GstWebRTC", "1.0")
+                from gi.repository import Gst, GstSdp, GstWebRTC
+            except (ImportError, ValueError) as exc:
+                message = f"GStreamer WebRTC bindings are unavailable: {exc}"
+                self._pipeline_state = "error"
+                self._error = message
+                raise PipelineError(message) from exc
+
+            webrtc = self._webrtc_element()
+            self._attach_webrtc_state_handlers()
+            offer = self._session_description_from_sdp(
+                GstSdp,
+                GstWebRTC,
+                GstWebRTC.WebRTCSDPType.OFFER,
+                offer_sdp,
+            )
+
+            remote_promise = Gst.Promise.new()
+            webrtc.emit("set-remote-description", offer, remote_promise)
+            remote_promise.wait()
+
+            answer_promise = Gst.Promise.new()
+            webrtc.emit("create-answer", None, answer_promise)
+            answer_promise.wait()
+            reply = answer_promise.get_reply()
+            answer = reply.get_value("answer") if reply is not None else None
+            if answer is None:
+                message = "GStreamer did not produce a WebRTC answer"
+                self._error = message
+                raise PipelineError(message)
+
+            local_promise = Gst.Promise.new()
+            webrtc.emit("set-local-description", answer, local_promise)
+            local_promise.wait()
+
+            self._viewer_count += 1
+            return {"sdp": answer.sdp.as_text(), "type": "answer"}
+
+    def disconnect_peer(self) -> dict:
+        with self._lock:
+            self._mark_peer_disconnected()
+            return self.metrics()
 
     def _pipeline_description(self) -> str:
         location = _gst_string(str(SEGMENT_PATTERN))
@@ -202,6 +268,7 @@ class PipelineController:
             self._running = False
             if self._pipeline_state != "error":
                 self._pipeline_state = "stopped" if during_stop else "eos"
+            self._viewer_count = 0
             if not during_stop:
                 self._clear_terminal_pipeline()
             return True
@@ -225,6 +292,7 @@ class PipelineController:
 
         self._running = False
         self._pipeline_state = "error"
+        self._viewer_count = 0
         self._clear_terminal_pipeline()
 
     def _clear_terminal_pipeline(self) -> None:
@@ -247,6 +315,7 @@ class PipelineController:
         self._running = False
         self._pipeline = None
         self._bus = None
+        self._webrtc_handlers_attached = False
 
     def _handle_state_changed_message(self, message: Any) -> None:
         if self._pipeline is None or getattr(message, "src", None) is not self._pipeline:
@@ -263,6 +332,70 @@ class PipelineController:
         if not SEGMENTS_DIR.exists():
             return 0
         return sum(1 for path in SEGMENTS_DIR.glob("*.mp4") if path.is_file())
+
+    def _webrtc_element(self) -> Any:
+        if self._pipeline is None:
+            raise PipelineError("GStreamer pipeline is not running")
+
+        webrtc = self._pipeline.get_by_name("webrtc")
+        if webrtc is None:
+            raise PipelineError("GStreamer pipeline does not contain webrtcbin")
+        return webrtc
+
+    def _attach_webrtc_state_handlers(self) -> None:
+        if self._webrtc_handlers_attached or self._pipeline is None:
+            return
+
+        webrtc = self._webrtc_element()
+        attached = False
+        for signal_name in (
+            "notify::connection-state",
+            "notify::ice-connection-state",
+        ):
+            try:
+                webrtc.connect(signal_name, self._on_webrtc_state_changed)
+            except Exception:
+                continue
+            attached = True
+
+        self._webrtc_handlers_attached = attached
+
+    def _on_webrtc_state_changed(self, element: Any, _pspec: Any) -> None:
+        state_names = []
+        for property_name in ("connection-state", "ice-connection-state"):
+            try:
+                state = element.get_property(property_name)
+            except Exception:
+                continue
+            state_names.append(_enum_value_name(state))
+
+        if any(state in {"closed", "disconnected", "failed"} for state in state_names):
+            with self._lock:
+                self._mark_peer_disconnected()
+
+    def _mark_peer_disconnected(self) -> None:
+        if self._viewer_count > 0:
+            self._viewer_count -= 1
+
+    def _session_description_from_sdp(
+        self,
+        gst_sdp: Any,
+        gst_webrtc: Any,
+        sdp_type: Any,
+        sdp_text: str,
+    ) -> Any:
+        result, message = gst_sdp.SDPMessage.new()
+        if result != gst_sdp.SDPResult.OK:
+            raise PipelineError(f"Failed to allocate SDP message: {result}")
+
+        parse_result = gst_sdp.sdp_message_parse_buffer(
+            sdp_text.encode("utf-8"),
+            message,
+        )
+        if parse_result != gst_sdp.SDPResult.OK:
+            raise PipelineError(f"Failed to parse browser SDP offer: {parse_result}")
+
+        return gst_webrtc.WebRTCSessionDescription.new(sdp_type, message)
 
 
 def _message_source_name(message: Any) -> str:
@@ -290,3 +423,13 @@ def _error_message(error: Any) -> str:
 def _gst_string(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+def _enum_value_name(value: Any) -> str:
+    value_nick = getattr(value, "value_nick", None)
+    if value_nick is not None:
+        return str(value_nick)
+    name = getattr(value, "name", None)
+    if name is not None:
+        return str(name).lower()
+    return str(value).lower()

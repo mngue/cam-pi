@@ -2,9 +2,35 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>WebRTC One-Encoder Spike</title>
+    <link rel="stylesheet" href="/static/style.css">
   </head>
   <body>
-    <h1>WebRTC One-Encoder Spike</h1>
+    <main>
+      <header>
+        <h1>WebRTC One-Encoder Spike</h1>
+      </header>
+
+      <video id="live" autoplay playsinline controls muted></video>
+
+      <div class="controls">
+        <button id="connect">Connect</button>
+        <button id="disconnect">Disconnect</button>
+        <button id="fake-motion">Fake Motion</button>
+      </div>
+
+      <section class="panels" aria-label="Diagnostics">
+        <div>
+          <h2>Metrics</h2>
+          <pre id="metrics"></pre>
+        </div>
+        <div>
+          <h2>Log</h2>
+          <pre id="log"></pre>
+        </div>
+      </section>
+    </main>
+    <script src="/static/client.js"></script>
   </body>
 </html>
