@@ -10,7 +10,7 @@ arecord -l || true
 
 echo
 echo "== Required GStreamer plugins =="
-for plugin in libcamerasrc v4l2h264enc h264parse rtph264pay webrtcbin alsasrc opusenc splitmuxsink tee queue appsink; do
+for plugin in libcamerasrc v4l2h264enc h264parse rtph264pay webrtcbin nicesrc dtlsenc srtpenc alsasrc opusenc splitmuxsink tee queue appsink; do
   if gst-inspect-1.0 "$plugin" >/dev/null 2>&1; then
     echo "OK  $plugin"
   else

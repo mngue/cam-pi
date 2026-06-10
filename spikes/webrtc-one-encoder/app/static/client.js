@@ -8,6 +8,28 @@ const logOutput = document.getElementById("log");
 let pc = null;
 let peerId = null;
 let activeConnection = null;
+let connectInFlight = false;
+
+function isPeerTerminalState(peerConnection) {
+  return (
+    ["closed", "disconnected", "failed"].includes(peerConnection.connectionState) ||
+    ["closed", "disconnected", "failed"].includes(
+      peerConnection.iceConnectionState,
+    )
+  );
+}
+
+function resetLocalConnection(connection) {
+  if (connection && activeConnection === connection) {
+    activeConnection = null;
+    pc = null;
+    peerId = null;
+  }
+  if (connection) {
+    connection.peer.close();
+  }
+  live.srcObject = null;
+}
 
 function log(message) {
   const timestamp = new Date().toISOString();
@@ -15,13 +37,31 @@ function log(message) {
   logOutput.scrollTop = logOutput.scrollHeight;
 }
 
+let metricsInFlight = false;
+let lastMetricsJson = null;
+
 async function pollMetrics() {
+  if (metricsInFlight) {
+    return;
+  }
+
+  metricsInFlight = true;
+
   try {
-    const response = await fetch("/metrics");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    const response = await fetch("/metrics", { signal: controller.signal });
+    clearTimeout(timeout);
     const metrics = await response.json();
-    metricsOutput.textContent = JSON.stringify(metrics, null, 2);
+    lastMetricsJson = JSON.stringify(metrics, null, 2);
+    metricsOutput.textContent = lastMetricsJson;
   } catch (error) {
+    if (error.name === "AbortError" && lastMetricsJson !== null) {
+      return;
+    }
     metricsOutput.textContent = JSON.stringify({ error: String(error) }, null, 2);
+  } finally {
+    metricsInFlight = false;
   }
 }
 
@@ -31,6 +71,8 @@ function generatePeerId() {
   }
   return `peer-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
+
+const ICE_GATHERING_TIMEOUT_MS = 5000;
 
 function waitForIceGatheringComplete(peerConnection) {
   if (peerConnection.iceGatheringState === "complete") {
@@ -44,7 +86,7 @@ function waitForIceGatheringComplete(peerConnection) {
         onIceGatheringStateChange,
       );
       reject(new Error("Timed out waiting for browser ICE gathering to complete"));
-    }, 5000);
+    }, ICE_GATHERING_TIMEOUT_MS);
 
     function onIceGatheringStateChange() {
       if (peerConnection.iceGatheringState !== "complete") {
@@ -84,13 +126,28 @@ async function notifyDisconnect(connection) {
 }
 
 async function connect() {
-  if (pc) {
+  if (connectInFlight) {
+    log("Connect already in progress.");
+    return;
+  }
+
+  if (pc && !isPeerTerminalState(pc)) {
     log("Already connected or connecting.");
     return;
   }
 
+  if (pc && activeConnection) {
+    resetLocalConnection(activeConnection);
+  }
+
+  connectInFlight = true;
+
   const currentPeerId = generatePeerId();
-  const currentPeer = new RTCPeerConnection({ iceServers: [] });
+  // Host candidates only: fast gathering on LAN/Tailscale. Set window.CAT_CAM_ICE_SERVERS
+  // before connecting if you need STUN for NAT traversal.
+  const currentPeer = new RTCPeerConnection({
+    iceServers: globalThis.CAT_CAM_ICE_SERVERS ?? [],
+  });
   const connection = {
     peer: currentPeer,
     peerId: currentPeerId,
@@ -109,27 +166,30 @@ async function connect() {
       if (activeConnection !== connection) {
         return;
       }
+      log(`Received ${event.track.kind} track`);
       document.getElementById("live").srcObject = event.streams[0];
     };
     currentPeer.onconnectionstatechange = () => {
       log(`Connection state: ${currentPeer.connectionState}`);
-      if (["closed", "disconnected", "failed"].includes(currentPeer.connectionState)) {
+      if (isPeerTerminalState(currentPeer)) {
         connection.cancelled = true;
         if (connection.offerSent && !connection.offerInFlight) {
           void notifyDisconnect(connection);
+        }
+        if (activeConnection === connection) {
+          resetLocalConnection(connection);
         }
       }
     };
     currentPeer.oniceconnectionstatechange = () => {
       log(`ICE connection state: ${currentPeer.iceConnectionState}`);
-      if (
-        ["closed", "disconnected", "failed"].includes(
-          currentPeer.iceConnectionState,
-        )
-      ) {
+      if (isPeerTerminalState(currentPeer)) {
         connection.cancelled = true;
         if (connection.offerSent && !connection.offerInFlight) {
           void notifyDisconnect(connection);
+        }
+        if (activeConnection === connection) {
+          resetLocalConnection(connection);
         }
       }
     };
@@ -138,7 +198,17 @@ async function connect() {
     live.muted = false;
     const offer = await currentPeer.createOffer();
     await currentPeer.setLocalDescription(offer);
-    await waitForIceGatheringComplete(currentPeer);
+    try {
+      await waitForIceGatheringComplete(currentPeer);
+    } catch (error) {
+      if (!currentPeer.localDescription) {
+        throw error;
+      }
+      log(
+        `ICE gathering incomplete after ${ICE_GATHERING_TIMEOUT_MS}ms; ` +
+          "continuing with partial candidates.",
+      );
+    }
     if (activeConnection !== connection) {
       connection.cancelled = true;
       throw new Error("Connect cancelled before offer was sent");
@@ -176,6 +246,13 @@ async function connect() {
     await currentPeer.setRemoteDescription(answer);
     live.muted = false;
 
+    currentPeer.getTransceivers().forEach((transceiver) => {
+      const kind = transceiver.receiver.track?.kind ?? "none";
+      log(
+        `Transceiver mid=${transceiver.mid ?? "?"} direction=${transceiver.direction} track=${kind}`,
+      );
+    });
+
     log("WebRTC offer sent; answer applied.");
   } catch (error) {
     log(`Connect failed: ${error}`);
@@ -183,10 +260,12 @@ async function connect() {
       await notifyDisconnect(connection);
     }
     if (activeConnection === connection) {
-      disconnectLocal(connection);
+      resetLocalConnection(connection);
     } else {
       currentPeer.close();
     }
+  } finally {
+    connectInFlight = false;
   }
 }
 
@@ -199,7 +278,7 @@ async function disconnect() {
   }
 
   connection.cancelled = true;
-  disconnectLocal(connection);
+  resetLocalConnection(connection);
   if (connection.offerSent && !connection.offerInFlight) {
     await notifyDisconnect(connection);
   }
@@ -227,17 +306,6 @@ async function triggerFakeMotion() {
   } finally {
     fakeMotionButton.disabled = false;
   }
-}
-
-function disconnectLocal(connection) {
-  if (activeConnection === connection) {
-    activeConnection = null;
-    pc = null;
-    peerId = null;
-  }
-
-  connection.peer.close();
-  live.srcObject = null;
 }
 
 connectButton.addEventListener("click", () => {

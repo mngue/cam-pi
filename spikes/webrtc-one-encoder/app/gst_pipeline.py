@@ -10,6 +10,7 @@ import subprocess
 from threading import Event
 from threading import RLock
 from threading import Thread
+from threading import current_thread
 from time import monotonic
 from time import monotonic_ns
 from time import sleep
@@ -18,8 +19,14 @@ from typing import Any
 import psutil
 
 
-WIDTH = 1280
-HEIGHT = 720
+# Match backend/camera.py sensor mode (1640x1232 full FOV). Output is 4:3 and
+# rounded to 16px for v4l2h264enc + browser H264 decode — 820x616 encodes on
+# Pi but decoders show a black frame.
+SENSOR_WIDTH = 1640
+SENSOR_HEIGHT = 1232
+SENSOR_RAW_DEPTH = 10
+WIDTH = 832
+HEIGHT = 624
 FRAMERATE = 15
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
 
@@ -35,9 +42,11 @@ EVENT_POSTROLL_TIMEOUT_SECONDS = EVENT_POSTROLL_SEGMENTS + 15
 EVENT_SEGMENT_POLL_SECONDS = 0.25
 STOP_EOS_TIMEOUT_NS = 2_000_000_000
 BUS_POLL_TIMEOUT_NS = 0
-ANSWER_ICE_TIMEOUT_NS = 3_000_000_000
+ANSWER_ICE_TIMEOUT_NS = 10_000_000_000
+GLIB_CALLBACK_TIMEOUT_SECONDS = 30.0
 DEFAULT_AUDIO_DEVICE = "hw:3,0"
 AUDIO_DEVICE_ENV = "CAT_CAM_SPIKE_AUDIO_DEVICE"
+STUN_SERVER_ENV = "CAT_CAM_SPIKE_STUN_SERVER"
 
 
 class PipelineError(RuntimeError):
@@ -54,6 +63,10 @@ class PeerSession:
     audio_tee_src_pad: Any | None
     audio_webrtc_sink_pad: Any | None
     webrtc: Any
+    video_rtp_packets: int = 0
+    video_h264_buffers: int = 0
+    video_probe_id: int | None = None
+    video_h264_probe_id: int | None = None
 
 
 class PipelineController:
@@ -71,106 +84,187 @@ class PipelineController:
         self._last_event_error: str | None = None
         self._last_segment_retention_error: str | None = None
         self._event_thread: Thread | None = None
+        self._glib_loop: Any | None = None
+        self._glib_thread: Thread | None = None
+        self._starting = False
         self._process = psutil.Process()
         self.motion_frames_seen = 0
+        self._last_segment_path: Path | None = None
+
+    def _is_running(self) -> bool:
+        with self._lock:
+            return self._running
 
     def start(self) -> None:
         with self._lock:
             SEGMENTS_DIR.mkdir(parents=True, exist_ok=True)
             EVENTS_DIR.mkdir(parents=True, exist_ok=True)
-            self._error = None
-
             if self._running:
                 self._prune_old_segments()
                 return
+            if self._starting:
+                return
+            if self._pipeline is not None or self._pipeline_state == "error":
+                stale_pipeline = self._pipeline
+                stale_gst = self._gst
+                self._discard_pipeline_locked()
+            else:
+                stale_pipeline = None
+                stale_gst = None
+            self._error = None
+            self._starting = True
 
-            try:
-                import gi
+        if stale_pipeline is not None and stale_gst is not None:
+            self._release_pipeline(stale_pipeline, stale_gst)
 
-                gi.require_version("Gst", "1.0")
-                from gi.repository import Gst
-            except (ImportError, ValueError) as exc:
+        try:
+            self._start_unlocked()
+        finally:
+            with self._lock:
+                self._starting = False
+
+    def _start_unlocked(self) -> None:
+        try:
+            import gi
+
+            gi.require_version("Gst", "1.0")
+            from gi.repository import Gst
+        except (ImportError, ValueError) as exc:
+            with self._lock:
                 self._pipeline_state = "error"
                 self._error = f"GStreamer is unavailable: {exc}"
-                return
+            return
 
-            Gst.init(None)
+        Gst.init(None)
+        with self._lock:
             self._gst = Gst
 
-            try:
-                pipeline = Gst.parse_launch(self._pipeline_description())
-                bus = pipeline.get_bus()
-                self._attach_motion_sink(pipeline)
-            except Exception as exc:
+        self._ensure_glib_loop()
+        _clear_segment_ring()
+
+        try:
+            pipeline = Gst.parse_launch(self._pipeline_description())
+            self._configure_camera_source(pipeline, Gst)
+            self._configure_segment_mux(pipeline, Gst)
+            bus = pipeline.get_bus()
+        except Exception as exc:
+            with self._lock:
                 self._pipeline_state = "error"
                 self._error = f"Failed to create GStreamer pipeline: {exc}"
-                return
+            return
 
-            result = pipeline.set_state(Gst.State.PLAYING)
-            if result == Gst.StateChangeReturn.FAILURE:
-                pipeline.set_state(Gst.State.NULL)
+        with self._lock:
+            self._attach_bus_watch(bus)
+            try:
+                self._attach_motion_sink(pipeline)
+            except Exception as exc:
+                try:
+                    bus.remove_signal_watch()
+                except Exception:
+                    pass
                 self._pipeline_state = "error"
-                self._error = "Failed to start GStreamer pipeline"
-                self._pipeline = None
-                self._bus = None
+                self._error = f"Failed to create GStreamer pipeline: {exc}"
+                pipeline.set_state(Gst.State.NULL)
                 return
 
+        try:
+            self._run_on_glib_loop(
+                lambda: self._set_pipeline_playing(pipeline, Gst),
+            )
+        except PipelineError as exc:
+            with self._lock:
+                self._pipeline_state = "error"
+                self._error = str(exc)
+            self._release_pipeline(pipeline, Gst)
+            return
+
+        with self._lock:
             self._pipeline = pipeline
             self._bus = bus
             self._running = True
-            self._poll_bus(BUS_POLL_TIMEOUT_NS)
-            if self._pipeline is not None and self._running:
-                self._pipeline_state = self._current_pipeline_state()
+            self._pipeline_state = self._current_pipeline_state()
             self._prune_old_segments()
+
+    def _discard_pipeline_locked(self) -> None:
+        self._cleanup_all_peers()
+        self._detach_bus_watch()
+        self._pipeline = None
+        self._bus = None
+        self._running = False
+
+    def _release_pipeline(self, pipeline: Any, gst: Any) -> None:
+        try:
+            self._run_on_glib_loop(
+                lambda: pipeline.set_state(gst.State.NULL),
+            )
+        except Exception:
+            try:
+                pipeline.set_state(gst.State.NULL)
+            except Exception:
+                pass
 
     def stop(self) -> None:
         with self._lock:
-            self._cleanup_all_peers()
-            pipeline = self._pipeline
-            gst = self._gst
-            if pipeline is not None and gst is not None:
-                self._send_eos_and_wait()
-                pipeline.set_state(gst.State.NULL)
-
-            self._pipeline = None
-            self._bus = None
-            self._running = False
+            stale_pipeline = self._pipeline
+            stale_gst = self._gst
+            self._discard_pipeline_locked()
             if self._pipeline_state != "error":
                 self._pipeline_state = "stopped"
 
-    def metrics(self) -> dict:
-        with self._lock:
-            self._poll_bus(BUS_POLL_TIMEOUT_NS)
-            self._prune_old_segments()
-            if (
-                self._pipeline is not None
-                and self._running
-                and self._pipeline_state != "error"
-            ):
-                self._pipeline_state = self._current_pipeline_state()
+        if stale_pipeline is not None and stale_gst is not None:
+            self._release_pipeline(stale_pipeline, stale_gst)
 
+        self._stop_glib_loop()
+
+    def metrics(self) -> dict:
+        # File scans and pipeline state reads can block behind WebRTC setup;
+        # keep the lock hold short so /metrics stays responsive.
+        recording_segments = self._recording_segment_count()
+        segments_retained = self._completed_segment_count()
+
+        with self._lock:
+            pipeline = self._pipeline
+            gst = self._gst
+            running = self._running
+            pipeline_state = self._pipeline_state
+            error = self._error
             data = {
-                "running": self._running,
+                "running": running,
                 "cpu_percent": float(self._process.cpu_percent(interval=None)),
                 "memory_mb": self._process.memory_info().rss / (1024 * 1024),
                 "temperature_c": _read_temperature_c(),
                 "viewer_count": len(self._peers),
-                "pipeline_state": self._pipeline_state,
-                "recording_segments": self._recording_segment_count(),
-                "segments_retained": self._completed_segment_count(),
+                "pipeline_state": pipeline_state,
+                "recording_segments": recording_segments,
+                "segments_retained": segments_retained,
                 "event_recording_active": self._event_recording_active,
                 "last_event_dir": self._last_event_dir,
                 "last_event_error": self._last_event_error,
                 "last_segment_retention_error": self._last_segment_retention_error,
                 "motion_frames_seen": self.motion_frames_seen,
+                "webrtc_video_rtp_packets": self._webrtc_video_rtp_packets(),
+                "webrtc_video_h264_buffers": self._webrtc_video_h264_buffers(),
             }
-            if self._error is not None:
-                data["error"] = self._error
-            return data
+
+        if (
+            pipeline is not None
+            and gst is not None
+            and running
+            and pipeline_state != "error"
+        ):
+            try:
+                _, state, _ = pipeline.get_state(0)
+                data["pipeline_state"] = state.value_nick
+            except Exception as exc:
+                data["pipeline_state"] = "error"
+                data["error"] = f"Failed to read GStreamer pipeline state: {exc}"
+        elif error is not None:
+            data["error"] = error
+
+        return data
 
     def trigger_fake_motion(self) -> dict:
         with self._lock:
-            self._poll_bus(BUS_POLL_TIMEOUT_NS)
             if self._event_recording_active:
                 raise PipelineError("Fake motion event is already running")
             if (
@@ -197,6 +291,11 @@ class PipelineController:
                     SEGMENTS_DIR,
                     completed_segments,
                 )
+                newest_completed = max(
+                    completed_segments,
+                    key=lambda path: path.stat().st_mtime_ns,
+                )
+                baseline_mtime_ns = newest_completed.stat().st_mtime_ns
                 copied_pre_roll = [
                     _copy_segment(path, event_segment_dir) for path in pre_roll
                 ]
@@ -211,7 +310,7 @@ class PipelineController:
 
             self._event_thread = Thread(
                 target=self._record_fake_motion_event,
-                args=(event_dir, copied_pre_roll, baseline_index),
+                args=(event_dir, copied_pre_roll, baseline_index, baseline_mtime_ns),
                 daemon=True,
                 name="fake-motion-event",
             )
@@ -225,80 +324,72 @@ class PipelineController:
             }
 
     def create_answer(self, peer_id: str, offer_sdp: str) -> dict:
-        with self._lock:
-            self.start()
-            if not self._running or self._pipeline is None:
-                message = self._error or "GStreamer pipeline is not running"
-                raise PipelineError(message)
+        try:
+            import gi
 
-            try:
-                import gi
-
-                gi.require_version("Gst", "1.0")
-                gi.require_version("GstSdp", "1.0")
-                gi.require_version("GstWebRTC", "1.0")
-                from gi.repository import Gst, GstSdp, GstWebRTC
-            except (ImportError, ValueError) as exc:
-                message = f"GStreamer WebRTC bindings are unavailable: {exc}"
+            gi.require_version("Gst", "1.0")
+            gi.require_version("GstSdp", "1.0")
+            gi.require_version("GstWebRTC", "1.0")
+            from gi.repository import Gst, GstSdp, GstWebRTC
+        except (ImportError, ValueError) as exc:
+            message = f"GStreamer WebRTC bindings are unavailable: {exc}"
+            with self._lock:
                 self._pipeline_state = "error"
                 self._error = message
-                raise PipelineError(message) from exc
+            raise PipelineError(message) from exc
 
-            self._cleanup_peer(peer_id)
-            session = self._create_peer_branch(Gst, peer_id)
-            self._peers[peer_id] = session
+        if not self._is_running():
+            self.start()
 
-            try:
-                offer = self._session_description_from_sdp(
-                    GstSdp,
-                    GstWebRTC,
-                    GstWebRTC.WebRTCSDPType.OFFER,
-                    offer_sdp,
-                )
-
-                remote_promise = Gst.Promise.new()
-                session.webrtc.emit("set-remote-description", offer, remote_promise)
-                remote_promise.wait()
-
-                answer_promise = Gst.Promise.new()
-                session.webrtc.emit("create-answer", None, answer_promise)
-                answer_promise.wait()
-                reply = answer_promise.get_reply()
-                answer = reply.get_value("answer") if reply is not None else None
-                if answer is None:
-                    raise PipelineError("GStreamer did not produce a WebRTC answer")
-
-                local_promise = Gst.Promise.new()
-                session.webrtc.emit("set-local-description", answer, local_promise)
-                local_promise.wait()
-                self._wait_for_answer_ice_complete(session.webrtc)
-                return {
-                    "sdp": self._local_description_sdp_text(session.webrtc, answer),
-                    "type": "answer",
-                }
-            except Exception:
+        def work() -> dict:
+            video_pt, audio_pt = _payload_types_from_offer(offer_sdp)
+            with self._lock:
+                if not self._running or self._pipeline is None:
+                    message = self._error or "GStreamer pipeline is not running"
+                    raise PipelineError(message)
                 self._cleanup_peer(peer_id)
-                raise
+                session = self._create_peer_branch(
+                    Gst,
+                    peer_id,
+                    video_pt=video_pt,
+                    audio_pt=audio_pt,
+                )
+                self._peers[peer_id] = session
+
+            return self._negotiate_webrtc_answer(
+                Gst,
+                GstSdp,
+                GstWebRTC,
+                session,
+                offer_sdp,
+            )
+
+        try:
+            return self._run_on_glib_loop(work)
+        except Exception:
+            with self._lock:
+                self._cleanup_peer(peer_id)
+            raise
 
     def disconnect_peer(self, peer_id: str) -> dict:
         with self._lock:
             self._cleanup_peer(peer_id)
-            return self.metrics()
+        return self.metrics()
 
     def _pipeline_description(self) -> str:
-        location = _gst_string(str(SEGMENT_PATTERN))
         audio_device = _gst_string(os.environ.get(AUDIO_DEVICE_ENV, DEFAULT_AUDIO_DEVICE))
         return (
             "libcamerasrc name=camera_source "
-            f"! video/x-raw,width={WIDTH},height={HEIGHT},framerate={FRAMERATE}/1 "
+            f"! video/x-raw,width={WIDTH},height={HEIGHT},format=NV12,"
+            f"framerate={FRAMERATE}/1,interlace-mode=progressive,colorimetry=bt709 "
             "! tee name=raw_video "
             "raw_video. ! queue "
-            "! v4l2h264enc "
-            "! h264parse config-interval=1 "
-            "! tee name=encoded "
+            '! v4l2h264enc extra-controls="controls,repeat_sequence_header=1,h264_profile=1" '
+            "! video/x-h264,level=(string)4 "
+            "! tee name=encoded allow-not-linked=true "
             "encoded. ! queue "
-            f"! splitmuxsink max-size-time={SEGMENT_MAX_SIZE_TIME_NS} "
-            f"location={location} "
+            "! h264parse config-interval=-1 "
+            f"! splitmuxsink name=segment_mux max-size-time={SEGMENT_MAX_SIZE_TIME_NS} "
             "raw_video. ! queue leaky=downstream max-size-buffers=1 "
             "! videorate "
             "! video/x-raw,framerate=5/1 "
@@ -311,6 +402,42 @@ class PipelineController:
             "! audioresample "
             "! tee name=audio allow-not-linked=true"
         )
+
+    def _configure_camera_source(self, pipeline: Any, gst: Any) -> None:
+        camera = pipeline.get_by_name("camera_source")
+        if camera is None:
+            raise PipelineError("GStreamer pipeline does not contain libcamerasrc")
+
+        sensor_config = gst.Structure.new_from_string(
+            "sensor/config,"
+            f"width={SENSOR_WIDTH},height={SENSOR_HEIGHT},depth={SENSOR_RAW_DEPTH}",
+        )
+        camera.set_property("sensor-config", sensor_config)
+
+    def _configure_segment_mux(self, pipeline: Any, gst: Any) -> None:
+        splitmux = pipeline.get_by_name("segment_mux")
+        if splitmux is None:
+            raise PipelineError("GStreamer pipeline does not contain splitmuxsink")
+
+        self._last_segment_path = None
+        splitmux.connect("format-location", self._on_splitmux_format_location)
+
+    def _on_splitmux_format_location(
+        self,
+        _splitmux: Any,
+        fragment_id: int,
+    ) -> str:
+        if fragment_id > 0:
+            previous = SEGMENTS_DIR / f"{fragment_id - 1:05d}.mp4"
+            Thread(
+                target=_faststart_remux_inplace,
+                args=(previous,),
+                daemon=True,
+                name=f"faststart-{fragment_id - 1:05d}",
+            ).start()
+        next_path = SEGMENTS_DIR / f"{fragment_id:05d}.mp4"
+        self._last_segment_path = next_path
+        return str(next_path)
 
     def _attach_motion_sink(self, pipeline: Any) -> None:
         motion_sink = pipeline.get_by_name("motion_sink")
@@ -433,26 +560,153 @@ class PipelineController:
         self._clear_terminal_pipeline()
 
     def _clear_terminal_pipeline(self) -> None:
-        self._cleanup_all_peers()
-        pipeline = self._pipeline
-        gst = self._gst
-
-        if pipeline is not None and gst is not None:
-            try:
-                pipeline.set_state(gst.State.NULL)
-            except Exception as exc:
-                cleanup_error = (
-                    f"Failed to set GStreamer pipeline NULL after terminal condition: {exc}"
-                )
-                if self._error:
-                    self._error = f"{self._error}; {cleanup_error}"
-                else:
-                    self._error = cleanup_error
+        with self._lock:
+            stale_pipeline = self._pipeline
+            stale_gst = self._gst
+            if self._pipeline_state != "error":
                 self._pipeline_state = "error"
+            self._discard_pipeline_locked()
 
-        self._running = False
-        self._pipeline = None
-        self._bus = None
+        if stale_pipeline is not None and stale_gst is not None:
+            self._release_pipeline(stale_pipeline, stale_gst)
+
+    def _set_pipeline_playing(self, pipeline: Any, gst: Any) -> None:
+        result = pipeline.set_state(gst.State.PLAYING)
+        if result == gst.StateChangeReturn.FAILURE:
+            raise PipelineError("Failed to start GStreamer pipeline")
+        if result == gst.StateChangeReturn.ASYNC:
+            pipeline.get_state(gst.CLOCK_TIME_NONE)
+
+    def _log_answer_sdp(self, answer_sdp: str) -> None:
+        import logging
+
+        logger = logging.getLogger("uvicorn.error")
+        for line in answer_sdp.splitlines():
+            if line.startswith(("m=", "a=sendonly", "a=recvonly", "a=inactive")):
+                logger.info("WebRTC answer SDP: %s", line)
+
+    def _negotiate_webrtc_answer(
+        self,
+        gst: Any,
+        gst_sdp: Any,
+        gst_webrtc: Any,
+        session: PeerSession,
+        offer_sdp: str,
+    ) -> dict:
+        offer = self._session_description_from_sdp(
+            gst_sdp,
+            gst_webrtc,
+            gst_webrtc.WebRTCSDPType.OFFER,
+            offer_sdp,
+        )
+
+        remote_promise = gst.Promise.new()
+        session.webrtc.emit("set-remote-description", offer, remote_promise)
+        remote_promise.wait()
+
+        answer_promise = gst.Promise.new()
+        session.webrtc.emit("create-answer", None, answer_promise)
+        answer_promise.wait()
+        reply = answer_promise.get_reply()
+        answer = reply.get_value("answer") if reply is not None else None
+        if answer is None:
+            raise PipelineError("GStreamer did not produce a WebRTC answer")
+
+        local_promise = gst.Promise.new()
+        session.webrtc.emit("set-local-description", answer, local_promise)
+        local_promise.wait()
+        self._wait_for_answer_ice_complete(session.webrtc)
+        answer_sdp = self._local_description_sdp_text(session.webrtc, answer)
+        answer_sdp = _ensure_h264_profile_level_in_answer(answer_sdp, offer_sdp)
+        self._log_answer_sdp(answer_sdp)
+        return {
+            "sdp": answer_sdp,
+            "type": "answer",
+        }
+
+    def _run_on_glib_loop(self, callback: Any) -> Any:
+        if self._glib_thread is not None and current_thread() is self._glib_thread:
+            return callback()
+
+        import gi
+
+        gi.require_version("GLib", "2.0")
+        from gi.repository import GLib
+
+        if self._glib_loop is None:
+            raise PipelineError("GStreamer GLib loop is not running")
+
+        done = Event()
+        result: list[Any] = []
+        error: list[BaseException] = []
+
+        def idle_callback() -> bool:
+            try:
+                result.append(callback())
+            except BaseException as exc:
+                error.append(exc)
+            finally:
+                done.set()
+            return False
+
+        GLib.idle_add(idle_callback)
+        if not done.wait(GLIB_CALLBACK_TIMEOUT_SECONDS):
+            raise PipelineError("Timed out waiting for GStreamer GLib callback")
+
+        if error:
+            raise error[0]
+        return result[0]
+
+    def _ensure_glib_loop(self) -> None:
+        if self._glib_thread is not None and self._glib_thread.is_alive():
+            return
+
+        import gi
+
+        gi.require_version("GLib", "2.0")
+        from gi.repository import GLib
+
+        self._glib_loop = GLib.MainLoop()
+        self._glib_thread = Thread(
+            target=self._glib_loop.run,
+            daemon=True,
+            name="gst-glib-loop",
+        )
+        self._glib_thread.start()
+
+    def _stop_glib_loop(self) -> None:
+        loop = self._glib_loop
+        thread = self._glib_thread
+        self._glib_loop = None
+        self._glib_thread = None
+        if loop is not None:
+            try:
+                loop.quit()
+            except Exception:
+                pass
+        if thread is not None:
+            thread.join(timeout=1.0)
+            if thread.is_alive():
+                return
+
+    def _attach_bus_watch(self, bus: Any) -> None:
+        bus.add_signal_watch()
+        bus.connect("message", self._on_bus_message_signal)
+
+    def _detach_bus_watch(self) -> None:
+        bus = self._bus
+        if bus is None:
+            return
+        try:
+            bus.remove_signal_watch()
+        except Exception:
+            pass
+
+    def _on_bus_message_signal(self, _bus: Any, message: Any) -> None:
+        with self._lock:
+            if self._gst is None:
+                return
+            self._handle_bus_message(message, during_stop=False)
 
     def _handle_state_changed_message(self, message: Any) -> None:
         if self._pipeline is None or getattr(message, "src", None) is not self._pipeline:
@@ -475,6 +729,8 @@ class PipelineController:
 
     def _prune_old_segments(self) -> None:
         completed = _completed_segment_files(SEGMENTS_DIR)
+        if len(completed) <= SEGMENT_RETENTION_COUNT:
+            return
         stale_segments = completed[:-SEGMENT_RETENTION_COUNT]
         for path in stale_segments:
             try:
@@ -493,6 +749,7 @@ class PipelineController:
         event_dir: Path,
         copied_pre_roll: list[Path],
         baseline_index: int,
+        baseline_mtime_ns: int,
     ) -> None:
         event_segment_dir = event_dir / "segments"
         post_roll: list[Path] = []
@@ -504,13 +761,16 @@ class PipelineController:
                 completed = _completed_segment_files(SEGMENTS_DIR)
                 for source in completed:
                     index = _segment_index(source)
-                    if (
-                        index is None
-                        or index <= baseline_index
-                        or index in seen_indices
-                    ):
+                    if index is None or index in seen_indices:
                         continue
                     try:
+                        mtime_ns = source.stat().st_mtime_ns
+                    except OSError:
+                        continue
+                    if mtime_ns <= baseline_mtime_ns and index <= baseline_index:
+                        continue
+                    try:
+                        _faststart_remux_inplace(source)
                         post_roll.append(_copy_segment(source, event_segment_dir))
                     except FileNotFoundError:
                         continue
@@ -546,7 +806,14 @@ class PipelineController:
                 self._event_thread = None
                 self._prune_old_segments()
 
-    def _create_peer_branch(self, gst: Any, peer_id: str) -> PeerSession:
+    def _create_peer_branch(
+        self,
+        gst: Any,
+        peer_id: str,
+        *,
+        video_pt: int = 96,
+        audio_pt: int | None = 97,
+    ) -> PeerSession:
         if self._pipeline is None:
             raise PipelineError("GStreamer pipeline is not running")
 
@@ -560,16 +827,46 @@ class PipelineController:
 
         safe_id = _safe_element_name(peer_id)
         video_queue = _make_element(gst, "queue", f"video_queue_{safe_id}")
+        video_queue.set_property("leaky", 2)  # downstream
+        video_queue.set_property("max-size-buffers", 4)
+        video_parse = _make_element(gst, "h264parse", f"h264parse_{safe_id}")
         video_pay = _make_element(gst, "rtph264pay", f"rtph264pay_{safe_id}")
-        audio_queue = _make_element(gst, "queue", f"audio_queue_{safe_id}")
-        opus = _make_element(gst, "opusenc", f"opusenc_{safe_id}")
-        audio_pay = _make_element(gst, "rtpopuspay", f"rtpopuspay_{safe_id}")
+        video_parse.set_property("config-interval", 1)
         webrtc = _make_element(gst, "webrtcbin", f"webrtc_{safe_id}")
+        audio_queue = None
+        opus = None
+        audio_pay = None
+        if audio_pt is not None:
+            audio_queue = _make_element(gst, "queue", f"audio_queue_{safe_id}")
+            opus = _make_element(gst, "opusenc", f"opusenc_{safe_id}")
+            audio_pay = _make_element(gst, "rtpopuspay", f"rtpopuspay_{safe_id}")
+        stun_server = os.environ.get(STUN_SERVER_ENV, "").strip()
+        if stun_server:
+            webrtc.set_property("stun-server", stun_server)
+        try:
+            webrtc.set_property("bundle-policy", gst.WebRTCBundlePolicy.MAX_BUNDLE)
+        except Exception:
+            pass
         video_pay.set_property("config-interval", 1)
-        video_pay.set_property("pt", 96)
-        audio_pay.set_property("pt", 97)
+        video_pay.set_property("pt", video_pt)
+        try:
+            video_pay.set_property("aggregate-mode", "zero-latency")
+        except Exception:
+            pass
+        if audio_pt is not None:
+            audio_pay.set_property("pt", audio_pt)
 
-        elements = [video_queue, video_pay, audio_queue, opus, audio_pay, webrtc]
+        elements = [video_queue, video_parse, video_pay, webrtc]
+        if audio_queue is not None and opus is not None and audio_pay is not None:
+            elements = [
+                video_queue,
+                video_parse,
+                video_pay,
+                audio_queue,
+                opus,
+                audio_pay,
+                webrtc,
+            ]
         session = PeerSession(
             peer_id=peer_id,
             safe_id=safe_id,
@@ -595,65 +892,91 @@ class PipelineController:
                 raise PipelineError("Video queue element has no sink pad")
             if not _pad_link_ok(video_tee_src_pad.link(video_queue_sink_pad)):
                 raise PipelineError("Failed to link encoded tee to peer queue")
+            session.video_h264_probe_id = _attach_h264_buffer_probe(
+                video_queue_sink_pad,
+                session,
+            )
 
-            if not video_queue.link(video_pay):
-                raise PipelineError("Failed to link peer video queue to RTP payloader")
+            if not video_queue.link(video_parse):
+                raise PipelineError("Failed to link peer video queue to H.264 parser")
+            if not video_parse.link(video_pay):
+                raise PipelineError("Failed to link peer H.264 parser to RTP payloader")
 
             video_pay_src_pad = video_pay.get_static_pad("src")
             if video_pay_src_pad is None:
                 raise PipelineError("Video RTP payloader has no source pad")
+            session.video_probe_id = _attach_rtp_packet_probe(
+                video_pay_src_pad,
+                session,
+            )
             video_webrtc_sink_pad = _request_pad(
                 webrtc,
                 "sink_%u",
                 caps=_rtp_caps(
                     gst,
-                    "media=video,encoding-name=H264,payload=96,clock-rate=90000",
+                    f"media=video,encoding-name=H264,payload={video_pt},clock-rate=90000",
                 ),
             )
             if video_webrtc_sink_pad is None:
                 raise PipelineError(
-                    "Failed to request webrtcbin video sink pad; "
-                    f"available pad templates: {_pad_template_names(webrtc)}"
+                    _webrtc_sink_pad_error(
+                        webrtc,
+                        "video",
+                        gst,
+                    )
                 )
             session.video_webrtc_sink_pad = video_webrtc_sink_pad
             if not _pad_link_ok(video_pay_src_pad.link(video_webrtc_sink_pad)):
                 raise PipelineError("Failed to link video RTP payloader to webrtcbin")
 
-            audio_tee_src_pad = _request_pad(audio_tee, "src_%u")
-            if audio_tee_src_pad is None:
-                raise PipelineError("Failed to request audio tee source pad for WebRTC peer")
-            session.audio_tee_src_pad = audio_tee_src_pad
+            if (
+                audio_pt is not None
+                and audio_queue is not None
+                and opus is not None
+                and audio_pay is not None
+            ):
+                audio_tee_src_pad = _request_pad(audio_tee, "src_%u")
+                if audio_tee_src_pad is None:
+                    raise PipelineError(
+                        "Failed to request audio tee source pad for WebRTC peer"
+                    )
+                session.audio_tee_src_pad = audio_tee_src_pad
 
-            audio_queue_sink_pad = audio_queue.get_static_pad("sink")
-            if audio_queue_sink_pad is None:
-                raise PipelineError("Audio queue element has no sink pad")
-            if not _pad_link_ok(audio_tee_src_pad.link(audio_queue_sink_pad)):
-                raise PipelineError("Failed to link audio tee to peer queue")
+                audio_queue_sink_pad = audio_queue.get_static_pad("sink")
+                if audio_queue_sink_pad is None:
+                    raise PipelineError("Audio queue element has no sink pad")
+                if not _pad_link_ok(audio_tee_src_pad.link(audio_queue_sink_pad)):
+                    raise PipelineError("Failed to link audio tee to peer queue")
 
-            if not audio_queue.link(opus):
-                raise PipelineError("Failed to link peer audio queue to Opus encoder")
-            if not opus.link(audio_pay):
-                raise PipelineError("Failed to link Opus encoder to RTP payloader")
+                if not audio_queue.link(opus):
+                    raise PipelineError("Failed to link peer audio queue to Opus encoder")
+                if not opus.link(audio_pay):
+                    raise PipelineError("Failed to link Opus encoder to RTP payloader")
 
-            audio_pay_src_pad = audio_pay.get_static_pad("src")
-            if audio_pay_src_pad is None:
-                raise PipelineError("Audio RTP payloader has no source pad")
-            audio_webrtc_sink_pad = _request_pad(
-                webrtc,
-                "sink_%u",
-                caps=_rtp_caps(
-                    gst,
-                    "media=audio,encoding-name=OPUS,payload=97,clock-rate=48000",
-                ),
-            )
-            if audio_webrtc_sink_pad is None:
-                raise PipelineError(
-                    "Failed to request webrtcbin audio sink pad; "
-                    f"available pad templates: {_pad_template_names(webrtc)}"
+                audio_pay_src_pad = audio_pay.get_static_pad("src")
+                if audio_pay_src_pad is None:
+                    raise PipelineError("Audio RTP payloader has no source pad")
+                audio_webrtc_sink_pad = _request_pad(
+                    webrtc,
+                    "sink_%u",
+                    caps=_rtp_caps(
+                        gst,
+                        f"media=audio,encoding-name=OPUS,payload={audio_pt},clock-rate=48000",
+                    ),
                 )
-            session.audio_webrtc_sink_pad = audio_webrtc_sink_pad
-            if not _pad_link_ok(audio_pay_src_pad.link(audio_webrtc_sink_pad)):
-                raise PipelineError("Failed to link audio RTP payloader to webrtcbin")
+                if audio_webrtc_sink_pad is None:
+                    raise PipelineError(
+                        _webrtc_sink_pad_error(
+                            webrtc,
+                            "audio",
+                            gst,
+                        )
+                    )
+                session.audio_webrtc_sink_pad = audio_webrtc_sink_pad
+                if not _pad_link_ok(audio_pay_src_pad.link(audio_webrtc_sink_pad)):
+                    raise PipelineError(
+                        "Failed to link audio RTP payloader to webrtcbin"
+                    )
 
             self._attach_peer_state_handlers(session)
             for element in elements:
@@ -691,9 +1014,15 @@ class PipelineController:
                 continue
             state_names.append(_enum_value_name(state))
 
-        if any(state in {"closed", "disconnected", "failed"} for state in state_names):
+        if any(state in {"closed", "failed"} for state in state_names):
             with self._lock:
                 self._cleanup_peer(peer_id)
+
+    def _webrtc_video_rtp_packets(self) -> int:
+        return sum(session.video_rtp_packets for session in self._peers.values())
+
+    def _webrtc_video_h264_buffers(self) -> int:
+        return sum(session.video_h264_buffers for session in self._peers.values())
 
     def _cleanup_peer(self, peer_id: str) -> None:
         session = self._peers.pop(peer_id, None)
@@ -716,9 +1045,32 @@ class PipelineController:
                 except Exception:
                     pass
 
+        if session.video_h264_probe_id is not None:
+            try:
+                video_queue = _session_element(session, "video_queue_")
+                queue_sink_pad = (
+                    video_queue.get_static_pad("sink") if video_queue is not None else None
+                )
+                if queue_sink_pad is not None:
+                    queue_sink_pad.remove_probe(session.video_h264_probe_id)
+            except Exception:
+                pass
+
+        if session.video_probe_id is not None:
+            try:
+                video_pay = _session_element(session, "rtph264pay_")
+                pay_src_pad = video_pay.get_static_pad("src") if video_pay is not None else None
+                if pay_src_pad is not None:
+                    pay_src_pad.remove_probe(session.video_probe_id)
+            except Exception:
+                pass
+
         if session.video_tee_src_pad is not None:
             try:
-                queue_sink_pad = session.elements[0].get_static_pad("sink")
+                video_queue = _session_element(session, "video_queue_")
+                queue_sink_pad = (
+                    video_queue.get_static_pad("sink") if video_queue is not None else None
+                )
                 if queue_sink_pad is not None:
                     session.video_tee_src_pad.unlink(queue_sink_pad)
             except Exception:
@@ -726,7 +1078,8 @@ class PipelineController:
 
         if session.video_webrtc_sink_pad is not None:
             try:
-                pay_src_pad = session.elements[1].get_static_pad("src")
+                video_pay = _session_element(session, "rtph264pay_")
+                pay_src_pad = video_pay.get_static_pad("src") if video_pay is not None else None
                 if pay_src_pad is not None:
                     pay_src_pad.unlink(session.video_webrtc_sink_pad)
             except Exception:
@@ -734,7 +1087,10 @@ class PipelineController:
 
         if session.audio_tee_src_pad is not None:
             try:
-                queue_sink_pad = session.elements[2].get_static_pad("sink")
+                audio_queue = _session_element(session, "audio_queue_")
+                queue_sink_pad = (
+                    audio_queue.get_static_pad("sink") if audio_queue is not None else None
+                )
                 if queue_sink_pad is not None:
                     session.audio_tee_src_pad.unlink(queue_sink_pad)
             except Exception:
@@ -742,7 +1098,8 @@ class PipelineController:
 
         if session.audio_webrtc_sink_pad is not None:
             try:
-                pay_src_pad = session.elements[4].get_static_pad("src")
+                audio_pay = _session_element(session, "rtpopuspay_")
+                pay_src_pad = audio_pay.get_static_pad("src") if audio_pay is not None else None
                 if pay_src_pad is not None:
                     pay_src_pad.unlink(session.audio_webrtc_sink_pad)
             except Exception:
@@ -838,6 +1195,36 @@ class PipelineController:
         return gst_webrtc.WebRTCSessionDescription.new(sdp_type, message)
 
 
+def _session_element(session: PeerSession, name_prefix: str) -> Any | None:
+    for element in session.elements:
+        element_name = getattr(element, "get_name", lambda: None)()
+        if element_name is not None and str(element_name).startswith(name_prefix):
+            return element
+    return None
+
+
+def _payload_types_from_offer(offer_sdp: str) -> tuple[int, int | None]:
+    video_pt = 96
+    audio_pt: int | None = None
+    for line in offer_sdp.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("a=rtpmap:"):
+            continue
+        payload_info = stripped.removeprefix("a=rtpmap:").split()
+        if len(payload_info) < 2:
+            continue
+        try:
+            payload_type = int(payload_info[0])
+        except ValueError:
+            continue
+        codec = payload_info[1].split("/")[0].upper()
+        if codec == "H264":
+            video_pt = payload_type
+        elif codec == "OPUS":
+            audio_pt = payload_type
+    return video_pt, audio_pt
+
+
 def _message_source_name(message: Any) -> str:
     source = getattr(message, "src", None)
     if source is None:
@@ -879,10 +1266,28 @@ def _read_temperature_c() -> float | None:
 
 
 def _completed_segment_files(segment_dir: Path) -> list[Path]:
-    segments = _segment_files(segment_dir)
+    segments = _segment_files_by_mtime(segment_dir)
     if len(segments) <= 1:
         return []
     return segments[:-1]
+
+
+def _segment_files_by_mtime(segment_dir: Path) -> list[Path]:
+    if not segment_dir.exists():
+        return []
+    segments = [path for path in segment_dir.glob("*.mp4") if path.is_file()]
+    segments.sort(key=lambda path: path.stat().st_mtime_ns)
+    return segments
+
+
+def _clear_segment_ring() -> None:
+    if not SEGMENTS_DIR.exists():
+        return
+    for path in SEGMENTS_DIR.glob("*.mp4"):
+        try:
+            path.unlink()
+        except OSError:
+            continue
 
 
 def _newest_completed_segment_files(segment_dir: Path, count: int) -> list[Path]:
@@ -900,7 +1305,9 @@ def _newest_completed_segment_index(
         if completed_segments is not None
         else _completed_segment_files(segment_dir)
     )
-    return _newest_segment_file_index(segment_files)
+    if not segment_files:
+        return -1
+    return _segment_index(segment_files[-1]) or -1
 
 
 def _newest_segment_file_index(segment_files: list[Path]) -> int:
@@ -953,6 +1360,38 @@ def _copy_segment(source: Path, destination_dir: Path) -> Path:
     return Path(shutil.copy2(source, destination))
 
 
+def _faststart_remux_inplace(path: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or not path.is_file():
+        return
+
+    temp_path = path.with_suffix(".faststart.mp4")
+    result = subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(path),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(temp_path),
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if result.returncode != 0:
+        temp_path.unlink(missing_ok=True)
+        return
+
+    temp_path.replace(path)
+
+
 def _write_ffmpeg_concat_list(list_path: Path, segment_paths: list[Path]) -> None:
     list_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [f"file '{_ffmpeg_concat_path(path)}'" for path in segment_paths]
@@ -983,6 +1422,8 @@ def _concat_segments(list_path: Path, output_path: Path) -> None:
             str(list_path),
             "-c",
             "copy",
+            "-movflags",
+            "+faststart",
             str(output_path),
         ],
         capture_output=True,
@@ -1014,6 +1455,39 @@ def _make_element(gst: Any, factory_name: str, element_name: str) -> Any:
     return element
 
 
+def _webrtc_prerequisite_hint(gst: Any) -> str | None:
+    missing: list[str] = []
+    for factory_name in ("nicesrc", "dtlsenc", "srtpenc"):
+        if gst.ElementFactory.find(factory_name) is None:
+            missing.append(factory_name)
+
+    if not missing:
+        return None
+
+    packages = []
+    if "nicesrc" in missing:
+        packages.append("gstreamer1.0-nice")
+    if missing:
+        packages.append("gstreamer1.0-plugins-bad")
+
+    package_hint = ", ".join(dict.fromkeys(packages))
+    return (
+        f"Missing GStreamer WebRTC elements ({', '.join(missing)}); "
+        f"install {package_hint}"
+    )
+
+
+def _webrtc_sink_pad_error(webrtc: Any, media: str, gst: Any) -> str:
+    message = (
+        f"Failed to request webrtcbin {media} sink pad; "
+        f"available pad templates: {_pad_template_names(webrtc)}"
+    )
+    hint = _webrtc_prerequisite_hint(gst)
+    if hint is not None:
+        return f"{hint}. {message}"
+    return message
+
+
 def _request_pad(element: Any, template: str, caps: Any | None = None) -> Any | None:
     request_pad_simple = getattr(element, "request_pad_simple", None)
     if request_pad_simple is not None and caps is None:
@@ -1040,6 +1514,68 @@ def _request_pad(element: Any, template: str, caps: Any | None = None) -> Any | 
                 return pad
 
     return None
+
+
+def _fmtp_profile_level_from_offer(offer_sdp: str) -> str | None:
+    in_video = False
+    for line in offer_sdp.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("m="):
+            in_video = stripped.startswith("m=video")
+            continue
+        if not in_video or not stripped.startswith("a=fmtp:"):
+            continue
+        for field in stripped.removeprefix("a=fmtp:").split(" ", 1)[-1].split(";"):
+            if field.startswith("profile-level-id="):
+                return field.split("=", 1)[1]
+    return None
+
+
+def _ensure_h264_profile_level_in_answer(answer_sdp: str, offer_sdp: str) -> str:
+    profile_level = _fmtp_profile_level_from_offer(offer_sdp) or "42e01f"
+    in_video = False
+    out: list[str] = []
+    for line in answer_sdp.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("m="):
+            in_video = stripped.startswith("m=video")
+            out.append(line)
+            continue
+        if (
+            in_video
+            and stripped.startswith("a=fmtp:")
+            and "profile-level-id" not in stripped
+        ):
+            out.append(f"{stripped};profile-level-id={profile_level}")
+            continue
+        out.append(line)
+    return "\r\n".join(out) + "\r\n"
+
+
+def _attach_h264_buffer_probe(pad: Any, session: PeerSession) -> int | None:
+    import gi
+
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+
+    def on_buffer(_pad: Any, _info: Any) -> Any:
+        session.video_h264_buffers += 1
+        return Gst.PadProbeReturn.OK
+
+    return pad.add_probe(Gst.PadProbeType.BUFFER, on_buffer)
+
+
+def _attach_rtp_packet_probe(pad: Any, session: PeerSession) -> int | None:
+    import gi
+
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+
+    def on_buffer(_pad: Any, _info: Any) -> Any:
+        session.video_rtp_packets += 1
+        return Gst.PadProbeReturn.OK
+
+    return pad.add_probe(Gst.PadProbeType.BUFFER, on_buffer)
 
 
 def _rtp_caps(gst: Any, caps_fields: str) -> Any:

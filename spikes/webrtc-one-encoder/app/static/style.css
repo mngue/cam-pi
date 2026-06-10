@@ -52,7 +52,8 @@ h2 {
 #live {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
   background: #050608;
   border: 1px solid #2b333f;
   border-radius: 8px;

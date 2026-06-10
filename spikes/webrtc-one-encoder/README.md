@@ -2,7 +2,16 @@
 
 This disposable app tests whether Cat Cam can use one hardware H.264 encode for live WebRTC and pre-roll/event recording.
 
+**Status: archived spike — not integrated into the main app.** The experiment succeeded (one hardware encode can feed live WebRTC and a rolling segment ring on a Pi 4 at ~832×624 / 15fps with acceptable CPU and temperature). Production Cat Cam stays on picamera2 + MJPEG + the existing recording pipeline. WebRTC would require a substantial GStreamer/WebRTC layer (see `app/gst_pipeline.py`) that is not worth the complexity for our use case.
+
 Run on the Raspberry Pi, not on a laptop.
+
+## Outcome (2026-06)
+
+- **Validated:** single `v4l2h264enc` → tee → WebRTC peers + `splitmuxsink` segment ring; live audio via Opus; fake-motion event concat.
+- **Observed load (one viewer):** ~30% CPU, ~110 MB RSS, ~44°C on Pi 4.
+- **Not pursuing:** merging this into `backend/` — picamera2 integration, motion, settings, and MJPEG live view are simpler and sufficient on Tailscale.
+- **To rerun:** `./scripts/check_pi_media.sh`, then `uv run uvicorn app.main:app --host 0.0.0.0 --port 8090`. Requires `gstreamer1.0-nice`.
 
 ## Package Check
 
@@ -14,9 +23,19 @@ The spike needs:
 
 - `libcamera-hello` can see the camera.
 - `arecord -l` can see the microphone.
-- GStreamer has `webrtcbin`, `tee`, `queue`, `h264parse`, `rtph264pay`, `opusenc`, `appsink`, and at least one usable H.264 encoder.
+- GStreamer has `webrtcbin`, `nicesrc`, `dtlsenc`, `srtpenc`, `tee`, `queue`, `h264parse`, `rtph264pay`, `opusenc`, `appsink`, and at least one usable H.264 encoder.
+
+If `nicesrc` is missing, install the libnice GStreamer plugin:
+
+```bash
+sudo apt install gstreamer1.0-nice
+```
+
+Without it, `webrtcbin` cannot request sink pads and browser Connect fails with a 503.
 
 If `libcamerasrc` is unavailable, use a GStreamer source compatible with the installed Raspberry Pi OS image. If `v4l2h264enc` is unavailable, inspect the encoder list printed by the script and choose the hardware-backed encoder available on that Pi.
+
+Recent GStreamer versions default `v4l2h264enc` to H.264 level 1.0, which cannot encode 720p and fails with `Failed to process frame`. The spike pipeline sets explicit NV12 input caps and `video/x-h264,level=(string)4` after the encoder.
 
 ## Low-Resolution Motion Analysis
 
