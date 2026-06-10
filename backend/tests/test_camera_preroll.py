@@ -233,8 +233,15 @@ def test_start_monitoring_pipeline_starts_camera_and_circular_buffer(monkeypatch
     assert len(camera.picam2.start_recording_calls) == 1
     encoder = camera.picam2.start_encoder_calls[0][0]
     output = camera.picam2.start_encoder_calls[0][1]
-    assert encoder.kwargs == {"repeat": True, "iperiod": 10}
+    assert encoder.kwargs == {"repeat": True, "iperiod": 20}
     assert output.buffer_duration_ms == 5000
+
+
+def test_video_configuration_defaults_to_20_fps(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+
+    assert camera.picam2.configured["controls"]["FrameRate"] == 20
 
 
 def test_video_configuration_uses_yuv_for_encoder_compatibility(monkeypatch):

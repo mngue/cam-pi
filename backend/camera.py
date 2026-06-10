@@ -321,7 +321,7 @@ def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tupl
 
 
 class Camera:
-    def __init__(self, resolution: tuple[int, int] | None = None, framerate: int = 10):
+    def __init__(self, resolution: tuple[int, int] | None = None, framerate: int = 20):
         self.framerate = framerate
         self.picam2 = Picamera2()
         self._sensor_mode = _pick_sensor_mode(self.picam2)
