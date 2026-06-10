@@ -602,7 +602,14 @@ class PipelineController:
             video_pay_src_pad = video_pay.get_static_pad("src")
             if video_pay_src_pad is None:
                 raise PipelineError("Video RTP payloader has no source pad")
-            video_webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
+            video_webrtc_sink_pad = _request_pad(
+                webrtc,
+                "sink_%u",
+                caps=_rtp_caps(
+                    gst,
+                    "media=video,encoding-name=H264,payload=96,clock-rate=90000",
+                ),
+            )
             if video_webrtc_sink_pad is None:
                 raise PipelineError(
                     "Failed to request webrtcbin video sink pad; "
@@ -631,7 +638,14 @@ class PipelineController:
             audio_pay_src_pad = audio_pay.get_static_pad("src")
             if audio_pay_src_pad is None:
                 raise PipelineError("Audio RTP payloader has no source pad")
-            audio_webrtc_sink_pad = _request_pad(webrtc, "sink_%u")
+            audio_webrtc_sink_pad = _request_pad(
+                webrtc,
+                "sink_%u",
+                caps=_rtp_caps(
+                    gst,
+                    "media=audio,encoding-name=OPUS,payload=97,clock-rate=48000",
+                ),
+            )
             if audio_webrtc_sink_pad is None:
                 raise PipelineError(
                     "Failed to request webrtcbin audio sink pad; "
@@ -1000,15 +1014,15 @@ def _make_element(gst: Any, factory_name: str, element_name: str) -> Any:
     return element
 
 
-def _request_pad(element: Any, template: str) -> Any | None:
+def _request_pad(element: Any, template: str, caps: Any | None = None) -> Any | None:
     request_pad_simple = getattr(element, "request_pad_simple", None)
-    if request_pad_simple is not None:
+    if request_pad_simple is not None and caps is None:
         pad = request_pad_simple(template)
         if pad is not None:
             return pad
 
     get_request_pad = getattr(element, "get_request_pad", None)
-    if get_request_pad is not None:
+    if get_request_pad is not None and caps is None:
         pad = get_request_pad(template)
         if pad is not None:
             return pad
@@ -1019,13 +1033,17 @@ def _request_pad(element: Any, template: str) -> Any | None:
         pad_template = get_pad_template(template)
         if pad_template is not None:
             try:
-                pad = request_pad(pad_template, None, None)
+                pad = request_pad(pad_template, None, caps)
             except TypeError:
                 pad = request_pad(pad_template, None)
             if pad is not None:
                 return pad
 
     return None
+
+
+def _rtp_caps(gst: Any, caps_fields: str) -> Any:
+    return gst.Caps.from_string(f"application/x-rtp,{caps_fields}")
 
 
 def _pad_template_names(element: Any) -> str:
