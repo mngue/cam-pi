@@ -160,8 +160,21 @@ class PipelineController:
 
     def trigger_fake_motion(self) -> dict:
         with self._lock:
+            self._poll_bus(BUS_POLL_TIMEOUT_NS)
             if self._event_recording_active:
                 raise PipelineError("Fake motion event is already running")
+            if (
+                not self._running
+                or self._pipeline is None
+                or self._pipeline_state in {"error", "stopped", "eos"}
+            ):
+                raise PipelineError("Fake motion requires a running GStreamer pipeline")
+
+            completed_segments = _completed_segment_files(SEGMENTS_DIR)
+            if not completed_segments:
+                raise PipelineError(
+                    "Fake motion requires at least one completed pre-roll segment"
+                )
 
             EVENTS_DIR.mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -169,11 +182,11 @@ class PipelineController:
             event_segment_dir = event_dir / "segments"
             try:
                 event_segment_dir.mkdir(parents=True, exist_ok=False)
-                pre_roll = _newest_completed_segment_files(
+                pre_roll = completed_segments[-EVENT_PREROLL_SEGMENTS:]
+                baseline_index = _newest_completed_segment_index(
                     SEGMENTS_DIR,
-                    EVENT_PREROLL_SEGMENTS,
+                    completed_segments,
                 )
-                baseline_index = _newest_segment_index(SEGMENTS_DIR)
                 copied_pre_roll = [
                     _copy_segment(path, event_segment_dir) for path in pre_roll
                 ]
@@ -808,6 +821,27 @@ def _newest_completed_segment_files(segment_dir: Path, count: int) -> list[Path]
     if count <= 0:
         return []
     return _completed_segment_files(segment_dir)[-count:]
+
+
+def _newest_completed_segment_index(
+    segment_dir: Path,
+    completed_segments: list[Path] | None = None,
+) -> int:
+    segment_files = (
+        completed_segments
+        if completed_segments is not None
+        else _completed_segment_files(segment_dir)
+    )
+    return _newest_segment_file_index(segment_files)
+
+
+def _newest_segment_file_index(segment_files: list[Path]) -> int:
+    indexes = [
+        index
+        for index in (_segment_index(path) for path in segment_files)
+        if index is not None
+    ]
+    return max(indexes, default=-1)
 
 
 def _segment_files(segment_dir: Path) -> list[Path]:
