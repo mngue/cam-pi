@@ -80,6 +80,7 @@ export interface BackendSettings {
   motion_detection_enabled: boolean;
   motion_threshold: number;
   motion_min_area: number;
+  detection_confidence: number;
   recording_duration: number;
   pre_record_seconds: number;
   retention_days: number;
