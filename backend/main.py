@@ -19,6 +19,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 import db
 from camera import get_camera
+from health import recent_error_handler
 from settings import get_settings
 from state import get_state_machine
 
@@ -33,6 +34,10 @@ logging.getLogger("state").setLevel(logging.DEBUG)
 logging.getLogger("camera").setLevel(logging.DEBUG)
 logging.getLogger("picamera2").setLevel(logging.WARNING)
 logging.getLogger("libcamera").setLevel(logging.WARNING)
+
+root_logger = logging.getLogger()
+if recent_error_handler not in root_logger.handlers:
+    root_logger.addHandler(recent_error_handler)
 
 
 def _load_cameras() -> list[dict]:
@@ -177,6 +182,7 @@ def get_status():
         "mode": sm.state.value,
         "viewer_count": sm.viewer_count,
         "recording_count": len(sm.get_recordings()),
+        "health": sm.get_health(),
     }
 
 

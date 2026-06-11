@@ -218,6 +218,10 @@ def _alsa_device_exists(device: str) -> bool:
         return False
 
 
+def is_audio_available() -> bool:
+    return _alsa_device_exists(AUDIO_DEVICE)
+
+
 def _create_recording_output(filepath: str, include_audio: bool = True):
     if include_audio and _alsa_device_exists(AUDIO_DEVICE):
         return AlsaFfmpegOutput(

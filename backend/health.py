@@ -1,5 +1,6 @@
 import logging
 import shutil
+import threading
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -66,21 +67,24 @@ class RecentErrorLogHandler(logging.Handler):
     def __init__(self, capacity: int = 5):
         super().__init__(level=logging.WARNING)
         self._records: deque[dict[str, str]] = deque(maxlen=capacity)
+        self._lock = threading.Lock()
 
     def emit(self, record: logging.LogRecord):
         if record.levelno < logging.WARNING:
             return
-        self._records.append(
-            {
-                "timestamp": datetime.fromtimestamp(record.created).isoformat(timespec="seconds"),
-                "level": record.levelname,
-                "logger": record.name,
-                "message": record.getMessage(),
-            }
-        )
+        with self._lock:
+            self._records.append(
+                {
+                    "timestamp": datetime.fromtimestamp(record.created).isoformat(timespec="seconds"),
+                    "level": record.levelname,
+                    "logger": record.name,
+                    "message": record.getMessage(),
+                }
+            )
 
     def records(self) -> list[dict[str, str]]:
-        return list(self._records)
+        with self._lock:
+            return list(self._records)
 
 
 recent_error_handler = RecentErrorLogHandler()

@@ -49,6 +49,7 @@ class CameraStateMachine:
         self._recording_thread: threading.Thread | None = None
         self._running = False
         self._last_notification_time = 0.0
+        self._started_at = time.time()
 
     @property
     def state(self) -> CameraState:
@@ -464,6 +465,21 @@ class CameraStateMachine:
         subject: str | None = None,
     ) -> list[dict]:
         return db.list_recordings(limit=limit, before=before, after=after, subject=subject)
+
+    def get_health(self) -> dict:
+        import health
+        from camera import is_audio_available
+
+        latest = self.get_recordings(limit=1)
+        last_recording_time = latest[0]["timestamp"] if latest else None
+        return health.build_health_snapshot(
+            recordings_dir=self.recordings_dir,
+            started_at=self._started_at,
+            now=time.time(),
+            audio_available=is_audio_available(),
+            last_recording_time=last_recording_time,
+            recent_errors=health.recent_error_handler.records(),
+        )
 
     def delete_recordings(self, ids: list[str]) -> list[str]:
         """Delete recording subdirectories by ID and remove their DB rows."""
