@@ -10,7 +10,13 @@ export class ApiError extends Error {
   }
 }
 
-type JsonBody = Record<string, unknown> | unknown[] | string | number | boolean | null;
+type JsonBody =
+  | Record<string, unknown>
+  | unknown[]
+  | string
+  | number
+  | boolean
+  | null;
 
 interface RequestJsonOptions extends Omit<RequestInit, "body"> {
   body?: JsonBody;
@@ -18,7 +24,11 @@ interface RequestJsonOptions extends Omit<RequestInit, "body"> {
 
 function messageFromPayload(payload: unknown, fallback: string): string {
   if (payload && typeof payload === "object") {
-    const data = payload as { message?: unknown; error?: unknown; detail?: unknown };
+    const data = payload as {
+      message?: unknown;
+      error?: unknown;
+      detail?: unknown;
+    };
     if (typeof data.message === "string") return data.message;
     if (typeof data.error === "string") return data.error;
     if (typeof data.detail === "string") return data.detail;
@@ -51,7 +61,7 @@ export function buildUrl(baseUrl: string, path: string): string {
 export async function requestJson<T>(
   baseUrl: string,
   path: string,
-  options: RequestJsonOptions = {}
+  options: RequestJsonOptions = {},
 ): Promise<T> {
   const { body, headers, ...init } = options;
   const requestHeaders = new Headers(headers);
@@ -71,7 +81,10 @@ export async function requestJson<T>(
     throw new ApiError(
       response.status,
       payload,
-      messageFromPayload(payload, response.statusText || `Request failed with ${response.status}`)
+      messageFromPayload(
+        payload,
+        response.statusText || `Request failed with ${response.status}`,
+      ),
     );
   }
 

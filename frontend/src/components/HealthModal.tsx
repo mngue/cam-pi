@@ -48,7 +48,15 @@ function formatBool(value: boolean | null | undefined): string {
   return value ? "Available" : "Unavailable";
 }
 
-function StatCard({ label, value, detail }: { label: string; value: string; detail?: string }) {
+function StatCard({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail?: string;
+}) {
   return (
     <div className="health-stat-card">
       <span>{label}</span>
@@ -99,11 +107,15 @@ function HealthModal({ baseUrl, onClose }: Props) {
             <h3 id="health-modal-title">Camera Health</h3>
             <span>Updated {formatUpdatedAt(statusQuery.dataUpdatedAt)}</span>
           </div>
-          <button onClick={onClose} aria-label="Close camera health">&#x2715;</button>
+          <button onClick={onClose} aria-label="Close camera health">
+            &#x2715;
+          </button>
         </div>
         <div className="health-body">
           {statusQuery.isError ? (
-            <div className="health-empty health-error-state">Failed to load camera health</div>
+            <div className="health-empty health-error-state">
+              Failed to load camera health
+            </div>
           ) : (
             <>
               <div className="health-stat-grid">
@@ -112,7 +124,10 @@ function HealthModal({ baseUrl, onClose }: Props) {
                   value={formatPercent(health?.memory_percent)}
                   detail={`${formatMb(health?.process_memory_mb)} process`}
                 />
-                <StatCard label="CPU" value={formatPercent(health?.cpu_percent)} />
+                <StatCard
+                  label="CPU"
+                  value={formatPercent(health?.cpu_percent)}
+                />
                 <StatCard label="Temp" value={formatTemp(health?.cpu_temp_c)} />
                 <StatCard
                   label="Disk Avail"
@@ -125,16 +140,31 @@ function HealthModal({ baseUrl, onClose }: Props) {
                 <section className="health-section">
                   <div className="health-section-header">
                     <h4>Camera</h4>
-                    <span className="health-mode">{status?.mode ?? "Unknown"}</span>
+                    <span className="health-mode">
+                      {status?.mode ?? "Unknown"}
+                    </span>
                   </div>
                   <div className="health-detail-grid">
-                    <HealthDetail label="Mode" value={status?.mode ?? "Unknown"} />
+                    <HealthDetail
+                      label="Mode"
+                      value={status?.mode ?? "Unknown"}
+                    />
                     <HealthDetail
                       label="Viewers"
-                      value={status?.viewer_count == null ? "Unknown" : String(status.viewer_count)}
+                      value={
+                        status?.viewer_count == null
+                          ? "Unknown"
+                          : String(status.viewer_count)
+                      }
                     />
-                    <HealthDetail label="Audio" value={formatBool(health?.audio_available)} />
-                    <HealthDetail label="Uptime" value={formatUptime(health?.backend_uptime_seconds)} />
+                    <HealthDetail
+                      label="Audio"
+                      value={formatBool(health?.audio_available)}
+                    />
+                    <HealthDetail
+                      label="Uptime"
+                      value={formatUptime(health?.backend_uptime_seconds)}
+                    />
                     <HealthDetail
                       label="Last Recording"
                       value={formatTimestamp(health?.last_recording_time)}
@@ -149,11 +179,16 @@ function HealthModal({ baseUrl, onClose }: Props) {
                   {recentErrors.length > 0 ? (
                     <ul className="health-error-list">
                       {recentErrors.map((error, index) => (
-                        <ErrorItem key={`${error.timestamp}-${error.level}-${index}`} error={error} />
+                        <ErrorItem
+                          key={`${error.timestamp}-${error.level}-${index}`}
+                          error={error}
+                        />
                       ))}
                     </ul>
                   ) : (
-                    <div className="health-empty">No recent warnings or errors</div>
+                    <div className="health-empty">
+                      No recent warnings or errors
+                    </div>
                   )}
                 </section>
               </div>

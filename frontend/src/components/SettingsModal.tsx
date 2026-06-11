@@ -10,7 +10,12 @@ interface Props {
   onStreamTimeoutChange: (val: number) => void;
 }
 
-function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutChange }: Props) {
+function SettingsModal({
+  baseUrl = "",
+  onClose,
+  streamTimeout,
+  onStreamTimeoutChange,
+}: Props) {
   const [settings, setSettings] = useState<BackendSettings | null>(null);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [localStreamTimeout, setLocalStreamTimeout] = useState(streamTimeout);
@@ -44,7 +49,12 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
       return Object.values(data.errors).join(", ") || "Validation error";
     }
     if (Array.isArray(data.detail)) {
-      return data.detail.map((detail) => detail.msg).filter(Boolean).join(", ") || "Validation error";
+      return (
+        data.detail
+          .map((detail) => detail.msg)
+          .filter(Boolean)
+          .join(", ") || "Validation error"
+      );
     }
     return "Validation error";
   };
@@ -66,21 +76,29 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
     }
   };
 
-  const update = <K extends keyof BackendSettings>(key: K, value: BackendSettings[K]) => {
+  const update = <K extends keyof BackendSettings>(
+    key: K,
+    value: BackendSettings[K],
+  ) => {
     setSettingsDirty(true);
     setSettings((prev) => (prev ? { ...prev, [key]: value } : prev));
   };
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal settings-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <h3>Settings</h3>
           <button onClick={onClose}>&#x2715;</button>
         </div>
         <div className="settings-body">
           {!settings ? (
-            <p style={{ color: "#888", padding: "1rem" }}>{error ?? "Loading..."}</p>
+            <p style={{ color: "#888", padding: "1rem" }}>
+              {error ?? "Loading..."}
+            </p>
           ) : (
             <>
               {/* Motion Detection */}
@@ -91,7 +109,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                   <input
                     type="checkbox"
                     checked={settings.motion_detection_enabled}
-                    onChange={(e) => update("motion_detection_enabled", e.target.checked)}
+                    onChange={(e) =>
+                      update("motion_detection_enabled", e.target.checked)
+                    }
                   />
                 </label>
                 <div className="settings-range">
@@ -105,7 +125,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={100}
                     step={0.5}
                     value={settings.motion_threshold}
-                    onChange={(e) => update("motion_threshold", parseFloat(e.target.value))}
+                    onChange={(e) =>
+                      update("motion_threshold", parseFloat(e.target.value))
+                    }
                   />
                 </div>
                 <div className="settings-range">
@@ -119,7 +141,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={10}
                     step={0.1}
                     value={settings.motion_min_area}
-                    onChange={(e) => update("motion_min_area", parseFloat(e.target.value))}
+                    onChange={(e) =>
+                      update("motion_min_area", parseFloat(e.target.value))
+                    }
                   />
                 </div>
               </div>
@@ -138,7 +162,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={8}
                     step={0.5}
                     value={settings.exposure_value}
-                    onChange={(e) => update("exposure_value", parseFloat(e.target.value))}
+                    onChange={(e) =>
+                      update("exposure_value", parseFloat(e.target.value))
+                    }
                   />
                 </div>
               </div>
@@ -157,7 +183,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={120}
                     step={5}
                     value={settings.recording_duration}
-                    onChange={(e) => update("recording_duration", parseInt(e.target.value))}
+                    onChange={(e) =>
+                      update("recording_duration", parseInt(e.target.value))
+                    }
                   />
                 </div>
                 <div className="settings-range">
@@ -171,7 +199,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={15}
                     step={1}
                     value={settings.pre_record_seconds}
-                    onChange={(e) => update("pre_record_seconds", parseInt(e.target.value))}
+                    onChange={(e) =>
+                      update("pre_record_seconds", parseInt(e.target.value))
+                    }
                   />
                 </div>
                 <div className="settings-range">
@@ -185,7 +215,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={365}
                     step={1}
                     value={settings.retention_days}
-                    onChange={(e) => update("retention_days", parseInt(e.target.value))}
+                    onChange={(e) =>
+                      update("retention_days", parseInt(e.target.value))
+                    }
                   />
                 </div>
               </div>
@@ -198,7 +230,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                   <input
                     type="checkbox"
                     checked={settings.notifications_enabled}
-                    onChange={(e) => update("notifications_enabled", e.target.checked)}
+                    onChange={(e) =>
+                      update("notifications_enabled", e.target.checked)
+                    }
                   />
                 </label>
                 <div className="settings-input">
@@ -220,7 +254,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={3600}
                     step={30}
                     value={settings.notification_cooldown}
-                    onChange={(e) => update("notification_cooldown", parseInt(e.target.value))}
+                    onChange={(e) =>
+                      update("notification_cooldown", parseInt(e.target.value))
+                    }
                   />
                 </div>
               </div>
@@ -239,7 +275,9 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                     max={300}
                     step={10}
                     value={localStreamTimeout}
-                    onChange={(e) => setLocalStreamTimeout(parseInt(e.target.value))}
+                    onChange={(e) =>
+                      setLocalStreamTimeout(parseInt(e.target.value))
+                    }
                   />
                 </div>
               </div>
@@ -250,7 +288,11 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
                 <button className="settings-cancel" onClick={onClose}>
                   Cancel
                 </button>
-                <button className="settings-save" onClick={handleSave} disabled={saving}>
+                <button
+                  className="settings-save"
+                  onClick={handleSave}
+                  disabled={saving}
+                >
                   {saving ? "Saving..." : "Save"}
                 </button>
               </div>

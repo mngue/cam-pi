@@ -13,7 +13,8 @@ export function useSettings(baseUrl: string) {
 export function useUpdateSettings(baseUrl: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (settings: BackendSettings) => updateSettings(baseUrl, settings),
+    mutationFn: (settings: BackendSettings) =>
+      updateSettings(baseUrl, settings),
     onSuccess: (settings) => {
       queryClient.setQueryData(queryKeys.settings(baseUrl), settings);
     },

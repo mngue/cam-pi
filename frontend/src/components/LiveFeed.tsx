@@ -11,7 +11,11 @@ interface LiveFeedProps {
   streamTimeout?: number;
 }
 
-function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps) {
+function LiveFeed({
+  active = true,
+  baseUrl = "",
+  streamTimeout,
+}: LiveFeedProps) {
   const STREAM_TIMEOUT_MS = (streamTimeout ?? 60) * 1000;
   const [streaming, setStreaming] = useState(true);
   const [streamKey, setStreamKey] = useState(Date.now());
@@ -164,7 +168,11 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
           <button className="toolbar-button" onClick={stopStream} title="Pause">
             ❚❚
           </button>
-          <button className="toolbar-button" onClick={handleSnapshot} title="Save snapshot">
+          <button
+            className="toolbar-button"
+            onClick={handleSnapshot}
+            title="Save snapshot"
+          >
             📷
           </button>
           <button

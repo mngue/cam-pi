@@ -8,8 +8,18 @@ interface Props {
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 
 function pad(n: number): string {
@@ -50,7 +60,10 @@ function diffDays(a: Date, b: Date): number {
   return Math.round(ms / 86400000);
 }
 
-function fromExternal(from: string, to: string): { start: Date | null; end: Date | null } {
+function fromExternal(
+  from: string,
+  to: string,
+): { start: Date | null; end: Date | null } {
   const start = parseDateOnly(from);
   const toDate = parseDateOnly(to);
   let end: Date | null = null;
@@ -58,12 +71,16 @@ function fromExternal(from: string, to: string): { start: Date | null; end: Date
     // Convention: `to` is the exclusive upper bound at 00:00 of the day after the
     // selected end-day. If the time isn't 00:00, fall back to that day directly.
     const timePart = to.split("T")[1] ?? "";
-    end = timePart === "00:00" || timePart === "" ? addDays(toDate, -1) : toDate;
+    end =
+      timePart === "00:00" || timePart === "" ? addDays(toDate, -1) : toDate;
   }
   return { start, end };
 }
 
-function toExternal(start: Date | null, end: Date | null): { from: string; to: string } {
+function toExternal(
+  start: Date | null,
+  end: Date | null,
+): { from: string; to: string } {
   if (!start && !end) return { from: "", to: "" };
   if (start && !end) return { from: startOfDayString(start), to: "" };
   if (!start && end) return { from: "", to: startOfDayString(addDays(end, 1)) };
@@ -91,9 +108,10 @@ function DateRangePicker({ from, to, onChange }: Props) {
     const anchor = start ?? end;
     if (!anchor) return;
     setViewMonth((prev) =>
-      prev.getFullYear() === anchor.getFullYear() && prev.getMonth() === anchor.getMonth()
+      prev.getFullYear() === anchor.getFullYear() &&
+      prev.getMonth() === anchor.getMonth()
         ? prev
-        : new Date(anchor.getFullYear(), anchor.getMonth(), 1)
+        : new Date(anchor.getFullYear(), anchor.getMonth(), 1),
     );
   }, [from, to]);
 
@@ -101,8 +119,16 @@ function DateRangePicker({ from, to, onChange }: Props) {
 
   const days = useMemo(() => {
     const cells: (Date | null)[] = [];
-    const monthStart = new Date(viewMonth.getFullYear(), viewMonth.getMonth(), 1);
-    const monthEnd = new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 0);
+    const monthStart = new Date(
+      viewMonth.getFullYear(),
+      viewMonth.getMonth(),
+      1,
+    );
+    const monthEnd = new Date(
+      viewMonth.getFullYear(),
+      viewMonth.getMonth() + 1,
+      0,
+    );
     for (let i = 0; i < monthStart.getDay(); i++) cells.push(null);
     for (let d = 1; d <= monthEnd.getDate(); d++) {
       cells.push(new Date(viewMonth.getFullYear(), viewMonth.getMonth(), d));
@@ -113,7 +139,7 @@ function DateRangePicker({ from, to, onChange }: Props) {
 
   const navMonth = (delta: number) => {
     setViewMonth(
-      new Date(viewMonth.getFullYear(), viewMonth.getMonth() + delta, 1)
+      new Date(viewMonth.getFullYear(), viewMonth.getMonth() + delta, 1),
     );
   };
 
@@ -142,13 +168,19 @@ function DateRangePicker({ from, to, onChange }: Props) {
   };
 
   const previewEnd =
-    pickingEnd && hover && start && hover.getTime() >= start.getTime() ? hover : end;
+    pickingEnd && hover && start && hover.getTime() >= start.getTime()
+      ? hover
+      : end;
   const previewStart = start;
 
   const formatRange = () => {
     if (!previewStart && !previewEnd) return "Select a start date";
     const fmt = (d: Date) =>
-      d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      d.toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
     if (previewStart && previewEnd) {
       if (sameDay(previewStart, previewEnd)) return fmt(previewStart);
       const total = diffDays(previewStart, previewEnd) + 1;
@@ -163,7 +195,11 @@ function DateRangePicker({ from, to, onChange }: Props) {
       <div className="daterange-summary">
         <span className="daterange-summary-text">{formatRange()}</span>
         {(start || end) && (
-          <button type="button" className="daterange-clear" onClick={handleClear}>
+          <button
+            type="button"
+            className="daterange-clear"
+            onClick={handleClear}
+          >
             Clear
           </button>
         )}
@@ -189,12 +225,15 @@ function DateRangePicker({ from, to, onChange }: Props) {
       </div>
       <div className="daterange-weekdays">
         {WEEKDAYS.map((w) => (
-          <div key={w} className="daterange-weekday">{w}</div>
+          <div key={w} className="daterange-weekday">
+            {w}
+          </div>
         ))}
       </div>
       <div className="daterange-grid" onMouseLeave={() => setHover(null)}>
         {days.map((d, i) => {
-          if (!d) return <span key={i} className="daterange-day empty" aria-hidden />;
+          if (!d)
+            return <span key={i} className="daterange-day empty" aria-hidden />;
           const isStart = sameDay(d, previewStart);
           const isEnd = sameDay(d, previewEnd);
           const inRange =
@@ -204,7 +243,10 @@ function DateRangePicker({ from, to, onChange }: Props) {
             d.getTime() < previewEnd.getTime();
           const isToday = sameDay(d, today);
           const isSingle =
-            !!previewStart && !!previewEnd && sameDay(previewStart, previewEnd) && isStart;
+            !!previewStart &&
+            !!previewEnd &&
+            sameDay(previewStart, previewEnd) &&
+            isStart;
           const cls = [
             "daterange-day",
             isStart ? "is-start" : "",

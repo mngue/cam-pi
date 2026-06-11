@@ -24,9 +24,12 @@ function recordingSearchParams(filters: RecordingFilters = {}): string {
   return query ? `?${query}` : "";
 }
 
-export function patchLocalCameraUrls(cameras: Camera[], localBase: string): Camera[] {
+export function patchLocalCameraUrls(
+  cameras: Camera[],
+  localBase: string,
+): Camera[] {
   return cameras.map((camera) =>
-    camera.url === "" ? { ...camera, url: localBase } : camera
+    camera.url === "" ? { ...camera, url: localBase } : camera,
   );
 }
 
@@ -41,17 +44,17 @@ export function getStatus(baseUrl: string): Promise<Status> {
 
 export function getRecordings(
   baseUrl: string,
-  filters: RecordingFilters = {}
+  filters: RecordingFilters = {},
 ): Promise<RecordingsResponse> {
   return requestJson<RecordingsResponse>(
     baseUrl,
-    `/recordings${recordingSearchParams(filters)}`
+    `/recordings${recordingSearchParams(filters)}`,
   );
 }
 
 export function deleteRecordings(
   baseUrl: string,
-  ids: string[]
+  ids: string[],
 ): Promise<{ deleted: string[] }> {
   return requestJson<{ deleted: string[] }>(baseUrl, "/recordings", {
     method: "DELETE",
@@ -67,12 +70,12 @@ export function startRecording(baseUrl: string): Promise<{ status: string }> {
 
 export async function getRecordingDetections(
   baseUrl: string,
-  recordingId: string
+  recordingId: string,
 ): Promise<DetectionResult | null> {
   try {
     return await requestJson<DetectionResult>(
       baseUrl,
-      `/recordings/${encodeURIComponent(recordingId)}/detections`
+      `/recordings/${encodeURIComponent(recordingId)}/detections`,
     );
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
@@ -86,7 +89,7 @@ export function getSettings(baseUrl: string): Promise<BackendSettings> {
 
 export function updateSettings(
   baseUrl: string,
-  settings: Partial<BackendSettings>
+  settings: Partial<BackendSettings>,
 ): Promise<BackendSettings> {
   return requestJson<BackendSettings>(baseUrl, "/settings", {
     method: "PATCH",
