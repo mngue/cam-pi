@@ -89,7 +89,35 @@ Add a capped logging handler during app startup or module initialization that st
 
 Do not change recording behavior, camera state transitions, audio capture, or retention behavior as part of this feature.
 
-## Frontend
+## Frontend API Client
+
+Fold issue #41 into this work by centralizing frontend API calls before adding the health modal.
+
+Add `@tanstack/react-query` and wrap the app in a `QueryClientProvider`. Use React Query for JSON API reads, polling, pagination, cache invalidation, and mutations. Keep media URLs as URL builders because `<img>`, `<video>`, downloads, MJPEG streams, and `sendBeacon` are not normal JSON requests.
+
+Use one shared request layer and a small family of resource-specific hooks rather than one large hook:
+
+- `api/client.ts`: JSON request helper, `ApiError`, query-string helpers, and common response/error handling
+- `api/cameraApi.ts`: plain endpoint functions for cameras, status, recordings, detections, settings, snapshots, and manual recording
+- `api/mediaUrls.ts`: builders for stream, snapshot, recording video, thumbnail, and detection-frame URLs
+- `api/queryKeys.ts`: stable React Query keys that include `baseUrl` and relevant filters
+- `hooks/useCameraRegistry.ts`: `/cameras` query and local dev URL patching
+- `hooks/useStatus.ts`: `/status` polling, reused by `LiveFeed` and `HealthModal`
+- `hooks/useRecordings.ts`: recording list query, pagination/load-more behavior, polling, and delete mutation
+- `hooks/useSettings.ts`: settings query and save mutation
+- `hooks/useRecordingDetections.ts`: selected-recording detections query
+
+Components should no longer call `fetch()` directly for JSON APIs. They should call resource hooks or plain API functions when React Query is not appropriate. Mutations should invalidate related queries, such as recordings after delete or status after manual recording.
+
+Manual stream control remains special:
+
+- The MJPEG `<img>` uses a centralized stream URL builder.
+- `/stream/stop` can use an API helper for button/unmount cleanup.
+- `navigator.sendBeacon()` remains direct or wrapped by a tiny helper, because React Query does not own page-unload delivery.
+
+Consistent error behavior should live in `ApiError` and hook return states. This feature will show inline errors only; toast feedback remains future-ready but out of scope.
+
+## Frontend UI
 
 Add a typed `HealthModal` component and extend the shared frontend status type.
 
@@ -120,6 +148,7 @@ Backend tests should verify:
 Frontend verification should include:
 
 - TypeScript/build passes.
+- React Query provider is installed and JSON API calls are routed through the shared client/hooks.
 - Header button opens and closes the health modal.
 - Modal renders populated health data.
 - Modal renders fallback states for missing health fields and failed fetches.
@@ -129,5 +158,6 @@ Frontend verification should include:
 - A separate `/health` or `/diagnostics` endpoint
 - Historical charts or time-series storage
 - Exporting logs
+- Adding toast notifications
 - Changing the live-feed status pill
 - Multi-node aggregate health dashboards across all configured cameras
