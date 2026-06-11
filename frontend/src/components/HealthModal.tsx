@@ -1,0 +1,162 @@
+import { useStatus } from "../hooks/useStatus";
+import type { HealthError, Status } from "../types";
+
+interface Props {
+  baseUrl: string;
+  onClose: () => void;
+}
+
+function formatPercent(value: number | null | undefined): string {
+  return value == null ? "Unknown" : `${value.toFixed(1)}%`;
+}
+
+function formatGb(value: number | null | undefined): string {
+  return value == null ? "Unknown" : `${value.toFixed(1)} GB`;
+}
+
+function formatMb(value: number | null | undefined): string {
+  return value == null ? "Unknown" : `${value.toFixed(1)} MB`;
+}
+
+function formatTemp(value: number | null | undefined): string {
+  return value == null ? "Unavailable" : `${value.toFixed(1)} C`;
+}
+
+function formatUptime(seconds: number | undefined): string {
+  if (seconds == null) return "Unknown";
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
+function formatTimestamp(value: string | number | null | undefined): string {
+  if (value == null || value === "") return "Unknown";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+function formatUpdatedAt(value: number): string {
+  if (!value) return "Unknown";
+  return new Date(value).toLocaleString();
+}
+
+function formatBool(value: boolean | null | undefined): string {
+  if (value == null) return "Unknown";
+  return value ? "Available" : "Unavailable";
+}
+
+function StatCard({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return (
+    <div className="health-stat-card">
+      <span>{label}</span>
+      <strong>{value}</strong>
+      {detail && <small>{detail}</small>}
+    </div>
+  );
+}
+
+function HealthDetail({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function ErrorItem({ error }: { error: HealthError }) {
+  return (
+    <li className="health-error">
+      <div>
+        <strong>{error.level || "Unknown"}</strong>
+        <span>{formatTimestamp(error.timestamp)}</span>
+      </div>
+      <p>{error.message || "Unavailable"}</p>
+    </li>
+  );
+}
+
+function HealthModal({ baseUrl, onClose }: Props) {
+  const statusQuery = useStatus(baseUrl, 5000, true);
+  const status = statusQuery.data as Status | undefined;
+  const health = status?.health;
+  const recentErrors = health?.recent_errors ?? [];
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal health-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div className="modal-title-group">
+            <h3>Camera Health</h3>
+            <span>Updated {formatUpdatedAt(statusQuery.dataUpdatedAt)}</span>
+          </div>
+          <button onClick={onClose}>&#x2715;</button>
+        </div>
+        <div className="health-body">
+          {statusQuery.isError ? (
+            <div className="health-empty health-error-state">Failed to load camera health</div>
+          ) : (
+            <>
+              <div className="health-stat-grid">
+                <StatCard
+                  label="Memory"
+                  value={formatPercent(health?.memory_percent)}
+                  detail={`${formatMb(health?.process_memory_mb)} process`}
+                />
+                <StatCard label="CPU" value={formatPercent(health?.cpu_percent)} />
+                <StatCard label="Temp" value={formatTemp(health?.cpu_temp_c)} />
+                <StatCard
+                  label="Disk Avail"
+                  value={formatGb(health?.disk_free_gb)}
+                  detail={`${formatGb(health?.disk_total_gb)} total`}
+                />
+              </div>
+
+              <div className="health-sections">
+                <section className="health-section">
+                  <div className="health-section-header">
+                    <h4>Camera</h4>
+                    <span className="health-mode">{status?.mode ?? "Unknown"}</span>
+                  </div>
+                  <div className="health-detail-grid">
+                    <HealthDetail label="Mode" value={status?.mode ?? "Unknown"} />
+                    <HealthDetail
+                      label="Viewers"
+                      value={status?.viewer_count == null ? "Unknown" : String(status.viewer_count)}
+                    />
+                    <HealthDetail label="Audio" value={formatBool(health?.audio_available)} />
+                    <HealthDetail label="Uptime" value={formatUptime(health?.backend_uptime_seconds)} />
+                    <HealthDetail
+                      label="Last Recording"
+                      value={formatTimestamp(health?.last_recording_time)}
+                    />
+                  </div>
+                </section>
+
+                <section className="health-section">
+                  <div className="health-section-header">
+                    <h4>Recent Errors</h4>
+                  </div>
+                  {recentErrors.length > 0 ? (
+                    <ul className="health-error-list">
+                      {recentErrors.map((error, index) => (
+                        <ErrorItem key={`${error.timestamp}-${error.level}-${index}`} error={error} />
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="health-empty">No recent warnings or errors</div>
+                  )}
+                </section>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default HealthModal;

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
+import HealthModal from "./components/HealthModal";
 import { detectionFrameUrl, recordingVideoUrl } from "./api/mediaUrls";
 import { useCameraRegistry } from "./hooks/useCameraRegistry";
 import { useRecordingDetections } from "./hooks/useRecordingDetections";
@@ -21,6 +22,7 @@ function App() {
   const [previewFrame, setPreviewFrame] = useState<{ frame: DetectionFrame; recordingId: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showHealth, setShowHealth] = useState(false);
   useTheme();
   const [streamTimeout, setStreamTimeout] = useState(() => {
     const stored = localStorage.getItem("stream_timeout");
@@ -103,6 +105,7 @@ function App() {
           </nav>
         )}
         <div className="header-actions">
+          <button className="stats-button" onClick={() => setShowHealth(true)}>Stats</button>
           <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
         </div>
       </header>
@@ -218,6 +221,12 @@ function App() {
               setStreamTimeout(val);
               localStorage.setItem("stream_timeout", String(val));
             }}
+          />
+        )}
+        {showHealth && (
+          <HealthModal
+            baseUrl={baseUrl}
+            onClose={() => setShowHealth(false)}
           />
         )}
       </main>
