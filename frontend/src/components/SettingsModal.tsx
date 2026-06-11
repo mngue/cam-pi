@@ -23,7 +23,7 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
   useEffect(() => {
     if (
       settingsQuery.data &&
-      (loadedSettingsRef.current !== baseUrl || (!settingsDirty && settings === null))
+      (loadedSettingsRef.current !== baseUrl || !settingsDirty)
     ) {
       loadedSettingsRef.current = baseUrl;
       setSettings(settingsQuery.data);
@@ -32,7 +32,7 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
     } else if (settingsQuery.isError) {
       setError("Failed to load settings");
     }
-  }, [baseUrl, settings, settingsDirty, settingsQuery.data, settingsQuery.isError]);
+  }, [baseUrl, settingsDirty, settingsQuery.data, settingsQuery.isError]);
 
   const validationMessage = (payload: unknown) => {
     if (!payload || typeof payload !== "object") return "Validation error";
