@@ -87,13 +87,19 @@ function HealthModal({ baseUrl, onClose }: Props) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal health-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal health-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="health-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <div className="modal-title-group">
-            <h3>Camera Health</h3>
+            <h3 id="health-modal-title">Camera Health</h3>
             <span>Updated {formatUpdatedAt(statusQuery.dataUpdatedAt)}</span>
           </div>
-          <button onClick={onClose}>&#x2715;</button>
+          <button onClick={onClose} aria-label="Close camera health">&#x2715;</button>
         </div>
         <div className="health-body">
           {statusQuery.isError ? (
