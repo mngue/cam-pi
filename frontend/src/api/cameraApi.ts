@@ -52,8 +52,8 @@ export function getRecordings(
 export function deleteRecordings(
   baseUrl: string,
   ids: string[]
-): Promise<{ deleted: number }> {
-  return requestJson<{ deleted: number }>(baseUrl, "/recordings", {
+): Promise<{ deleted: string[] }> {
+  return requestJson<{ deleted: string[] }>(baseUrl, "/recordings", {
     method: "DELETE",
     body: ids,
   });

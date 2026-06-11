@@ -10,7 +10,7 @@ export class ApiError extends Error {
   }
 }
 
-type JsonBody = BodyInit | Record<string, unknown> | unknown[] | null;
+type JsonBody = Record<string, unknown> | unknown[] | string | number | boolean | null;
 
 interface RequestJsonOptions extends Omit<RequestInit, "body"> {
   body?: JsonBody;
@@ -25,6 +25,20 @@ function messageFromPayload(payload: unknown, fallback: string): string {
   }
   if (typeof payload === "string" && payload) return payload;
   return fallback;
+}
+
+async function parseResponsePayload(response: Response): Promise<unknown> {
+  const contentType = response.headers.get("content-type") ?? "";
+  const text = await response.text().catch(() => "");
+
+  if (!text) return "";
+  if (!contentType.includes("application/json")) return text;
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
 }
 
 export function buildUrl(baseUrl: string, path: string): string {
@@ -47,17 +61,11 @@ export async function requestJson<T>(
     if (!requestHeaders.has("Content-Type")) {
       requestHeaders.set("Content-Type", "application/json");
     }
-    requestInit.body =
-      typeof body === "string" || body instanceof FormData || body instanceof Blob
-        ? body
-        : JSON.stringify(body);
+    requestInit.body = typeof body === "string" ? body : JSON.stringify(body);
   }
 
   const response = await fetch(buildUrl(baseUrl, path), requestInit);
-  const contentType = response.headers.get("content-type") ?? "";
-  const payload = contentType.includes("application/json")
-    ? await response.json()
-    : await response.text();
+  const payload = await parseResponsePayload(response);
 
   if (!response.ok) {
     throw new ApiError(
