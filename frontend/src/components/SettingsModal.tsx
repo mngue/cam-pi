@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { ApiError } from "../api/client";
+import { useSettings, useUpdateSettings } from "../hooks/useSettings";
+import type { BackendSettings } from "../types";
 
 interface Props {
   baseUrl?: string;
@@ -7,60 +10,52 @@ interface Props {
   onStreamTimeoutChange: (val: number) => void;
 }
 
-interface BackendSettings {
-  motion_detection_enabled: boolean;
-  motion_threshold: number;
-  motion_min_area: number;
-  recording_duration: number;
-  pre_record_seconds: number;
-  retention_days: number;
-  notifications_enabled: boolean;
-  ntfy_topic: string;
-  notification_cooldown: number;
-  exposure_value: number;
-}
-
 function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutChange }: Props) {
   const [settings, setSettings] = useState<BackendSettings | null>(null);
   const [localStreamTimeout, setLocalStreamTimeout] = useState(streamTimeout);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const settingsQuery = useSettings(baseUrl);
+  const updateSettingsMutation = useUpdateSettings(baseUrl);
+  const saving = updateSettingsMutation.isPending;
 
   useEffect(() => {
-    fetch(`${baseUrl}/settings`)
-      .then((res) => res.json())
-      .then((data: BackendSettings) => setSettings(data))
-      .catch(() => setError("Failed to load settings"));
-  }, [baseUrl]);
+    if (settingsQuery.data) {
+      setSettings(settingsQuery.data);
+      setError(null);
+    } else if (settingsQuery.isError) {
+      setError("Failed to load settings");
+    }
+  }, [settingsQuery.data, settingsQuery.isError]);
+
+  const validationMessage = (payload: unknown) => {
+    if (!payload || typeof payload !== "object") return "Validation error";
+    const data = payload as {
+      errors?: Record<string, string>;
+      detail?: { msg?: string }[];
+    };
+    if (data.errors) {
+      return Object.values(data.errors).join(", ") || "Validation error";
+    }
+    if (Array.isArray(data.detail)) {
+      return data.detail.map((detail) => detail.msg).filter(Boolean).join(", ") || "Validation error";
+    }
+    return "Validation error";
+  };
 
   const handleSave = async () => {
     if (!settings) return;
-    setSaving(true);
     setError(null);
     try {
-      const res = await fetch(`${baseUrl}/settings`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settings),
-      });
-      if (res.status === 422) {
-        const data = await res.json();
-        const messages = data.detail?.map((d: { msg: string }) => d.msg).join(", ") ?? "Validation error";
-        setError(messages);
-        setSaving(false);
-        return;
-      }
-      if (!res.ok) {
-        setError("Failed to save settings");
-        setSaving(false);
-        return;
-      }
+      await updateSettingsMutation.mutateAsync(settings);
       onStreamTimeoutChange(localStreamTimeout);
       onClose();
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 422) {
+        setError(validationMessage(err.payload));
+        return;
+      }
       setError("Failed to save settings");
     }
-    setSaving(false);
   };
 
   const update = <K extends keyof BackendSettings>(key: K, value: BackendSettings[K]) => {

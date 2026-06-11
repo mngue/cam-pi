@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
+import { detectionFrameUrl, recordingVideoUrl } from "./api/mediaUrls";
+import { useCameraRegistry } from "./hooks/useCameraRegistry";
+import { useRecordingDetections } from "./hooks/useRecordingDetections";
 import { useTheme } from "./hooks/useTheme";
-import { Camera, DetectionFrame, DetectionResult, Recording } from "./types";
+import { Camera, DetectionFrame, Recording } from "./types";
 
 // In dev mode the frontend runs on a different port than the backend.
 // Use the same hostname but point directly at the backend port so
@@ -13,10 +16,8 @@ const LOCAL_BASE = import.meta.env.DEV
   : "";
 
 function App() {
-  const [cameras, setCameras] = useState<Camera[]>([]);
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
-  const [detectionResult, setDetectionResult] = useState<DetectionResult | null>(null);
   const [previewFrame, setPreviewFrame] = useState<{ frame: DetectionFrame; recordingId: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -26,25 +27,32 @@ function App() {
     return stored ? parseInt(stored, 10) : 60;
   });
 
+  const cameraRegistryQuery = useCameraRegistry(LOCAL_BASE);
+  const fallbackCamera = useMemo<Camera>(
+    () => ({ id: "local", name: "Camera", url: LOCAL_BASE }),
+    []
+  );
+  const cameras = useMemo(() => {
+    if (cameraRegistryQuery.isError && !cameraRegistryQuery.isLoading) {
+      return [fallbackCamera];
+    }
+    return cameraRegistryQuery.data ?? [];
+  }, [
+    cameraRegistryQuery.data,
+    cameraRegistryQuery.isError,
+    cameraRegistryQuery.isLoading,
+    fallbackCamera,
+  ]);
+
   useEffect(() => {
-    fetch(`${LOCAL_BASE}/cameras`)
-      .then((res) => res.json())
-      .then((data: Camera[]) => {
-        // In dev mode, local cameras have url:"" which resolves to the Vite
-        // port. Rewrite them to point at the backend port directly.
-        const patched = data.map((c) =>
-          c.url === "" ? { ...c, url: LOCAL_BASE } : c
-        );
-        setCameras(patched);
-        if (patched.length > 0) setActiveCamera(patched[0]);
-      })
-      .catch(() => {
-        // Fallback: single local camera (backward compat)
-        const fallback = { id: "local", name: "Camera", url: LOCAL_BASE };
-        setCameras([fallback]);
-        setActiveCamera(fallback);
-      });
-  }, []);
+    if (cameras.length === 0) return;
+    setActiveCamera((current) => {
+      if (current && cameras.some((camera) => camera.id === current.id)) {
+        return current;
+      }
+      return cameras[0];
+    });
+  }, [cameras]);
 
   const handleSelectRecording = (rec: Recording) => {
     setSelectedRecording({ ...rec, camera_id: activeCamera?.id });
@@ -68,17 +76,8 @@ function App() {
   }, [selectedRecording]);
 
   const baseUrl = activeCamera?.url ?? "";
-
-  useEffect(() => {
-    if (!selectedRecording) {
-      setDetectionResult(null);
-      return;
-    }
-    fetch(`${baseUrl}/recordings/${selectedRecording.id}/detections`)
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: DetectionResult | null) => setDetectionResult(data))
-      .catch(() => setDetectionResult(null));
-  }, [selectedRecording, baseUrl]);
+  const detectionsQuery = useRecordingDetections(baseUrl, selectedRecording?.id);
+  const detectionResult = detectionsQuery.data ?? null;
 
   return (
     <div className="app">
@@ -135,7 +134,7 @@ function App() {
                   <h3>{selectedRecording.timestamp}</h3>
                   <a
                     className="modal-download"
-                    href={`${baseUrl}/recordings/${selectedRecording.id}`}
+                    href={recordingVideoUrl(baseUrl, selectedRecording.id)}
                     download
                     title="Download"
                   >⬇</a>
@@ -145,7 +144,7 @@ function App() {
               <div className="modal-body">
                 <video
                   ref={videoRef}
-                  src={`${baseUrl}/recordings/${selectedRecording.id}`}
+                  src={recordingVideoUrl(baseUrl, selectedRecording.id)}
                   controls
                   autoPlay
                   className="modal-video"
@@ -169,7 +168,7 @@ function App() {
                             onClick={() => setPreviewFrame({ frame, recordingId: selectedRecording.id })}
                           >
                             <img
-                              src={`${baseUrl}/recordings/${selectedRecording.id}/frames/${frame.thumbnail}`}
+                              src={detectionFrameUrl(baseUrl, selectedRecording.id, frame.thumbnail)}
                               alt={`Detection at ${frame.timestamp_sec}s`}
                               className="detection-frame-img"
                             />
@@ -204,7 +203,7 @@ function App() {
           <div className="preview-overlay" onClick={() => setPreviewFrame(null)}>
             <img
               className="preview-img"
-              src={`${baseUrl}/recordings/${previewFrame.recordingId}/frames/${previewFrame.frame.thumbnail}`}
+              src={detectionFrameUrl(baseUrl, previewFrame.recordingId, previewFrame.frame.thumbnail)}
               alt={`Detection at ${previewFrame.frame.timestamp_sec}s`}
               onClick={(e) => e.stopPropagation()}
             />

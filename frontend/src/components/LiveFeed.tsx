@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-
-interface Status {
-  mode: string;
-  viewer_count: number;
-  recording_count: number;
-}
+import { stopStream as stopStreamRequest } from "../api/cameraApi";
+import { ApiError } from "../api/client";
+import { snapshotUrl, stopStreamUrl, streamUrl } from "../api/mediaUrls";
+import { useStartRecording, useStatus } from "../hooks/useStatus";
+import type { Status } from "../types";
 
 interface LiveFeedProps {
   active?: boolean;
@@ -14,13 +13,20 @@ interface LiveFeedProps {
 
 function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps) {
   const STREAM_TIMEOUT_MS = (streamTimeout ?? 60) * 1000;
-  const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(true);
   const [streamKey, setStreamKey] = useState(Date.now());
-  const [recordingStarting, setRecordingStarting] = useState(false);
+  const [optimisticRecording, setOptimisticRecording] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const statusQuery = useStatus(baseUrl, 2000, true);
+  const startRecordingMutation = useStartRecording(baseUrl);
+  const refreshStatus = statusQuery.refetch;
+  const baseStatus = statusQuery.data ?? null;
+  const status: Status | null =
+    optimisticRecording && baseStatus
+      ? { ...baseStatus, mode: "recording" }
+      : baseStatus;
+  const error = statusQuery.isError ? "Failed to connect to camera" : null;
 
   const stopStream = useCallback(() => {
     // Blank the src before React unmounts the img — forces the browser to
@@ -29,7 +35,7 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
       imgRef.current.src = "";
     }
     setStreaming(false);
-    fetch(`${baseUrl}/stream/stop`, { method: "POST" }).catch(() => {});
+    stopStreamRequest(baseUrl).catch(() => {});
   }, [baseUrl]);
 
   const clearStreamTimeout = useCallback(() => {
@@ -64,31 +70,20 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
   // Notify backend on page close/navigate and on unmount (camera switch)
   useEffect(() => {
     const handleUnload = () => {
-      navigator.sendBeacon(`${baseUrl}/stream/stop`);
+      navigator.sendBeacon(stopStreamUrl(baseUrl));
     };
     window.addEventListener("beforeunload", handleUnload);
     return () => {
       window.removeEventListener("beforeunload", handleUnload);
-      navigator.sendBeacon(`${baseUrl}/stream/stop`);
+      navigator.sendBeacon(stopStreamUrl(baseUrl));
     };
   }, [baseUrl]);
 
-  const fetchStatus = useCallback(async () => {
-    try {
-      const res = await fetch(`${baseUrl}/status`);
-      const data = await res.json();
-      setStatus(data);
-      setError(null);
-    } catch {
-      setError("Failed to connect to camera");
-    }
-  }, [baseUrl]);
-
   useEffect(() => {
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 2000);
-    return () => clearInterval(interval);
-  }, [fetchStatus]);
+    if (statusQuery.data && statusQuery.data.mode !== "recording") {
+      setOptimisticRecording(false);
+    }
+  }, [statusQuery.data]);
 
   const handleResume = () => {
     setStreamKey(Date.now());
@@ -97,7 +92,7 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
 
   const handleSnapshot = async () => {
     try {
-      const res = await fetch(`${baseUrl}/snapshot`);
+      const res = await fetch(snapshotUrl(baseUrl));
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -111,27 +106,23 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
   };
 
   const handleStartRecording = async () => {
-    setRecordingStarting(true);
     try {
-      const res = await fetch(`${baseUrl}/recordings/start`, { method: "POST" });
-      if (res.status === 409) {
-        setStatus((current) => (current ? { ...current, mode: "recording" } : current));
+      await startRecordingMutation.mutateAsync();
+      setOptimisticRecording(true);
+      await refreshStatus();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setOptimisticRecording(true);
+        await refreshStatus();
         return;
       }
-      if (!res.ok) {
-        throw new Error(`Failed to start recording: ${res.status}`);
-      }
-      setStatus((current) => (current ? { ...current, mode: "recording" } : current));
-      await fetchStatus();
-    } catch (err) {
       console.error("Start recording failed:", err);
-    } finally {
-      setRecordingStarting(false);
     }
   };
 
   const isLive = streaming && active;
   const isRecording = status?.mode === "recording";
+  const recordingStarting = startRecordingMutation.isPending;
 
   return (
     <div className="live-feed">
@@ -154,7 +145,7 @@ function LiveFeed({ active = true, baseUrl = "", streamTimeout }: LiveFeedProps)
           <div className="feed-live" onClick={stopStream}>
             <img
               ref={imgRef}
-              src={`${baseUrl}/stream?t=${streamKey}`}
+              src={streamUrl(baseUrl, streamKey)}
               alt="Live camera feed"
               className="feed-image"
             />

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { recordingThumbnailUrl } from "../api/mediaUrls";
+import { flattenRecordings, useDeleteRecordings, useRecordings } from "../hooks/useRecordings";
 import { Recording } from "../types";
 import DateRangePicker from "./DateRangePicker";
 
@@ -42,94 +44,55 @@ function toDatetimeLocal(date: Date): string {
 }
 
 function RecordingList({ onSelect, baseUrl = "" }: Props) {
-  const [recordings, setRecordings] = useState<Recording[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
+  const [visibleRecordings, setVisibleRecordings] = useState<Recording[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
   const [subjectFilter, setSubjectFilter] = useState<'all' | 'human' | 'cat'>('all');
   const [draftFrom, setDraftFrom] = useState("");
   const [draftTo, setDraftTo] = useState("");
-  const filterFromRef = useRef("");
-  const filterToRef = useRef("");
-  const subjectFilterRef = useRef<'all' | 'human' | 'cat'>('all');
-  filterFromRef.current = filterFrom;
-  filterToRef.current = filterTo;
-  subjectFilterRef.current = subjectFilter;
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const recordingsRef = useRef<Recording[]>([]);
-  recordingsRef.current = recordings;
-  // Track in-flight fetches so the IntersectionObserver can't kick off a
-  // cascade of paginated requests during the initial load.
-  const fetchInFlightRef = useRef(false);
+  const apiFilters = useMemo(
+    () => ({
+      limit: 20,
+      after: filterFrom ? filterFrom.replace("T", " ") : undefined,
+      before: filterTo ? filterTo.replace("T", " ") : undefined,
+      subject: subjectFilter === "all" ? undefined : subjectFilter,
+    }),
+    [filterFrom, filterTo, subjectFilter]
+  );
+  const recordingsQuery = useRecordings(baseUrl, apiFilters);
+  const deleteMutation = useDeleteRecordings(baseUrl, apiFilters);
+  const {
+    data: recordingsData,
+    fetchNextPage,
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    isLoading,
+  } = recordingsQuery;
+  const fetchedRecordings = useMemo(
+    () => flattenRecordings(recordingsData?.pages),
+    [recordingsData?.pages]
+  );
+  const recordings = recordingsData ? fetchedRecordings : visibleRecordings;
+  const loading = recordings.length === 0 && isLoading;
+  const loadingMore = isFetchingNextPage;
+  const hasMore = hasNextPage;
+  const refreshing =
+    recordings.length > 0 &&
+    isFetching &&
+    !isLoading &&
+    !isFetchingNextPage;
+  const deleting = deleteMutation.isPending;
 
-  const fetchRecordings = useCallback(async (mode: "initial" | "more" | "poll" = "initial", before?: string) => {
-    if (fetchInFlightRef.current && mode !== "poll") return;
-    fetchInFlightRef.current = true;
-    if (mode === "more") setLoadingMore(true);
-    else if (mode === "initial") setRefreshing(true);
-
-    try {
-      const params = new URLSearchParams({ limit: "20" });
-      const fromVal = filterFromRef.current;
-      const toVal = filterToRef.current;
-      const subjectVal = subjectFilterRef.current;
-      if (before) {
-        params.set("before", before);
-      } else if (toVal) {
-        params.set("before", toVal.replace("T", " "));
-      }
-      if (fromVal) params.set("after", fromVal.replace("T", " "));
-      if (subjectVal !== "all") params.set("subject", subjectVal);
-
-      const res = await fetch(`${baseUrl}/recordings?${params}`);
-      const data = await res.json();
-      const items: Recording[] = data.recordings;
-      const more: boolean = data.has_more;
-
-      if (mode === "more") {
-        setRecordings((prev) => [...prev, ...items]);
-        setHasMore(more);
-      } else if (mode === "poll") {
-        setRecordings((prev) => {
-          if (prev.length === 0) return items;
-          const fresh = new Map(items.map((r) => [r.id, r]));
-          // Replace existing rows with fresh copies so newly-analyzed
-          // has_cat / has_human flips show up without a hard reload.
-          const updated = prev.map((r) => fresh.get(r.id) ?? r);
-          const existingIds = new Set(prev.map((r) => r.id));
-          const newItems = items.filter((r) => !existingIds.has(r.id));
-          return [...newItems, ...updated];
-        });
-      } else {
-        setRecordings(items);
-        setHasMore(more);
-      }
-    } catch (err) {
-      console.error("Failed to fetch recordings:", err);
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
-      setRefreshing(false);
-      fetchInFlightRef.current = false;
+  useEffect(() => {
+    if (recordingsData) {
+      setVisibleRecordings(fetchedRecordings);
     }
-  }, [baseUrl]);
-
-  useEffect(() => {
-    fetchRecordings("initial");
-    const interval = setInterval(() => fetchRecordings("poll"), 30000);
-    return () => clearInterval(interval);
-  }, [fetchRecordings]);
-
-  useEffect(() => {
-    fetchRecordings("initial");
-  }, [subjectFilter, fetchRecordings]);
+  }, [fetchedRecordings, recordingsData]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -140,11 +103,9 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         if (
           entries[0].isIntersecting &&
           hasMore &&
-          !loadingMore &&
-          !fetchInFlightRef.current
+          !loadingMore
         ) {
-          const lastRec = recordingsRef.current[recordingsRef.current.length - 1];
-          if (lastRec) fetchRecordings("more", lastRec.timestamp);
+          fetchNextPage();
         }
       },
       { threshold: 0.1 }
@@ -152,7 +113,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, loadingMore, fetchRecordings]);
+  }, [fetchNextPage, hasMore, loadingMore]);
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -183,32 +144,19 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
   const deleteSelected = async () => {
     if (selected.size === 0) return;
-    setDeleting(true);
     try {
-      await fetch(`${baseUrl}/recordings`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(Array.from(selected)),
-      });
+      await deleteMutation.mutateAsync(Array.from(selected));
       setSelected(new Set());
       setEditing(false);
-      await fetchRecordings("initial");
     } catch (err) {
       console.error("Failed to delete recordings:", err);
-    } finally {
-      setDeleting(false);
     }
   };
 
   const applyFilter = useCallback((from: string, to: string) => {
-    filterFromRef.current = from;
-    filterToRef.current = to;
     setFilterFrom(from);
     setFilterTo(to);
-    // Don't clear `recordings` or flip the full-screen loader; keep the old
-    // list visible until the refetch completes to avoid flicker.
-    setTimeout(() => fetchRecordings("initial"), 0);
-  }, [fetchRecordings]);
+  }, []);
 
   const applyPreset = (from: string, to: string) => {
     applyFilter(from, to);
@@ -380,7 +328,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               {rec.has_thumbnail ? (
                 <img
                   className="recording-thumbnail"
-                  src={`${baseUrl}/recordings/${rec.id}/thumbnail`}
+                  src={recordingThumbnailUrl(baseUrl, rec.id)}
                   alt=""
                 />
               ) : (
