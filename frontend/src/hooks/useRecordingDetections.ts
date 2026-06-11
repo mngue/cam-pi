@@ -7,7 +7,10 @@ export function useRecordingDetections(baseUrl: string, recordingId?: string) {
     queryKey: recordingId
       ? queryKeys.detections(baseUrl, recordingId)
       : ["detections", baseUrl, "none"],
-    queryFn: () => getRecordingDetections(baseUrl, recordingId!),
+    queryFn: () => {
+      if (!recordingId) return null;
+      return getRecordingDetections(baseUrl, recordingId);
+    },
     enabled: !!recordingId,
   });
 }

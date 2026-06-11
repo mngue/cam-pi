@@ -28,11 +28,12 @@ export function flattenRecordings(
 }
 
 export function useDeleteRecordings(baseUrl: string, filters: RecordingFilters) {
+  void filters;
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (ids: string[]) => deleteRecordings(baseUrl, ids),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.recordings(baseUrl, filters) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.recordingsRoot(baseUrl) });
     },
   });
 }
