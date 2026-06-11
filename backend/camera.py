@@ -6,7 +6,7 @@ import signal
 import subprocess
 import threading
 import time
-from typing import Generator
+from typing import Callable, Generator
 import wave
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,10 @@ AUDIO_PREROLL_ADVANCE_SECONDS = 1.0
 AUDIO_SAMPLE_RATE = 48_000
 AUDIO_CHANNELS = 1
 AUDIO_SAMPLE_WIDTH_BYTES = 2
+AUDIO_AVAILABLE_TTL_SECONDS = 30.0
+
+_audio_available_lock = threading.Lock()
+_audio_available_cache: tuple[float, bool] | None = None
 
 
 class PreRollCleanupError(RuntimeError):
@@ -218,8 +222,20 @@ def _alsa_device_exists(device: str) -> bool:
         return False
 
 
+def _cached_audio_available(now: float, probe: Callable[[str], bool]) -> bool:
+    global _audio_available_cache
+    with _audio_available_lock:
+        if _audio_available_cache is not None:
+            checked_at, available = _audio_available_cache
+            if now - checked_at < AUDIO_AVAILABLE_TTL_SECONDS:
+                return available
+        available = probe(AUDIO_DEVICE)
+        _audio_available_cache = (now, available)
+        return available
+
+
 def is_audio_available() -> bool:
-    return _alsa_device_exists(AUDIO_DEVICE)
+    return _cached_audio_available(time.time(), _alsa_device_exists)
 
 
 def _create_recording_output(filepath: str, include_audio: bool = True):
