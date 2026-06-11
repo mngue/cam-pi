@@ -1,0 +1,101 @@
+import { ApiError, requestJson } from "./client";
+import type {
+  BackendSettings,
+  Camera,
+  DetectionResult,
+  RecordingsResponse,
+  Status,
+} from "../types";
+
+export interface RecordingFilters {
+  limit?: number;
+  before?: string;
+  after?: string;
+  subject?: "human" | "cat";
+}
+
+function recordingSearchParams(filters: RecordingFilters = {}): string {
+  const params = new URLSearchParams();
+  if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+  if (filters.before) params.set("before", filters.before);
+  if (filters.after) params.set("after", filters.after);
+  if (filters.subject) params.set("subject", filters.subject);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+export function patchLocalCameraUrls(cameras: Camera[], localBase: string): Camera[] {
+  return cameras.map((camera) =>
+    camera.url === "" ? { ...camera, url: localBase } : camera
+  );
+}
+
+export async function getCameras(localBase: string): Promise<Camera[]> {
+  const cameras = await requestJson<Camera[]>(localBase, "/cameras");
+  return patchLocalCameraUrls(cameras, localBase);
+}
+
+export function getStatus(baseUrl: string): Promise<Status> {
+  return requestJson<Status>(baseUrl, "/status");
+}
+
+export function getRecordings(
+  baseUrl: string,
+  filters: RecordingFilters = {}
+): Promise<RecordingsResponse> {
+  return requestJson<RecordingsResponse>(
+    baseUrl,
+    `/recordings${recordingSearchParams(filters)}`
+  );
+}
+
+export function deleteRecordings(
+  baseUrl: string,
+  ids: string[]
+): Promise<{ deleted: number }> {
+  return requestJson<{ deleted: number }>(baseUrl, "/recordings", {
+    method: "DELETE",
+    body: ids,
+  });
+}
+
+export function startRecording(baseUrl: string): Promise<{ status: string }> {
+  return requestJson<{ status: string }>(baseUrl, "/recordings/start", {
+    method: "POST",
+  });
+}
+
+export async function getRecordingDetections(
+  baseUrl: string,
+  recordingId: string
+): Promise<DetectionResult | null> {
+  try {
+    return await requestJson<DetectionResult>(
+      baseUrl,
+      `/recordings/${encodeURIComponent(recordingId)}/detections`
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export function getSettings(baseUrl: string): Promise<BackendSettings> {
+  return requestJson<BackendSettings>(baseUrl, "/settings");
+}
+
+export function updateSettings(
+  baseUrl: string,
+  settings: Partial<BackendSettings>
+): Promise<BackendSettings> {
+  return requestJson<BackendSettings>(baseUrl, "/settings", {
+    method: "PATCH",
+    body: settings,
+  });
+}
+
+export function stopStream(baseUrl: string): Promise<{ status: string }> {
+  return requestJson<{ status: string }>(baseUrl, "/stream/stop", {
+    method: "POST",
+  });
+}

@@ -4,6 +4,33 @@ export interface Camera {
   url: string;
 }
 
+export interface HealthError {
+  timestamp: string;
+  level: string;
+  logger?: string;
+  message: string;
+}
+
+export interface HealthStatus {
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  process_memory_mb: number | null;
+  cpu_temp_c: number | null;
+  disk_free_gb: number | null;
+  disk_total_gb: number | null;
+  backend_uptime_seconds: number;
+  audio_available: boolean;
+  last_recording_time: string | null;
+  recent_errors: HealthError[];
+}
+
+export interface Status {
+  mode: string;
+  viewer_count: number;
+  recording_count: number;
+  health?: HealthStatus;
+}
+
 export interface Recording {
   id: string;
   filename: string;
@@ -42,4 +69,22 @@ export interface DetectionResult {
   has_cat: boolean;
   analyzed_at: string;
   frames: DetectionFrame[];
+}
+
+export interface RecordingsResponse {
+  recordings: Recording[];
+  has_more: boolean;
+}
+
+export interface BackendSettings {
+  motion_detection_enabled: boolean;
+  motion_threshold: number;
+  motion_min_area: number;
+  recording_duration: number;
+  pre_record_seconds: number;
+  retention_days: number;
+  notifications_enabled: boolean;
+  ntfy_topic: string;
+  notification_cooldown: number;
+  exposure_value: number;
 }
