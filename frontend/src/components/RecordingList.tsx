@@ -47,6 +47,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [visibleRecordings, setVisibleRecordings] = useState<Recording[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState(false);
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [deleteRefreshing, setDeleteRefreshing] = useState(false);
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
@@ -72,12 +74,17 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     isFetching,
     isFetchingNextPage,
     isLoading,
+    refetch: refreshRecordings,
   } = recordingsQuery;
   const fetchedRecordings = useMemo(
     () => flattenRecordings(recordingsData?.pages),
     [recordingsData?.pages]
   );
-  const recordings = recordingsData ? fetchedRecordings : visibleRecordings;
+  const baseRecordings = recordingsData ? fetchedRecordings : visibleRecordings;
+  const recordings = useMemo(
+    () => baseRecordings.filter((recording) => !deletingIds.has(recording.id)),
+    [baseRecordings, deletingIds]
+  );
   const loading = recordings.length === 0 && isLoading;
   const loadingMore = isFetchingNextPage;
   const hasMore = hasNextPage;
@@ -86,7 +93,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     isFetching &&
     !isLoading &&
     !isFetchingNextPage;
-  const deleting = deleteMutation.isPending;
+  const deleting = deleteMutation.isPending || deleteRefreshing;
 
   useEffect(() => {
     if (recordingsData) {
@@ -144,12 +151,19 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
   const deleteSelected = async () => {
     if (selected.size === 0) return;
+    const ids = Array.from(selected);
+    setDeletingIds(new Set(ids));
     try {
-      await deleteMutation.mutateAsync(Array.from(selected));
+      await deleteMutation.mutateAsync(ids);
+      setDeleteRefreshing(true);
+      await refreshRecordings();
       setSelected(new Set());
       setEditing(false);
     } catch (err) {
       console.error("Failed to delete recordings:", err);
+    } finally {
+      setDeleteRefreshing(false);
+      setDeletingIds(new Set());
     }
   };
 

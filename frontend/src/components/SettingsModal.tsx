@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
 import type { BackendSettings } from "../types";
@@ -12,20 +12,27 @@ interface Props {
 
 function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutChange }: Props) {
   const [settings, setSettings] = useState<BackendSettings | null>(null);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [localStreamTimeout, setLocalStreamTimeout] = useState(streamTimeout);
   const [error, setError] = useState<string | null>(null);
+  const loadedSettingsRef = useRef<string | null>(null);
   const settingsQuery = useSettings(baseUrl);
   const updateSettingsMutation = useUpdateSettings(baseUrl);
   const saving = updateSettingsMutation.isPending;
 
   useEffect(() => {
-    if (settingsQuery.data) {
+    if (
+      settingsQuery.data &&
+      (loadedSettingsRef.current !== baseUrl || (!settingsDirty && settings === null))
+    ) {
+      loadedSettingsRef.current = baseUrl;
       setSettings(settingsQuery.data);
+      setSettingsDirty(false);
       setError(null);
     } else if (settingsQuery.isError) {
       setError("Failed to load settings");
     }
-  }, [settingsQuery.data, settingsQuery.isError]);
+  }, [baseUrl, settings, settingsDirty, settingsQuery.data, settingsQuery.isError]);
 
   const validationMessage = (payload: unknown) => {
     if (!payload || typeof payload !== "object") return "Validation error";
@@ -47,6 +54,7 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
     setError(null);
     try {
       await updateSettingsMutation.mutateAsync(settings);
+      setSettingsDirty(false);
       onStreamTimeoutChange(localStreamTimeout);
       onClose();
     } catch (err) {
@@ -59,6 +67,7 @@ function SettingsModal({ baseUrl = "", onClose, streamTimeout, onStreamTimeoutCh
   };
 
   const update = <K extends keyof BackendSettings>(key: K, value: BackendSettings[K]) => {
+    setSettingsDirty(true);
     setSettings((prev) => (prev ? { ...prev, [key]: value } : prev));
   };
 
