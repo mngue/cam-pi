@@ -1,5 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
+import { getResourceSummary } from "../api/cameraApi";
+import { queryKeys } from "../api/queryKeys";
 import { useStatus } from "../hooks/useStatus";
-import type { HealthError, Status } from "../types";
+import type { HealthError, ResourceWindowSummary, Status } from "../types";
 
 interface Props {
   baseUrl: string;
@@ -61,6 +64,13 @@ function formatBool(value: boolean | null | undefined): string {
   return value ? "Available" : "Unavailable";
 }
 
+function formatModeCounts(value: Record<string, number> | undefined): string {
+  if (!value) return "Unknown";
+  const entries = Object.entries(value);
+  if (entries.length === 0) return "Unknown";
+  return entries.map(([mode, count]) => `${mode} ${count}`).join(", ");
+}
+
 function StatCard({
   label,
   value,
@@ -100,11 +110,62 @@ function ErrorItem({ error }: { error: HealthError }) {
   );
 }
 
+function ResourceBaseline({ window }: { window: ResourceWindowSummary | undefined }) {
+  if (!window) {
+    return (
+      <div className="health-empty">
+        No resource samples have been collected yet
+      </div>
+    );
+  }
+
+  return (
+    <div className="health-detail-grid">
+      <HealthDetail
+        label="Samples"
+        value={`${window.sample_count} over ${window.label}`}
+      />
+      <HealthDetail
+        label="CPU Avg / Peak"
+        value={`${formatPercent(window.cpu_percent.avg)} / ${formatPercent(window.cpu_percent.max)}`}
+      />
+      <HealthDetail
+        label="Memory Avg / Peak"
+        value={`${formatPercent(window.memory_percent.avg)} / ${formatPercent(window.memory_percent.max)}`}
+      />
+      <HealthDetail
+        label="Temp Avg / Peak"
+        value={`${formatTemp(window.cpu_temp_c.avg)} / ${formatTemp(window.cpu_temp_c.max)}`}
+      />
+      <HealthDetail
+        label="Process Avg / Peak"
+        value={`${formatMb(window.process_memory_mb.avg)} / ${formatMb(window.process_memory_mb.max)}`}
+      />
+      <HealthDetail
+        label="Disk Latest / Min"
+        value={`${formatGb(window.disk_free_gb.latest)} / ${formatGb(window.disk_free_gb.min)}`}
+      />
+      <HealthDetail
+        label="Load Avg / Peak"
+        value={`${window.load_1m.avg?.toFixed(2) ?? "Unknown"} / ${window.load_1m.max?.toFixed(2) ?? "Unknown"}`}
+      />
+      <HealthDetail label="Modes" value={formatModeCounts(window.mode_counts)} />
+    </div>
+  );
+}
+
 function HealthModal({ baseUrl, onClose }: Props) {
   const statusQuery = useStatus(baseUrl, 5000, true);
+  const resourceSummaryQuery = useQuery({
+    queryKey: queryKeys.resourceSummary(baseUrl, 24),
+    queryFn: () => getResourceSummary(baseUrl, 24),
+    refetchInterval: 60000,
+  });
   const status = statusQuery.data as Status | undefined;
   const health = status?.health;
   const recentErrors = health?.recent_errors ?? [];
+  const resourceSummary = resourceSummaryQuery.data;
+  const resourceWindow = resourceSummary?.windows[resourceSummary.windows.length - 1];
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -222,6 +283,31 @@ function HealthModal({ baseUrl, onClose }: Props) {
                     <div className="health-empty">
                       No recent warnings or errors
                     </div>
+                  )}
+                </section>
+
+                <section className="health-section health-section-wide">
+                  <div className="health-section-header">
+                    <h4>Resource Baseline</h4>
+                    <span>
+                      {resourceSummary?.sample_count == null
+                        ? "No samples"
+                        : `${resourceSummary.sample_count} samples`}
+                    </span>
+                  </div>
+                  {resourceSummaryQuery.isError ? (
+                    <div className="health-empty health-error-state">
+                      Failed to load resource baseline
+                    </div>
+                  ) : (
+                    <>
+                      <ResourceBaseline window={resourceWindow} />
+                      {resourceSummary?.assistant_digest && (
+                        <pre className="resource-digest">
+                          {resourceSummary.assistant_digest}
+                        </pre>
+                      )}
+                    </>
                   )}
                 </section>
               </div>

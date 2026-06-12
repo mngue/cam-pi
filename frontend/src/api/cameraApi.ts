@@ -4,6 +4,7 @@ import type {
   Camera,
   DetectionResult,
   RecordingsResponse,
+  ResourceSummary,
   Status,
 } from "../types";
 
@@ -40,6 +41,13 @@ export async function getCameras(localBase: string): Promise<Camera[]> {
 
 export function getStatus(baseUrl: string): Promise<Status> {
   return requestJson<Status>(baseUrl, "/status");
+}
+
+export function getResourceSummary(
+  baseUrl: string,
+  hours = 24,
+): Promise<ResourceSummary> {
+  return requestJson<ResourceSummary>(baseUrl, `/resources/summary?hours=${hours}`);
 }
 
 export function getRecordings(

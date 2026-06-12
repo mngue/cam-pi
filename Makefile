@@ -74,6 +74,7 @@ dev-backend:
 dev-frontend:
 	cd frontend && $(PNPM) run dev
 
+svc-start: export UV_VENV_CLEAR=1
 svc-start: install-backend-pi install-frontend
 	./scripts/install-service.sh
 

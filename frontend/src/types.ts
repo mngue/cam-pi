@@ -30,6 +30,39 @@ export interface HealthStatus {
   recent_errors: HealthError[];
 }
 
+export interface ResourceMetricSummary {
+  avg: number | null;
+  max: number | null;
+}
+
+export interface ResourceDiskSummary {
+  latest: number | null;
+  min: number | null;
+}
+
+export interface ResourceWindowSummary {
+  label: string;
+  seconds: number;
+  sample_count: number;
+  first_timestamp: string;
+  last_timestamp: string;
+  mode_counts: Record<string, number>;
+  viewer_count: ResourceMetricSummary;
+  cpu_percent: ResourceMetricSummary;
+  load_1m: ResourceMetricSummary;
+  memory_percent: ResourceMetricSummary;
+  process_memory_mb: ResourceMetricSummary;
+  cpu_temp_c: ResourceMetricSummary;
+  disk_free_gb: ResourceDiskSummary;
+}
+
+export interface ResourceSummary {
+  generated_at: string;
+  sample_count: number;
+  windows: ResourceWindowSummary[];
+  assistant_digest: string;
+}
+
 export interface Status {
   mode: string;
   viewer_count: number;

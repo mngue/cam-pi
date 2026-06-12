@@ -3,7 +3,7 @@ import shutil
 import threading
 import time
 import urllib.request
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 
@@ -17,6 +17,21 @@ from motion import MotionDetector
 from settings import get_settings
 
 logger = logging.getLogger(__name__)
+
+
+def _resource_summary_windows(hours: int) -> tuple[tuple[str, int], ...]:
+    windows: list[tuple[str, int]] = []
+    if hours > 1:
+        windows.append(("1h", 3600))
+    if hours % 24 == 0:
+        days = hours // 24
+        label = "24h" if days == 1 else f"{days}d"
+    else:
+        label = f"{hours}h"
+    window = (label, hours * 3600)
+    if window not in windows:
+        windows.append(window)
+    return tuple(windows)
 
 
 class CameraState(Enum):
@@ -46,10 +61,13 @@ class CameraStateMachine:
         self._lock = threading.Lock()
         self._motion_detector = MotionDetector()
         self._monitor_thread: threading.Thread | None = None
+        self._resource_thread: threading.Thread | None = None
         self._recording_thread: threading.Thread | None = None
         self._running = False
         self._last_notification_time = 0.0
         self._started_at = time.time()
+        self._resource_sample_interval = 60.0
+        self._resource_retention_seconds = 7 * 24 * 60 * 60
 
     @property
     def state(self) -> CameraState:
@@ -127,11 +145,15 @@ class CameraStateMachine:
         self._running = True
         self._monitor_thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self._monitor_thread.start()
+        self._resource_thread = threading.Thread(target=self._resource_loop, daemon=True)
+        self._resource_thread.start()
 
     def stop(self):
         self._running = False
         if self._monitor_thread:
             self._monitor_thread.join(timeout=2.0)
+        if self._resource_thread:
+            self._resource_thread.join(timeout=2.0)
 
     def _log_system_stats(self):
         proc = psutil.Process()
@@ -244,6 +266,34 @@ class CameraStateMachine:
             elif current_state == CameraState.RECORDING:
                 # Recording handled by _record(), just wait
                 time.sleep(0.1)
+
+    def _resource_loop(self):
+        while self._running:
+            try:
+                self.record_resource_sample()
+            except Exception:
+                logger.exception("Resource sample failed")
+            time.sleep(self._resource_sample_interval)
+
+    def record_resource_sample(self, now: float | None = None) -> None:
+        import resource_monitor
+
+        current_time = time.time() if now is None else now
+        sampled_at = datetime.fromtimestamp(current_time, UTC).replace(tzinfo=None)
+        timestamp = sampled_at.isoformat(timespec="seconds")
+        cutoff = (
+            sampled_at - timedelta(seconds=self._resource_retention_seconds)
+        ).isoformat(timespec="seconds")
+        health = self.get_health()
+        sample = resource_monitor.build_resource_sample(
+            timestamp=timestamp,
+            mode=self.state.value,
+            viewer_count=self.viewer_count,
+            recording_count=len(self.get_recordings()),
+            health=health,
+        )
+        db.insert_resource_sample(sample)
+        db.prune_resource_samples(cutoff)
 
     def _notify(self, message: str):
         settings = get_settings()
@@ -479,6 +529,19 @@ class CameraStateMachine:
             audio_available=is_audio_available(),
             last_recording_time=last_recording_time,
             recent_errors=health.recent_error_handler.records(),
+        )
+
+    def get_resource_summary(self, hours: int = 24) -> dict:
+        import resource_monitor
+
+        bounded_hours = min(max(hours, 1), 24 * 7)
+        now = datetime.now()
+        since = (now - timedelta(hours=bounded_hours)).isoformat(timespec="seconds")
+        rows = db.list_resource_samples(since=since)
+        return resource_monitor.build_resource_summary(
+            rows,
+            generated_at=now.isoformat(timespec="seconds"),
+            windows=_resource_summary_windows(bounded_hours),
         )
 
     def delete_recordings(self, ids: list[str]) -> list[str]:

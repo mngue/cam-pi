@@ -186,6 +186,12 @@ def get_status():
     }
 
 
+@app.get("/resources/summary")
+def get_resource_summary(hours: int = 24):
+    sm = get_state_machine()
+    return sm.get_resource_summary(hours=hours)
+
+
 @app.get("/cameras")
 def list_cameras():
     cameras = _load_cameras()

@@ -38,6 +38,14 @@ class FakeStateMachine:
             "recent_errors": [],
         }
 
+    def get_resource_summary(self, hours=24):
+        return {
+            "generated_at": "2026-06-12T10:00:00",
+            "sample_count": 12,
+            "windows": [],
+            "assistant_digest": f"Resource baseline for {hours}h.",
+        }
+
 
 def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
     previous_main = sys.modules.pop("main", None)
@@ -79,6 +87,35 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
                 "last_recording_time": "2026-06-10 08:14:00",
                 "recent_errors": [],
             },
+        }
+    finally:
+        sys.modules.pop("main", None)
+        if previous_main is not None:
+            sys.modules["main"] = previous_main
+
+
+def test_resource_summary_endpoint_returns_digest(monkeypatch):
+    previous_main = sys.modules.pop("main", None)
+    fake_camera = types.ModuleType("camera")
+    fake_camera.get_camera = lambda: object()
+
+    fake_state = types.ModuleType("state")
+    fake_state.get_state_machine = lambda: FakeStateMachine()
+
+    monkeypatch.setitem(sys.modules, "camera", fake_camera)
+    monkeypatch.setitem(sys.modules, "state", fake_state)
+    try:
+        main = importlib.import_module("main")
+
+        client = TestClient(main.app)
+        response = client.get("/resources/summary?hours=12")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "generated_at": "2026-06-12T10:00:00",
+            "sample_count": 12,
+            "windows": [],
+            "assistant_digest": "Resource baseline for 12h.",
         }
     finally:
         sys.modules.pop("main", None)
@@ -178,5 +215,120 @@ def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):
             "last_recording_time": "2026-06-10 08:14:00",
             "recent_errors": [{"message": "low disk"}],
         }
+    finally:
+        sys.modules.pop("state", None)
+
+
+def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
+    fake_motion = types.ModuleType("motion")
+    fake_motion.MotionDetector = lambda: object()
+
+    fake_detection = types.ModuleType("detection")
+    fake_detection.get_detector = lambda: None
+
+    fake_camera = types.ModuleType("camera")
+    fake_camera.get_camera = lambda: object()
+    fake_camera.is_audio_available = lambda: True
+
+    fake_cv2 = types.ModuleType("cv2")
+    fake_psutil = types.ModuleType("psutil")
+
+    inserted = []
+    pruned = []
+
+    fake_db = types.ModuleType("db")
+    fake_db.init_db = lambda path: None
+    fake_db.list_recordings = lambda limit=0, **kwargs: [{"timestamp": "2026-06-10 08:14:00"}]
+    fake_db.insert_resource_sample = inserted.append
+    fake_db.prune_resource_samples = pruned.append
+
+    fake_health = types.ModuleType("health")
+    fake_health.recent_error_handler = types.SimpleNamespace(records=lambda: [])
+    fake_health.build_health_snapshot = lambda **kwargs: {
+        "cpu_percent": 12.5,
+        "memory_percent": 44.0,
+        "process_memory_mb": 333.0,
+        "cpu_temp_c": 52.0,
+        "disk_free_gb": 41.5,
+    }
+
+    fake_resource_monitor = types.ModuleType("resource_monitor")
+
+    def build_resource_sample(**kwargs):
+        return {
+            "timestamp": kwargs["timestamp"],
+            "mode": kwargs["mode"],
+            "viewer_count": kwargs["viewer_count"],
+            "recording_count": kwargs["recording_count"],
+            "cpu_percent": kwargs["health"]["cpu_percent"],
+            "load_1m": 0.1,
+            "load_5m": 0.08,
+            "load_15m": 0.05,
+            "memory_percent": kwargs["health"]["memory_percent"],
+            "process_memory_mb": kwargs["health"]["process_memory_mb"],
+            "cpu_temp_c": kwargs["health"]["cpu_temp_c"],
+            "disk_free_gb": kwargs["health"]["disk_free_gb"],
+        }
+
+    fake_resource_monitor.build_resource_sample = build_resource_sample
+
+    monkeypatch.setitem(sys.modules, "motion", fake_motion)
+    monkeypatch.setitem(sys.modules, "detection", fake_detection)
+    monkeypatch.setitem(sys.modules, "camera", fake_camera)
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
+    monkeypatch.setitem(sys.modules, "db", fake_db)
+    monkeypatch.setitem(sys.modules, "health", fake_health)
+    monkeypatch.setitem(sys.modules, "resource_monitor", fake_resource_monitor)
+    sys.modules.pop("state", None)
+    try:
+        state = importlib.import_module("state")
+        sm = state.CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
+
+        sm.record_resource_sample(now=1_781_258_400.0)
+
+        assert inserted == [
+            {
+                "timestamp": "2026-06-12T10:00:00",
+                "mode": "monitoring",
+                "viewer_count": 0,
+                "recording_count": 1,
+                "cpu_percent": 12.5,
+                "load_1m": 0.1,
+                "load_5m": 0.08,
+                "load_15m": 0.05,
+                "memory_percent": 44.0,
+                "process_memory_mb": 333.0,
+                "cpu_temp_c": 52.0,
+                "disk_free_gb": 41.5,
+            }
+        ]
+        assert pruned == ["2026-06-05T10:00:00"]
+    finally:
+        sys.modules.pop("state", None)
+
+
+def test_resource_summary_windows_match_requested_range(monkeypatch):
+    fake_motion = types.ModuleType("motion")
+    fake_motion.MotionDetector = lambda: object()
+    fake_detection = types.ModuleType("detection")
+    fake_detection.get_detector = lambda: None
+    fake_camera = types.ModuleType("camera")
+    fake_camera.get_camera = lambda: object()
+    fake_cv2 = types.ModuleType("cv2")
+    fake_psutil = types.ModuleType("psutil")
+
+    monkeypatch.setitem(sys.modules, "motion", fake_motion)
+    monkeypatch.setitem(sys.modules, "detection", fake_detection)
+    monkeypatch.setitem(sys.modules, "camera", fake_camera)
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
+    sys.modules.pop("state", None)
+    try:
+        state = importlib.import_module("state")
+
+        assert state._resource_summary_windows(1) == (("1h", 3600),)
+        assert state._resource_summary_windows(24) == (("1h", 3600), ("24h", 86400))
+        assert state._resource_summary_windows(168) == (("1h", 3600), ("7d", 604800))
     finally:
         sys.modules.pop("state", None)

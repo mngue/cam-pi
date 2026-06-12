@@ -1,0 +1,107 @@
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolated_db():
+    import db
+
+    db.close_db()
+    yield
+    db.close_db()
+
+
+def sample(timestamp: str, cpu: float, memory: float, temp: float, disk: float, mode: str = "monitoring") -> dict:
+    return {
+        "timestamp": timestamp,
+        "mode": mode,
+        "viewer_count": 0,
+        "recording_count": 2,
+        "cpu_percent": cpu,
+        "load_1m": cpu / 100,
+        "load_5m": cpu / 120,
+        "load_15m": cpu / 140,
+        "memory_percent": memory,
+        "process_memory_mb": 320.0,
+        "cpu_temp_c": temp,
+        "disk_free_gb": disk,
+    }
+
+
+def test_resource_samples_round_trip_and_prune(tmp_path):
+    import db
+
+    db.init_db(tmp_path / "recordings.db")
+    db.insert_resource_sample(sample("2026-06-12T10:00:00", cpu=5.0, memory=30.0, temp=45.0, disk=40.0))
+    db.insert_resource_sample(sample("2026-06-12T10:01:00", cpu=9.0, memory=31.0, temp=46.0, disk=39.9, mode="recording"))
+
+    rows = db.list_resource_samples(since="2026-06-12T10:00:30")
+
+    assert rows == [
+        {
+            "timestamp": "2026-06-12T10:01:00",
+            "mode": "recording",
+            "viewer_count": 0,
+            "recording_count": 2,
+            "cpu_percent": 9.0,
+            "load_1m": 0.09,
+            "load_5m": 0.075,
+            "load_15m": 0.06428571428571428,
+            "memory_percent": 31.0,
+            "process_memory_mb": 320.0,
+            "cpu_temp_c": 46.0,
+            "disk_free_gb": 39.9,
+        }
+    ]
+
+    db.prune_resource_samples(before="2026-06-12T10:01:00")
+
+    assert [row["timestamp"] for row in db.list_resource_samples()] == ["2026-06-12T10:01:00"]
+
+
+def test_build_resource_summary_returns_digestible_windows():
+    import resource_monitor
+
+    rows = [
+        sample("2026-06-12T09:10:00", cpu=4.0, memory=30.0, temp=44.0, disk=40.0),
+        sample("2026-06-12T09:30:00", cpu=10.0, memory=32.0, temp=46.0, disk=39.8, mode="streaming"),
+        sample("2026-06-12T09:50:00", cpu=16.0, memory=34.0, temp=50.0, disk=39.6, mode="recording"),
+    ]
+
+    summary = resource_monitor.build_resource_summary(
+        rows,
+        generated_at="2026-06-12T10:00:00",
+        windows=(("1h", 3600),),
+    )
+
+    assert summary["generated_at"] == "2026-06-12T10:00:00"
+    assert summary["sample_count"] == 3
+    assert summary["windows"] == [
+        {
+            "label": "1h",
+            "seconds": 3600,
+            "sample_count": 3,
+            "first_timestamp": "2026-06-12T09:10:00",
+            "last_timestamp": "2026-06-12T09:50:00",
+            "mode_counts": {"monitoring": 1, "streaming": 1, "recording": 1},
+            "viewer_count": {"avg": 0.0, "max": 0},
+            "cpu_percent": {"avg": 10.0, "max": 16.0},
+            "load_1m": {"avg": 0.1, "max": 0.16},
+            "memory_percent": {"avg": 32.0, "max": 34.0},
+            "process_memory_mb": {"avg": 320.0, "max": 320.0},
+            "cpu_temp_c": {"avg": 46.7, "max": 50.0},
+            "disk_free_gb": {"latest": 39.6, "min": 39.6},
+        }
+    ]
+    assert "Resource baseline for 1h" in summary["assistant_digest"]
+    assert "CPU avg 10.0%, peak 16.0%" in summary["assistant_digest"]
+    assert "Modes: monitoring 1, recording 1, streaming 1." in summary["assistant_digest"]
+
+
+def test_build_resource_summary_handles_empty_data():
+    import resource_monitor
+
+    summary = resource_monitor.build_resource_summary([], generated_at="2026-06-12T10:00:00")
+
+    assert summary["sample_count"] == 0
+    assert summary["windows"] == []
+    assert summary["assistant_digest"] == "No resource samples have been collected yet."
