@@ -8,6 +8,8 @@ def test_default_settings_include_five_second_preroll():
 
     assert settings.pre_record_seconds == 5
     assert settings.to_dict()["pre_record_seconds"] == 5
+    assert settings.daily_resource_report_enabled is False
+    assert settings.daily_resource_report_time == "23:55"
 
 
 def test_update_accepts_valid_preroll_value(tmp_path, monkeypatch):
@@ -56,3 +58,39 @@ def test_update_rejects_invalid_preroll_value(tmp_path, monkeypatch):
 
     assert errors == {"pre_record_seconds": "Must be between 0 and 15"}
     assert settings.pre_record_seconds == 5
+
+
+def test_update_accepts_daily_resource_report_settings(tmp_path, monkeypatch):
+    import settings as settings_module
+    from settings import Settings
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setattr(settings_module, "SETTINGS_FILE", settings_file)
+    settings = Settings()
+
+    errors = settings.update(
+        {
+            "daily_resource_report_enabled": True,
+            "daily_resource_report_time": "21:30",
+        }
+    )
+
+    saved = json.loads(settings_file.read_text())
+    assert errors == {}
+    assert settings.daily_resource_report_enabled is True
+    assert settings.daily_resource_report_time == "21:30"
+    assert saved["daily_resource_report_enabled"] is True
+    assert saved["daily_resource_report_time"] == "21:30"
+
+
+def test_update_rejects_invalid_daily_resource_report_time(tmp_path, monkeypatch):
+    import settings as settings_module
+    from settings import Settings
+
+    monkeypatch.setattr(settings_module, "SETTINGS_FILE", tmp_path / "settings.json")
+    settings = Settings()
+
+    errors = settings.update({"daily_resource_report_time": "25:99"})
+
+    assert errors == {"daily_resource_report_time": "Must use HH:MM 24-hour time"}
+    assert settings.daily_resource_report_time == "23:55"

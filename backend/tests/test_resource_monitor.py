@@ -105,3 +105,61 @@ def test_build_resource_summary_handles_empty_data():
     assert summary["sample_count"] == 0
     assert summary["windows"] == []
     assert summary["assistant_digest"] == "No resource samples have been collected yet."
+
+
+def test_build_daily_resource_report_is_digestible():
+    import resource_monitor
+
+    rows = [
+        sample("2026-06-12T00:00:00", cpu=4.0, memory=30.0, temp=44.0, disk=40.0),
+        sample("2026-06-12T12:00:00", cpu=8.0, memory=32.0, temp=48.0, disk=39.5, mode="streaming"),
+        sample("2026-06-12T23:59:00", cpu=12.0, memory=34.0, temp=52.0, disk=39.0, mode="recording"),
+    ]
+
+    report = resource_monitor.build_daily_resource_report(rows, date="2026-06-12")
+
+    assert report["date"] == "2026-06-12"
+    assert report["sample_count"] == 3
+    assert report["expected_samples"] == 1440
+    assert report["coverage_percent"] == 0.2
+    assert report["mode_counts"] == {"monitoring": 1, "recording": 1, "streaming": 1}
+    assert report["cpu_percent"] == {"avg": 8.0, "max": 12.0}
+    assert report["memory_percent"] == {"avg": 32.0, "max": 34.0}
+    assert report["process_memory_mb"] == {"avg": 320.0, "max": 320.0}
+    assert report["cpu_temp_c"] == {"avg": 48.0, "max": 52.0}
+    assert report["disk_free_gb"] == {"start": 40.0, "end": 39.0, "min": 39.0, "delta": -1.0}
+    assert report["warnings"] == ["Low sample coverage: 0.2%"]
+    assert "Daily resource report for 2026-06-12" in report["assistant_digest"]
+    assert "CPU avg 8.0%, peak 12.0%" in report["assistant_digest"]
+
+
+def test_daily_ntfy_digest_stays_short():
+    import resource_monitor
+
+    report = {
+        "date": "2026-06-12",
+        "sample_count": 1440,
+        "expected_samples": 1440,
+        "coverage_percent": 100.0,
+        "mode_counts": {"monitoring": 1400, "recording": 20, "streaming": 20},
+        "cpu_percent": {"avg": 4.2, "max": 18.9},
+        "memory_percent": {"avg": 31.0, "max": 36.4},
+        "cpu_temp_c": {"avg": 46.8, "max": 55.2},
+        "disk_free_gb": {"start": 41.2, "end": 40.8, "min": 40.8, "delta": -0.4},
+        "warnings": [],
+    }
+
+    digest = resource_monitor.build_daily_ntfy_digest(report)
+
+    assert digest == "\n".join(
+        [
+            "Cat Cam daily resource report - 2026-06-12",
+            "CPU 4.2% avg / 18.9% peak",
+            "Mem 31.0% avg / 36.4% peak",
+            "Temp 46.8 C avg / 55.2 C peak",
+            "Disk 41.2 GB -> 40.8 GB (min 40.8 GB)",
+            "Samples 1440/1440 (100.0%)",
+            "Modes: monitoring 1400, recording 20, streaming 20",
+        ]
+    )
+    assert len(digest) < 320

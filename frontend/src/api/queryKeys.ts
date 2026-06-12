@@ -5,6 +5,8 @@ export const queryKeys = {
   status: (baseUrl: string) => ["status", baseUrl] as const,
   resourceSummary: (baseUrl: string, hours: number) =>
     ["resource-summary", baseUrl, hours] as const,
+  dailyResourceReport: (baseUrl: string) =>
+    ["daily-resource-report", baseUrl] as const,
   recordingsRoot: (baseUrl: string) => ["recordings", baseUrl] as const,
   recordings: (baseUrl: string, filters: RecordingFilters = {}) =>
     ["recordings", baseUrl, filters] as const,

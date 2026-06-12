@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getResourceSummary } from "../api/cameraApi";
+import { getDailyResourceReport, getResourceSummary } from "../api/cameraApi";
 import { queryKeys } from "../api/queryKeys";
 import { useStatus } from "../hooks/useStatus";
 import type { HealthError, ResourceWindowSummary, Status } from "../types";
@@ -161,11 +161,17 @@ function HealthModal({ baseUrl, onClose }: Props) {
     queryFn: () => getResourceSummary(baseUrl, 24),
     refetchInterval: 60000,
   });
+  const dailyReportQuery = useQuery({
+    queryKey: queryKeys.dailyResourceReport(baseUrl),
+    queryFn: () => getDailyResourceReport(baseUrl),
+    refetchInterval: 60000,
+  });
   const status = statusQuery.data as Status | undefined;
   const health = status?.health;
   const recentErrors = health?.recent_errors ?? [];
   const resourceSummary = resourceSummaryQuery.data;
   const resourceWindow = resourceSummary?.windows[resourceSummary.windows.length - 1];
+  const dailyReport = dailyReportQuery.data;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -308,6 +314,30 @@ function HealthModal({ baseUrl, onClose }: Props) {
                         </pre>
                       )}
                     </>
+                  )}
+                </section>
+
+                <section className="health-section health-section-wide">
+                  <div className="health-section-header">
+                    <h4>Daily Report</h4>
+                    <span>
+                      {dailyReport
+                        ? `${dailyReport.sample_count}/${dailyReport.expected_samples} samples`
+                        : "No report"}
+                    </span>
+                  </div>
+                  {dailyReportQuery.isError ? (
+                    <div className="health-empty health-error-state">
+                      Failed to load daily report
+                    </div>
+                  ) : dailyReport ? (
+                    <pre className="resource-digest">
+                      {dailyReport.assistant_digest}
+                    </pre>
+                  ) : (
+                    <div className="health-empty">
+                      No daily report samples have been collected yet
+                    </div>
                   )}
                 </section>
               </div>

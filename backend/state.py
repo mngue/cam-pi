@@ -3,7 +3,7 @@ import shutil
 import threading
 import time
 import urllib.request
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 
@@ -65,6 +65,7 @@ class CameraStateMachine:
         self._recording_thread: threading.Thread | None = None
         self._running = False
         self._last_notification_time = 0.0
+        self._last_daily_resource_report_date: str | None = None
         self._started_at = time.time()
         self._resource_sample_interval = 60.0
         self._resource_retention_seconds = 7 * 24 * 60 * 60
@@ -271,6 +272,7 @@ class CameraStateMachine:
         while self._running:
             try:
                 self.record_resource_sample()
+                self.check_daily_resource_report()
             except Exception:
                 logger.exception("Resource sample failed")
             time.sleep(self._resource_sample_interval)
@@ -279,7 +281,7 @@ class CameraStateMachine:
         import resource_monitor
 
         current_time = time.time() if now is None else now
-        sampled_at = datetime.fromtimestamp(current_time, UTC).replace(tzinfo=None)
+        sampled_at = datetime.fromtimestamp(current_time)
         timestamp = sampled_at.isoformat(timespec="seconds")
         cutoff = (
             sampled_at - timedelta(seconds=self._resource_retention_seconds)
@@ -295,21 +297,22 @@ class CameraStateMachine:
         db.insert_resource_sample(sample)
         db.prune_resource_samples(cutoff)
 
-    def _notify(self, message: str):
+    def _notify(self, message: str, title: str = "Cat Cam", ignore_cooldown: bool = False):
         settings = get_settings()
         if not settings.notifications_enabled or not settings.ntfy_topic:
             return
         now = time.time()
-        if now - self._last_notification_time < settings.notification_cooldown:
+        if not ignore_cooldown and now - self._last_notification_time < settings.notification_cooldown:
             logger.debug("Notification suppressed (cooldown): %s", message)
             return
-        self._last_notification_time = now
+        if not ignore_cooldown:
+            self._last_notification_time = now
         try:
             logger.debug("Sending notification: %s", message)
             req = urllib.request.Request(
                 f"https://ntfy.sh/{settings.ntfy_topic}",
                 data=message.encode(),
-                headers={"Title": "Cat Cam"},
+                headers={"Title": title},
             )
             urllib.request.urlopen(req, timeout=5)
         except Exception as e:
@@ -543,6 +546,46 @@ class CameraStateMachine:
             generated_at=now.isoformat(timespec="seconds"),
             windows=_resource_summary_windows(bounded_hours),
         )
+
+    def get_daily_resource_report(self, date: str | None = None) -> dict:
+        import resource_monitor
+
+        report_date = date or datetime.now().date().isoformat()
+        start = f"{report_date}T00:00:00"
+        end = f"{report_date}T23:59:59"
+        rows = [
+            row
+            for row in db.list_resource_samples(since=start)
+            if row["timestamp"] <= end
+        ]
+        return resource_monitor.build_daily_resource_report(rows, date=report_date)
+
+    def check_daily_resource_report(self, now: datetime | None = None) -> None:
+        settings = get_settings()
+        if (
+            not settings.notifications_enabled
+            or not settings.ntfy_topic
+            or not settings.daily_resource_report_enabled
+        ):
+            return
+
+        current = now or datetime.now()
+        report_date = current.date().isoformat()
+        if self._last_daily_resource_report_date == report_date:
+            return
+        configured_hour, configured_minute = (
+            int(part) for part in settings.daily_resource_report_time.split(":", 1)
+        )
+        if (current.hour, current.minute) < (configured_hour, configured_minute):
+            return
+
+        report = self.get_daily_resource_report(date=report_date)
+        self._notify(
+            report["ntfy_digest"],
+            title="Cat Cam Daily Report",
+            ignore_cooldown=True,
+        )
+        self._last_daily_resource_report_date = report_date
 
     def delete_recordings(self, ids: list[str]) -> list[str]:
         """Delete recording subdirectories by ID and remove their DB rows."""

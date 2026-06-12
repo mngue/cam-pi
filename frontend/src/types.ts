@@ -63,6 +63,31 @@ export interface ResourceSummary {
   assistant_digest: string;
 }
 
+export interface DailyResourceReport {
+  date: string;
+  sample_count: number;
+  expected_samples: number;
+  coverage_percent: number;
+  first_timestamp?: string | null;
+  last_timestamp?: string | null;
+  mode_counts: Record<string, number>;
+  viewer_count: ResourceMetricSummary;
+  cpu_percent: ResourceMetricSummary;
+  load_1m: ResourceMetricSummary;
+  memory_percent: ResourceMetricSummary;
+  process_memory_mb: ResourceMetricSummary;
+  cpu_temp_c: ResourceMetricSummary;
+  disk_free_gb: {
+    start: number | null;
+    end: number | null;
+    min: number | null;
+    delta: number | null;
+  };
+  warnings: string[];
+  ntfy_digest: string;
+  assistant_digest: string;
+}
+
 export interface Status {
   mode: string;
   viewer_count: number;
@@ -126,5 +151,7 @@ export interface BackendSettings {
   notifications_enabled: boolean;
   ntfy_topic: string;
   notification_cooldown: number;
+  daily_resource_report_enabled: boolean;
+  daily_resource_report_time: string;
   exposure_value: number;
 }

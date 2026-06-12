@@ -2,6 +2,7 @@ import { ApiError, requestJson } from "./client";
 import type {
   BackendSettings,
   Camera,
+  DailyResourceReport,
   DetectionResult,
   RecordingsResponse,
   ResourceSummary,
@@ -48,6 +49,14 @@ export function getResourceSummary(
   hours = 24,
 ): Promise<ResourceSummary> {
   return requestJson<ResourceSummary>(baseUrl, `/resources/summary?hours=${hours}`);
+}
+
+export function getDailyResourceReport(
+  baseUrl: string,
+  date?: string,
+): Promise<DailyResourceReport> {
+  const query = date ? `?date=${encodeURIComponent(date)}` : "";
+  return requestJson<DailyResourceReport>(baseUrl, `/resources/daily-report${query}`);
 }
 
 export function getRecordings(

@@ -259,6 +259,26 @@ function SettingsModal({
                     }
                   />
                 </div>
+                <label className="settings-toggle">
+                  <span>Daily resource report</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.daily_resource_report_enabled}
+                    onChange={(e) =>
+                      update("daily_resource_report_enabled", e.target.checked)
+                    }
+                  />
+                </label>
+                <div className="settings-input">
+                  <span>Daily report time</span>
+                  <input
+                    type="time"
+                    value={settings.daily_resource_report_time}
+                    onChange={(e) =>
+                      update("daily_resource_report_time", e.target.value)
+                    }
+                  />
+                </div>
               </div>
 
               {/* Streaming */}

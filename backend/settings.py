@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -31,6 +32,8 @@ class Settings:
     notifications_enabled: bool = True
     ntfy_topic: str = ""
     notification_cooldown: int = 300
+    daily_resource_report_enabled: bool = False
+    daily_resource_report_time: str = "23:55"
     detection_confidence: float = 0.5
     exposure_value: float = -1.5
 
@@ -61,6 +64,10 @@ class Settings:
                     continue
                 if not (min_val <= numeric <= max_val):
                     errors[key] = f"Must be between {min_val} and {max_val}"
+                    continue
+            if key == "daily_resource_report_time":
+                if not isinstance(value, str) or not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", value):
+                    errors[key] = "Must use HH:MM 24-hour time"
                     continue
 
         if not errors:

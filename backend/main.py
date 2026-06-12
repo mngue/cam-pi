@@ -192,6 +192,12 @@ def get_resource_summary(hours: int = 24):
     return sm.get_resource_summary(hours=hours)
 
 
+@app.get("/resources/daily-report")
+def get_daily_resource_report(date: str | None = None):
+    sm = get_state_machine()
+    return sm.get_daily_resource_report(date=date)
+
+
 @app.get("/cameras")
 def list_cameras():
     cameras = _load_cameras()
