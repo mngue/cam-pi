@@ -21,7 +21,13 @@ class FakeStateMachine:
     def get_health(self):
         return {
             "cpu_percent": 18.2,
+            "cpu_count": 4,
+            "cpu_physical_count": 4,
+            "cpu_freq_mhz": 1500.0,
+            "cpu_model": "Cortex-A76",
+            "pi_model": "Raspberry Pi 5 Model B Rev 1.0",
             "memory_percent": 41.0,
+            "memory_total_gb": 8.0,
             "process_memory_mb": 326.0,
             "cpu_temp_c": None,
             "disk_free_gb": 42.0,
@@ -57,7 +63,13 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
             "recording_count": 2,
             "health": {
                 "cpu_percent": 18.2,
+                "cpu_count": 4,
+                "cpu_physical_count": 4,
+                "cpu_freq_mhz": 1500.0,
+                "cpu_model": "Cortex-A76",
+                "pi_model": "Raspberry Pi 5 Model B Rev 1.0",
                 "memory_percent": 41.0,
+                "memory_total_gb": 8.0,
                 "process_memory_mb": 326.0,
                 "cpu_temp_c": None,
                 "disk_free_gb": 42.0,

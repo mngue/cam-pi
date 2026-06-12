@@ -14,7 +14,13 @@ def test_build_health_snapshot_formats_values(monkeypatch, tmp_path):
     import health
 
     monkeypatch.setattr(health.psutil, "cpu_percent", lambda interval=None: 18.234)
-    monkeypatch.setattr(health.psutil, "virtual_memory", lambda: types.SimpleNamespace(percent=41.02))
+    monkeypatch.setattr(
+        health.psutil,
+        "virtual_memory",
+        lambda: types.SimpleNamespace(percent=41.02, total=8 * 1_073_741_824),
+    )
+    monkeypatch.setattr(health.psutil, "cpu_count", lambda logical=True: 4 if logical else 2)
+    monkeypatch.setattr(health.psutil, "cpu_freq", lambda: types.SimpleNamespace(current=1500.0))
     monkeypatch.setattr(health.psutil, "Process", lambda: FakeProcess())
     monkeypatch.setattr(
         health.psutil,
@@ -30,6 +36,12 @@ def test_build_health_snapshot_formats_values(monkeypatch, tmp_path):
             free=42 * 1_073_741_824,
         ),
     )
+    pi_model_path = tmp_path / "model"
+    pi_model_path.write_text("Raspberry Pi 5 Model B Rev 1.0\x00")
+    monkeypatch.setattr(health, "PI_MODEL_PATH", pi_model_path)
+    cpuinfo_path = tmp_path / "cpuinfo"
+    cpuinfo_path.write_text("Hardware\t: BCM2712\nModel name\t: Cortex-A76\n")
+    monkeypatch.setattr(health, "CPUINFO_PATH", cpuinfo_path)
 
     snapshot = health.build_health_snapshot(
         recordings_dir=tmp_path,
@@ -42,7 +54,13 @@ def test_build_health_snapshot_formats_values(monkeypatch, tmp_path):
 
     assert snapshot == {
         "cpu_percent": 18.2,
+        "cpu_count": 4,
+        "cpu_physical_count": 2,
+        "cpu_freq_mhz": 1500.0,
+        "cpu_model": "Cortex-A76",
+        "pi_model": "Raspberry Pi 5 Model B Rev 1.0",
         "memory_percent": 41.0,
+        "memory_total_gb": 8.0,
         "process_memory_mb": 326.0,
         "cpu_temp_c": 58.2,
         "disk_free_gb": 42.0,
@@ -58,7 +76,9 @@ def test_build_health_snapshot_allows_missing_temperature(monkeypatch, tmp_path)
     import health
 
     monkeypatch.setattr(health.psutil, "cpu_percent", lambda interval=None: 0.0)
-    monkeypatch.setattr(health.psutil, "virtual_memory", lambda: types.SimpleNamespace(percent=0.0))
+    monkeypatch.setattr(health.psutil, "virtual_memory", lambda: types.SimpleNamespace(percent=0.0, total=0))
+    monkeypatch.setattr(health.psutil, "cpu_count", lambda logical=True: 0)
+    monkeypatch.setattr(health.psutil, "cpu_freq", lambda: None)
     monkeypatch.setattr(health.psutil, "Process", lambda: FakeProcess(rss=0))
     monkeypatch.setattr(health.psutil, "sensors_temperatures", lambda: {})
     monkeypatch.setattr(
@@ -77,6 +97,9 @@ def test_build_health_snapshot_allows_missing_temperature(monkeypatch, tmp_path)
     )
 
     assert snapshot["cpu_temp_c"] is None
+    assert snapshot["cpu_freq_mhz"] is None
+    assert snapshot["cpu_model"] is None
+    assert snapshot["pi_model"] is None
     assert snapshot["audio_available"] is False
     assert snapshot["last_recording_time"] is None
 
@@ -89,6 +112,8 @@ def test_build_health_snapshot_falls_back_when_system_probes_fail(monkeypatch, t
 
     monkeypatch.setattr(health.psutil, "cpu_percent", fail)
     monkeypatch.setattr(health.psutil, "virtual_memory", fail)
+    monkeypatch.setattr(health.psutil, "cpu_count", fail)
+    monkeypatch.setattr(health.psutil, "cpu_freq", fail)
     monkeypatch.setattr(health.psutil, "Process", fail)
     monkeypatch.setattr(health.psutil, "sensors_temperatures", fail)
     monkeypatch.setattr(health.shutil, "disk_usage", fail)
@@ -105,7 +130,13 @@ def test_build_health_snapshot_falls_back_when_system_probes_fail(monkeypatch, t
 
     assert snapshot == {
         "cpu_percent": None,
+        "cpu_count": None,
+        "cpu_physical_count": None,
+        "cpu_freq_mhz": None,
+        "cpu_model": None,
+        "pi_model": None,
         "memory_percent": None,
+        "memory_total_gb": None,
         "process_memory_mb": None,
         "cpu_temp_c": None,
         "disk_free_gb": None,
@@ -139,7 +170,13 @@ def test_build_health_snapshot_falls_back_when_probe_values_are_unreadable(monke
             raise RuntimeError("total failed")
 
     monkeypatch.setattr(health.psutil, "cpu_percent", lambda interval=None: BrokenValue())
-    monkeypatch.setattr(health.psutil, "virtual_memory", lambda: types.SimpleNamespace(percent=BrokenValue()))
+    monkeypatch.setattr(
+        health.psutil,
+        "virtual_memory",
+        lambda: types.SimpleNamespace(percent=BrokenValue(), total=BrokenValue()),
+    )
+    monkeypatch.setattr(health.psutil, "cpu_count", lambda logical=True: BrokenValue())
+    monkeypatch.setattr(health.psutil, "cpu_freq", lambda: types.SimpleNamespace(current=BrokenValue()))
     monkeypatch.setattr(health.psutil, "Process", lambda: BrokenProcess())
     monkeypatch.setattr(
         health.psutil,
@@ -158,7 +195,13 @@ def test_build_health_snapshot_falls_back_when_probe_values_are_unreadable(monke
     )
 
     assert snapshot["cpu_percent"] is None
+    assert snapshot["cpu_count"] is None
+    assert snapshot["cpu_physical_count"] is None
+    assert snapshot["cpu_freq_mhz"] is None
+    assert snapshot["cpu_model"] is None
+    assert snapshot["pi_model"] is None
     assert snapshot["memory_percent"] is None
+    assert snapshot["memory_total_gb"] is None
     assert snapshot["process_memory_mb"] is None
     assert snapshot["cpu_temp_c"] is None
     assert snapshot["disk_free_gb"] is None

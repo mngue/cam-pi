@@ -18,6 +18,19 @@ function formatMb(value: number | null | undefined): string {
   return value == null ? "Unknown" : `${value.toFixed(1)} MB`;
 }
 
+function formatMhz(value: number | null | undefined): string {
+  return value == null ? "Unknown" : `${value.toFixed(0)} MHz`;
+}
+
+function formatCpuCores(
+  logical: number | null | undefined,
+  physical: number | null | undefined,
+): string {
+  if (logical == null) return "Unknown cores";
+  if (physical == null || physical === logical) return `${logical} cores`;
+  return `${logical} logical / ${physical} physical`;
+}
+
 function formatTemp(value: number | null | undefined): string {
   return value == null ? "Unavailable" : `${value.toFixed(1)} C`;
 }
@@ -122,11 +135,15 @@ function HealthModal({ baseUrl, onClose }: Props) {
                 <StatCard
                   label="Memory"
                   value={formatPercent(health?.memory_percent)}
-                  detail={`${formatMb(health?.process_memory_mb)} process`}
+                  detail={`${formatGb(health?.memory_total_gb)} total`}
                 />
                 <StatCard
                   label="CPU"
                   value={formatPercent(health?.cpu_percent)}
+                  detail={formatCpuCores(
+                    health?.cpu_count,
+                    health?.cpu_physical_count,
+                  )}
                 />
                 <StatCard label="Temp" value={formatTemp(health?.cpu_temp_c)} />
                 <StatCard
@@ -160,6 +177,22 @@ function HealthModal({ baseUrl, onClose }: Props) {
                     <HealthDetail
                       label="Audio"
                       value={formatBool(health?.audio_available)}
+                    />
+                    <HealthDetail
+                      label="Pi Model"
+                      value={health?.pi_model ?? "Unknown"}
+                    />
+                    <HealthDetail
+                      label="CPU Model"
+                      value={health?.cpu_model ?? "Unknown"}
+                    />
+                    <HealthDetail
+                      label="CPU Frequency"
+                      value={formatMhz(health?.cpu_freq_mhz)}
+                    />
+                    <HealthDetail
+                      label="Process Memory"
+                      value={formatMb(health?.process_memory_mb)}
                     />
                     <HealthDetail
                       label="Uptime"

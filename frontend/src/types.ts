@@ -13,7 +13,13 @@ export interface HealthError {
 
 export interface HealthStatus {
   cpu_percent: number | null;
+  cpu_count: number | null;
+  cpu_physical_count: number | null;
+  cpu_freq_mhz: number | null;
+  cpu_model: string | null;
+  pi_model: string | null;
   memory_percent: number | null;
+  memory_total_gb: number | null;
   process_memory_mb: number | null;
   cpu_temp_c: number | null;
   disk_free_gb: number | null;
