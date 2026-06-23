@@ -57,8 +57,7 @@ class FakeStateMachine:
         }
 
 
-def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
-    previous_main = sys.modules.pop("main", None)
+def import_app_with_fakes(monkeypatch):
     fake_camera = types.ModuleType("catcam.camera")
     fake_camera.get_camera = lambda: object()
     fake_camera.is_audio_available = lambda: True
@@ -68,100 +67,91 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
     monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
-    try:
-        main = importlib.import_module("main")
+    for module_name in (
+        "catcam.app",
+        "catcam.api.routes.status",
+        "catcam.api.routes.resources",
+        "catcam.api.routes.stream",
+        "catcam.api.routes.recordings",
+        "catcam.api.routes.settings",
+    ):
+        sys.modules.pop(module_name, None)
+    import catcam
 
-        client = TestClient(main.app)
-        response = client.get("/status")
+    if hasattr(catcam, "app"):
+        delattr(catcam, "app")
 
-        assert response.status_code == 200
-        assert response.json() == {
-            "mode": "monitoring",
-            "viewer_count": 0,
-            "recording_count": 2,
-            "health": {
-                "cpu_percent": 18.2,
-                "cpu_count": 4,
-                "cpu_physical_count": 4,
-                "cpu_freq_mhz": 1500.0,
-                "cpu_model": "Cortex-A76",
-                "pi_model": "Raspberry Pi 5 Model B Rev 1.0",
-                "memory_percent": 41.0,
-                "memory_total_gb": 8.0,
-                "process_memory_mb": 326.0,
-                "cpu_temp_c": None,
-                "disk_free_gb": 42.0,
-                "disk_total_gb": 128.0,
-                "backend_uptime_seconds": 150,
-                "audio_available": True,
-                "last_recording_time": "2026-06-10 08:14:00",
-                "recent_errors": [],
-            },
-        }
-    finally:
-        sys.modules.pop("main", None)
-        if previous_main is not None:
-            sys.modules["main"] = previous_main
+    from catcam import app as main
+    from catcam.api.routes import resources, status
+
+    return main, resources, status
+
+
+def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
+    main, _, status = import_app_with_fakes(monkeypatch)
+    monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
+
+    client = TestClient(main.app)
+    response = client.get("/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "mode": "monitoring",
+        "viewer_count": 0,
+        "recording_count": 2,
+        "health": {
+            "cpu_percent": 18.2,
+            "cpu_count": 4,
+            "cpu_physical_count": 4,
+            "cpu_freq_mhz": 1500.0,
+            "cpu_model": "Cortex-A76",
+            "pi_model": "Raspberry Pi 5 Model B Rev 1.0",
+            "memory_percent": 41.0,
+            "memory_total_gb": 8.0,
+            "process_memory_mb": 326.0,
+            "cpu_temp_c": None,
+            "disk_free_gb": 42.0,
+            "disk_total_gb": 128.0,
+            "backend_uptime_seconds": 150,
+            "audio_available": True,
+            "last_recording_time": "2026-06-10 08:14:00",
+            "recent_errors": [],
+        },
+    }
 
 
 def test_resource_summary_endpoint_returns_digest(monkeypatch):
-    previous_main = sys.modules.pop("main", None)
-    fake_camera = types.ModuleType("catcam.camera")
-    fake_camera.get_camera = lambda: object()
+    main, resources, _ = import_app_with_fakes(monkeypatch)
+    monkeypatch.setattr(resources, "get_state_machine", lambda: FakeStateMachine())
 
-    fake_state = types.ModuleType("catcam.state")
-    fake_state.get_state_machine = lambda: FakeStateMachine()
+    client = TestClient(main.app)
+    response = client.get("/resources/summary?hours=12")
 
-    monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
-    monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
-    try:
-        main = importlib.import_module("main")
-
-        client = TestClient(main.app)
-        response = client.get("/resources/summary?hours=12")
-
-        assert response.status_code == 200
-        assert response.json() == {
-            "generated_at": "2026-06-12T10:00:00",
-            "sample_count": 12,
-            "windows": [],
-            "assistant_digest": "Resource baseline for 12h.",
-        }
-    finally:
-        sys.modules.pop("main", None)
-        if previous_main is not None:
-            sys.modules["main"] = previous_main
+    assert response.status_code == 200
+    assert response.json() == {
+        "generated_at": "2026-06-12T10:00:00",
+        "sample_count": 12,
+        "windows": [],
+        "assistant_digest": "Resource baseline for 12h.",
+    }
 
 
 def test_daily_resource_report_endpoint_returns_report(monkeypatch):
-    previous_main = sys.modules.pop("main", None)
-    fake_camera = types.ModuleType("catcam.camera")
-    fake_camera.get_camera = lambda: object()
+    main, resources, _ = import_app_with_fakes(monkeypatch)
+    monkeypatch.setattr(resources, "get_state_machine", lambda: FakeStateMachine())
 
-    fake_state = types.ModuleType("catcam.state")
-    fake_state.get_state_machine = lambda: FakeStateMachine()
+    client = TestClient(main.app)
+    response = client.get("/resources/daily-report?date=2026-06-11")
 
-    monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
-    monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
-    try:
-        main = importlib.import_module("main")
-
-        client = TestClient(main.app)
-        response = client.get("/resources/daily-report?date=2026-06-11")
-
-        assert response.status_code == 200
-        assert response.json() == {
-            "date": "2026-06-11",
-            "sample_count": 1440,
-            "expected_samples": 1440,
-            "coverage_percent": 100.0,
-            "ntfy_digest": "Cat Cam daily resource report - 2026-06-12",
-            "assistant_digest": "Daily resource report for 2026-06-12",
-        }
-    finally:
-        sys.modules.pop("main", None)
-        if previous_main is not None:
-            sys.modules["main"] = previous_main
+    assert response.status_code == 200
+    assert response.json() == {
+        "date": "2026-06-11",
+        "sample_count": 1440,
+        "expected_samples": 1440,
+        "coverage_percent": 100.0,
+        "ntfy_digest": "Cat Cam daily resource report - 2026-06-12",
+        "assistant_digest": "Daily resource report for 2026-06-12",
+    }
 
 
 def import_camera_with_fakes(monkeypatch):
