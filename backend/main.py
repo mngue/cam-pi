@@ -31,7 +31,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 # Keep our modules at DEBUG, quiet noisy third-party loggers
-logging.getLogger("state").setLevel(logging.DEBUG)
+logging.getLogger("catcam.state").setLevel(logging.DEBUG)
 logging.getLogger("camera").setLevel(logging.DEBUG)
 logging.getLogger("picamera2").setLevel(logging.WARNING)
 logging.getLogger("libcamera").setLevel(logging.WARNING)
