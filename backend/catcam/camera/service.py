@@ -1,343 +1,35 @@
 import io
 import logging
-from collections import deque
-from pathlib import Path
-import signal
-import subprocess
 import threading
 import time
-from typing import Callable, Generator
-import wave
+from typing import Generator
 
 logger = logging.getLogger(__name__)
 
-import prctl
 from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder
-from picamera2.outputs import CircularOutput2, FfmpegOutput
+from picamera2.outputs import CircularOutput2
 
+from catcam.camera.audio import (
+    AUDIO_DEVICE,
+    AUDIO_PREROLL_ADVANCE_SECONDS,
+    AudioRingBuffer,
+    _advance_pcm_audio,
+    _write_pcm_wav,
+    is_audio_available,
+)
+from catcam.camera.hardware import (
+    CameraStartError,
+    _is_unregistered_encoder_stop_error,
+    _pick_resolution,
+    _pick_sensor_mode,
+)
+from catcam.camera.outputs import _create_recording_output, _mux_audio_into_mp4
 from catcam.config.settings import get_settings
-
-
-AUDIO_DEVICE = "hw:3,0"
-AUDIO_SYNC_SECONDS = 0.2
-AUDIO_PREROLL_ADVANCE_SECONDS = 1.0
-AUDIO_SAMPLE_RATE = 48_000
-AUDIO_CHANNELS = 1
-AUDIO_SAMPLE_WIDTH_BYTES = 2
-AUDIO_AVAILABLE_TTL_SECONDS = 30.0
-
-_audio_available_lock = threading.Lock()
-_audio_available_cache: tuple[float, bool] | None = None
 
 
 class PreRollCleanupError(RuntimeError):
     """Raised when an existing pre-roll encoder cannot be stopped cleanly."""
-
-
-class CameraStartError(RuntimeError):
-    """Raised when Picamera2 cannot start for monitoring."""
-
-
-def _is_unregistered_encoder_stop_error(exc: Exception) -> bool:
-    if isinstance(exc, KeyError):
-        return True
-    message = str(exc).lower()
-    return (
-        "already stopped" in message
-        or "not registered" in message
-        or "not running" in message
-        or "not started" in message
-    )
-
-
-class AudioRingBuffer:
-    """Continuously capture raw PCM audio and keep only the most recent window."""
-
-    def __init__(
-        self,
-        device: str,
-        sample_rate: int = AUDIO_SAMPLE_RATE,
-        channels: int = AUDIO_CHANNELS,
-        sample_width_bytes: int = AUDIO_SAMPLE_WIDTH_BYTES,
-    ):
-        self.device = device
-        self.sample_rate = sample_rate
-        self.channels = channels
-        self.sample_width_bytes = sample_width_bytes
-        self.bytes_per_second = sample_rate * channels * sample_width_bytes
-        self._chunks: deque[bytes] = deque()
-        self._total_bytes = 0
-        self._max_bytes = 0
-        self._process: subprocess.Popen | None = None
-        self._thread: threading.Thread | None = None
-        self._lock = threading.Lock()
-        self._running = False
-
-    def start(self, buffer_seconds: float):
-        self._max_bytes = max(1, int(buffer_seconds * self.bytes_per_second))
-        if self._running:
-            with self._lock:
-                self._trim_locked()
-            return
-
-        command = [
-            "arecord",
-            "-D",
-            self.device,
-            "-f",
-            "S16_LE",
-            "-c",
-            str(self.channels),
-            "-r",
-            str(self.sample_rate),
-            "-t",
-            "raw",
-        ]
-        self._process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            preexec_fn=lambda: prctl.set_pdeathsig(signal.SIGKILL),
-        )
-        self._running = True
-        self._thread = threading.Thread(target=self._read_loop, daemon=True)
-        self._thread.start()
-
-    def stop(self):
-        self._running = False
-        process = self._process
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=2)
-        if self._thread is not None:
-            self._thread.join(timeout=2)
-        self._process = None
-        self._thread = None
-        with self._lock:
-            self._chunks.clear()
-            self._total_bytes = 0
-
-    def snapshot(self, seconds: float) -> bytes:
-        target_bytes = max(0, int(seconds * self.bytes_per_second))
-        with self._lock:
-            data = b"".join(self._chunks)
-        if target_bytes <= 0 or len(data) <= target_bytes:
-            return data
-        return data[-target_bytes:]
-
-    def _read_loop(self):
-        assert self._process is not None
-        assert self._process.stdout is not None
-        while self._running:
-            chunk = self._process.stdout.read(4096)
-            if not chunk:
-                break
-            with self._lock:
-                self._chunks.append(chunk)
-                self._total_bytes += len(chunk)
-                self._trim_locked()
-        self._running = False
-
-    def _trim_locked(self):
-        while self._total_bytes > self._max_bytes and self._chunks:
-            chunk = self._chunks.popleft()
-            self._total_bytes -= len(chunk)
-
-
-class AlsaFfmpegOutput(FfmpegOutput):
-    """FfmpegOutput that uses ALSA instead of PulseAudio for audio capture."""
-
-    def start(self):
-        audio_input = [
-            "-itsoffset",
-            str(self.audio_sync),
-            "-f",
-            "alsa",
-            "-sample_rate",
-            str(self.audio_samplerate),
-            "-channels",
-            "1",
-            "-thread_queue_size",
-            "1024",
-            "-i",
-            self.audio_device,
-        ]
-        video_input = [
-            "-use_wallclock_as_timestamps",
-            "1",
-            "-thread_queue_size",
-            "64",
-            "-i",
-            "-",
-        ]
-        audio_codec = ["-b:a", str(self.audio_bitrate), "-c:a", self.audio_codec]
-        command = (
-            ["ffmpeg", "-loglevel", "warning", "-y"]
-            + audio_input
-            + video_input
-            + audio_codec
-            + ["-c:v", "copy"]
-            + self.output_filename.split()
-        )
-        self.ffmpeg = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            preexec_fn=lambda: prctl.set_pdeathsig(signal.SIGKILL),
-        )
-        # Skip FfmpegOutput.start() which would overwrite self.ffmpeg,
-        # but call its parent to set recording state
-        self.recording = True
-
-
-def _alsa_device_exists(device: str) -> bool:
-    """Check if an ALSA device (e.g. 'hw:3,0') is available.
-
-    Uses 'arecord -l' to list devices rather than opening the device,
-    since some hardware (e.g. Yeti mic) rejects default format probes.
-    """
-    # hw:CARD,DEV — extract card and device numbers
-    try:
-        parts = device.split(":")[1].split(",")
-        card, dev = int(parts[0]), int(parts[1])
-    except (IndexError, ValueError):
-        return False
-    try:
-        result = subprocess.run(
-            ["arecord", "-l"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        # Lines look like: "card 3: Microphone [...], device 0: ..."
-        for line in result.stdout.splitlines():
-            if line.startswith(f"card {card}:") and f"device {dev}:" in line:
-                return True
-        return False
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
-
-
-def _cached_audio_available(now: float, probe: Callable[[str], bool]) -> bool:
-    global _audio_available_cache
-    with _audio_available_lock:
-        if _audio_available_cache is not None:
-            checked_at, available = _audio_available_cache
-            if now - checked_at < AUDIO_AVAILABLE_TTL_SECONDS:
-                return available
-        available = probe(AUDIO_DEVICE)
-        _audio_available_cache = (now, available)
-        return available
-
-
-def is_audio_available() -> bool:
-    return _cached_audio_available(time.time(), _alsa_device_exists)
-
-
-def _create_recording_output(filepath: str, include_audio: bool = True):
-    if include_audio and _alsa_device_exists(AUDIO_DEVICE):
-        return AlsaFfmpegOutput(
-            filepath,
-            audio=True,
-            audio_device=AUDIO_DEVICE,
-            audio_sync=AUDIO_SYNC_SECONDS,
-        )
-    return FfmpegOutput(filepath)
-
-
-def _write_pcm_wav(filepath: Path, pcm: bytes):
-    with wave.open(str(filepath), "wb") as wav:
-        wav.setnchannels(AUDIO_CHANNELS)
-        wav.setsampwidth(AUDIO_SAMPLE_WIDTH_BYTES)
-        wav.setframerate(AUDIO_SAMPLE_RATE)
-        wav.writeframes(pcm)
-
-
-def _advance_pcm_audio(pcm: bytes, seconds: float) -> bytes:
-    """Shift PCM audio earlier by dropping leading samples."""
-    bytes_to_drop = max(0, int(seconds * AUDIO_SAMPLE_RATE * AUDIO_CHANNELS * AUDIO_SAMPLE_WIDTH_BYTES))
-    if bytes_to_drop <= 0:
-        return pcm
-    return pcm[bytes_to_drop:]
-
-
-def _mux_audio_into_mp4(filepath: str, pcm: bytes):
-    if not pcm:
-        return
-
-    video_path = Path(filepath)
-    audio_path = video_path.with_suffix(".audio.wav")
-    muxed_path = video_path.with_suffix(".with_audio.mp4")
-    try:
-        _write_pcm_wav(audio_path, pcm)
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-loglevel",
-                "warning",
-                "-y",
-                "-i",
-                str(video_path),
-                "-i",
-                str(audio_path),
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-shortest",
-                str(muxed_path),
-            ],
-            check=True,
-        )
-        muxed_path.replace(video_path)
-    finally:
-        try:
-            audio_path.unlink()
-        except FileNotFoundError:
-            pass
-        try:
-            muxed_path.unlink()
-        except FileNotFoundError:
-            pass
-
-
-def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
-    """Pick the smallest sensor mode that uses the full sensor (no crop)."""
-    native = picam2.camera_properties.get("PixelArraySize", None)
-    if not native:
-        return None
-    full_area = native[0] * native[1]
-    # Filter to modes whose crop covers the full sensor
-    full_modes = [m for m in picam2.sensor_modes if m["crop_limits"][2] * m["crop_limits"][3] >= full_area]
-    if not full_modes:
-        return None
-    # Pick smallest full-sensor mode (best perf without cropping)
-    return min(full_modes, key=lambda m: m["size"][0] * m["size"][1])
-
-
-def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tuple[int, int]:
-    """Half the sensor mode resolution for output — full FOV, low bandwidth."""
-    props = picam2.camera_properties
-    if sensor_mode:
-        sw, sh = sensor_mode["size"]
-    else:
-        sw, sh = props.get("PixelArraySize", (1280, 720))
-    # Halve and keep even
-    w = int(sw / 2 / 2) * 2
-    h = int(sh / 2 / 2) * 2
-    logger.info(
-        "Sensor %s, mode %sx%s, output %sx%s",
-        props.get("Model", "unknown"),
-        sw,
-        sh,
-        w,
-        h,
-    )
-    return (w, h)
 
 
 class Camera:
@@ -482,7 +174,7 @@ class Camera:
             self._monitoring_pre_roll_seconds = pre_roll_seconds
 
     def _start_audio_buffer_locked(self, pre_roll_seconds: int):
-        if not _alsa_device_exists(AUDIO_DEVICE):
+        if not is_audio_available():
             self._stop_audio_buffer_locked()
             return
         try:

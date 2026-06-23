@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import psutil
 
-from camera import get_camera
+from catcam.camera import get_camera
 from catcam.config.settings import get_settings
 from catcam.monitoring.detection import get_detector
 from catcam.monitoring.motion import MotionDetector
@@ -523,7 +523,7 @@ class CameraStateMachine:
 
     def get_health(self) -> dict:
         from catcam.monitoring import health
-        from camera import is_audio_available
+        from catcam.camera import is_audio_available
 
         latest = self.get_recordings(limit=1)
         last_recording_time = latest[0]["timestamp"] if latest else None

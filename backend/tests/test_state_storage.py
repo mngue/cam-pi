@@ -15,10 +15,10 @@ def isolated_db():
 
 @pytest.fixture(autouse=True)
 def fake_camera_module(monkeypatch):
-    fake_camera = types.ModuleType("camera")
+    fake_camera = types.ModuleType("catcam.camera")
     fake_camera.get_camera = lambda: object()
     fake_camera.is_audio_available = lambda: True
-    monkeypatch.setitem(sys.modules, "camera", fake_camera)
+    monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
     sys.modules.pop("state", None)
     yield
     sys.modules.pop("state", None)

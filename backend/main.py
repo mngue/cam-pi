@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from camera import get_camera
+from catcam.camera import get_camera
 from catcam.config.settings import get_settings
 from catcam.monitoring.health import recent_error_handler
 from catcam.recordings import repository as db
