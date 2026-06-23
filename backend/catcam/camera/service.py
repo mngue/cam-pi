@@ -15,7 +15,6 @@ from catcam.camera.audio import (
     AUDIO_PREROLL_ADVANCE_SECONDS,
     AudioRingBuffer,
     _advance_pcm_audio,
-    _write_pcm_wav,
     is_audio_available,
 )
 from catcam.camera.hardware import (

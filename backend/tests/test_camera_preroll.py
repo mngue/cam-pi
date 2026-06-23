@@ -218,7 +218,7 @@ def import_camera_with_fakes(monkeypatch):
     monkeypatch.setattr(audio_module, "AUDIO_SAMPLE_RATE", 10)
     monkeypatch.setattr(audio_module, "AUDIO_SAMPLE_WIDTH_BYTES", 1)
     monkeypatch.setattr(camera_module, "is_audio_available", lambda: False)
-    monkeypatch.setattr(outputs_module, "is_audio_available", lambda: False)
+    monkeypatch.setattr(outputs_module, "_alsa_device_exists", lambda device: False)
     return camera_module
 
 
@@ -751,6 +751,24 @@ def test_preroll_recording_uses_ffmpeg_output_for_mp4(monkeypatch):
     assert file_output.filename == "recordings/event/video.mp4"
     assert output.closed == 1
     assert calls == []
+
+
+def test_create_recording_output_uses_fresh_audio_probe(monkeypatch):
+    import_camera_with_fakes(monkeypatch)
+    outputs_module = importlib.import_module("catcam.camera.outputs")
+    calls = []
+
+    monkeypatch.setattr(
+        outputs_module,
+        "_alsa_device_exists",
+        lambda device: calls.append(device) or True,
+        raising=False,
+    )
+
+    output = outputs_module._create_recording_output("recordings/event/video.mp4")
+
+    assert isinstance(output, outputs_module.AlsaFfmpegOutput)
+    assert calls == [outputs_module.AUDIO_DEVICE]
 
 
 def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatch):
