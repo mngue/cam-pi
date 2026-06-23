@@ -286,6 +286,31 @@ def test_video_configuration_uses_full_selected_sensor_mode_resolution(monkeypat
     assert camera.picam2.configured["sensor"]["output_size"] == (1640, 1232)
 
 
+def test_video_configuration_caps_large_full_fov_sensor_mode_for_live_view(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    cropped_mode = {"size": (1536, 864), "crop_limits": (768, 432, 3072, 1728)}
+    full_mode = {"size": (2304, 1296), "crop_limits": (0, 0, 4608, 2592)}
+    native_mode = {"size": (4608, 2592), "crop_limits": (0, 0, 4608, 2592)}
+
+    def init_imx708(self):
+        self.camera_properties = {"PixelArraySize": (4608, 2592), "Model": "imx708"}
+        self.sensor_modes = [cropped_mode, full_mode, native_mode]
+        self.started = 0
+        self.stopped = 0
+        self.start_encoder_calls = []
+        self.start_recording_calls = []
+        self.stop_encoder_calls = 0
+        self.stop_recording_calls = 0
+        self.stopped_encoders = []
+
+    monkeypatch.setattr(FakePicamera2, "__init__", init_imx708)
+
+    camera = camera_module.Camera()
+
+    assert camera.picam2.configured["main"]["size"] == (1920, 1080)
+    assert camera.picam2.configured["sensor"]["output_size"] == (2304, 1296)
+
+
 def test_monitoring_pipeline_sets_keyframe_interval_from_framerate(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     camera = camera_module.Camera(framerate=3)

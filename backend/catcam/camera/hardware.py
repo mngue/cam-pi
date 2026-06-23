@@ -6,6 +6,8 @@ from picamera2 import Picamera2
 
 logger = logging.getLogger(__name__)
 
+MAX_OUTPUT_WIDTH = 1920
+
 
 class CameraStartError(RuntimeError):
     """Raised when Picamera2 cannot start for monitoring."""
@@ -38,15 +40,16 @@ def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
 
 
 def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tuple[int, int]:
-    """Use the selected sensor mode resolution for high-quality full-FOV output."""
+    """Use high-quality full-FOV output, capped for reliable MJPEG streaming."""
     props = picam2.camera_properties
     if sensor_mode:
         sw, sh = sensor_mode["size"]
     else:
         sw, sh = props.get("PixelArraySize", (1280, 720))
+    scale = min(1.0, MAX_OUTPUT_WIDTH / sw)
     # Keep even dimensions for encoder compatibility.
-    w = int(sw / 2) * 2
-    h = int(sh / 2) * 2
+    w = int((sw * scale) / 2) * 2
+    h = int((sh * scale) / 2) * 2
     logger.info(
         "Sensor %s, mode %sx%s, output %sx%s",
         props.get("Model", "unknown"),
