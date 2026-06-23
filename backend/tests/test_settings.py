@@ -2,7 +2,7 @@ import json
 
 
 def test_default_settings_include_five_second_preroll():
-    from settings import Settings
+    from catcam.config.settings import Settings
 
     settings = Settings()
 
@@ -13,8 +13,8 @@ def test_default_settings_include_five_second_preroll():
 
 
 def test_update_accepts_valid_preroll_value(tmp_path, monkeypatch):
-    import settings as settings_module
-    from settings import Settings
+    from catcam.config import settings as settings_module
+    from catcam.config.settings import Settings
 
     settings_file = tmp_path / "settings.json"
     monkeypatch.setattr(settings_module, "SETTINGS_FILE", settings_file)
@@ -28,8 +28,8 @@ def test_update_accepts_valid_preroll_value(tmp_path, monkeypatch):
 
 
 def test_update_casts_string_preroll_value_to_int(tmp_path, monkeypatch):
-    import settings as settings_module
-    from settings import Settings
+    from catcam.config import settings as settings_module
+    from catcam.config.settings import Settings
 
     settings_file = tmp_path / "settings.json"
     monkeypatch.setattr(settings_module, "SETTINGS_FILE", settings_file)
@@ -48,8 +48,8 @@ def test_update_casts_string_preroll_value_to_int(tmp_path, monkeypatch):
 
 
 def test_update_rejects_invalid_preroll_value(tmp_path, monkeypatch):
-    import settings as settings_module
-    from settings import Settings
+    from catcam.config import settings as settings_module
+    from catcam.config.settings import Settings
 
     monkeypatch.setattr(settings_module, "SETTINGS_FILE", tmp_path / "settings.json")
     settings = Settings()
@@ -61,8 +61,8 @@ def test_update_rejects_invalid_preroll_value(tmp_path, monkeypatch):
 
 
 def test_update_accepts_daily_resource_report_settings(tmp_path, monkeypatch):
-    import settings as settings_module
-    from settings import Settings
+    from catcam.config import settings as settings_module
+    from catcam.config.settings import Settings
 
     settings_file = tmp_path / "settings.json"
     monkeypatch.setattr(settings_module, "SETTINGS_FILE", settings_file)
@@ -84,8 +84,8 @@ def test_update_accepts_daily_resource_report_settings(tmp_path, monkeypatch):
 
 
 def test_update_rejects_invalid_daily_resource_report_time(tmp_path, monkeypatch):
-    import settings as settings_module
-    from settings import Settings
+    from catcam.config import settings as settings_module
+    from catcam.config.settings import Settings
 
     monkeypatch.setattr(settings_module, "SETTINGS_FILE", tmp_path / "settings.json")
     settings = Settings()

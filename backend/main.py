@@ -19,8 +19,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 import db
 from camera import get_camera
-from health import recent_error_handler
-from settings import get_settings
+from catcam.config.settings import get_settings
+from catcam.monitoring.health import recent_error_handler
 from state import get_state_machine
 
 CAMERAS_FILE = Path(__file__).parent / "cameras.json"

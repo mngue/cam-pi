@@ -7,7 +7,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-SETTINGS_FILE = Path(__file__).parent / "settings.json"
+SETTINGS_FILE = Path(__file__).resolve().parents[2] / "settings.json"
 
 VALIDATION_RANGES = {
     "motion_threshold": (1.0, 100.0),

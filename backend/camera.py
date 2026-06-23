@@ -16,7 +16,7 @@ from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder
 from picamera2.outputs import CircularOutput2, FfmpegOutput
 
-from settings import get_settings
+from catcam.config.settings import get_settings
 
 
 AUDIO_DEVICE = "hw:3,0"

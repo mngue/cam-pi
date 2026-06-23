@@ -12,9 +12,9 @@ import psutil
 
 import db
 from camera import get_camera
-from detection import get_detector
-from motion import MotionDetector
-from settings import get_settings
+from catcam.config.settings import get_settings
+from catcam.monitoring.detection import get_detector
+from catcam.monitoring.motion import MotionDetector
 
 logger = logging.getLogger(__name__)
 
@@ -278,7 +278,7 @@ class CameraStateMachine:
             time.sleep(self._resource_sample_interval)
 
     def record_resource_sample(self, now: float | None = None) -> None:
-        import resource_monitor
+        from catcam.monitoring import resources as resource_monitor
 
         current_time = time.time() if now is None else now
         sampled_at = datetime.fromtimestamp(current_time)
@@ -520,7 +520,7 @@ class CameraStateMachine:
         return db.list_recordings(limit=limit, before=before, after=after, subject=subject)
 
     def get_health(self) -> dict:
-        import health
+        from catcam.monitoring import health
         from camera import is_audio_available
 
         latest = self.get_recordings(limit=1)
@@ -535,7 +535,7 @@ class CameraStateMachine:
         )
 
     def get_resource_summary(self, hours: int = 24) -> dict:
-        import resource_monitor
+        from catcam.monitoring import resources as resource_monitor
 
         bounded_hours = min(max(hours, 1), 24 * 7)
         now = datetime.now()
@@ -548,7 +548,7 @@ class CameraStateMachine:
         )
 
     def get_daily_resource_report(self, date: str | None = None) -> dict:
-        import resource_monitor
+        from catcam.monitoring import resources as resource_monitor
 
         report_date = date or datetime.now().date().isoformat()
         start = f"{report_date}T00:00:00"

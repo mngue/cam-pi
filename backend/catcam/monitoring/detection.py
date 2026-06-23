@@ -30,7 +30,7 @@ _COCO_CLASSES = [
 # We only keep these classes; everything else is discarded after the YOLO head.
 SUBJECT_CLASSES = {"person", "cat"}
 
-MODELS_DIR = Path(__file__).parent / "models"
+MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
 MODEL_PATH = MODELS_DIR / "yolo11n.onnx"
 
 # YOLO11 input size and NMS IoU threshold.
@@ -179,7 +179,8 @@ def get_detector() -> SubjectDetector:
     if _detector is None:
         with _detector_lock:
             if _detector is None:
-                from settings import get_settings
+                from catcam.config.settings import get_settings
+
                 _detector = SubjectDetector(
                     confidence_threshold=get_settings().detection_confidence
                 )

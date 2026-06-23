@@ -59,7 +59,7 @@ def test_resource_samples_round_trip_and_prune(tmp_path):
 
 
 def test_build_resource_summary_returns_digestible_windows():
-    import resource_monitor
+    from catcam.monitoring import resources as resource_monitor
 
     rows = [
         sample("2026-06-12T09:10:00", cpu=4.0, memory=30.0, temp=44.0, disk=40.0),
@@ -98,7 +98,7 @@ def test_build_resource_summary_returns_digestible_windows():
 
 
 def test_build_resource_summary_handles_empty_data():
-    import resource_monitor
+    from catcam.monitoring import resources as resource_monitor
 
     summary = resource_monitor.build_resource_summary([], generated_at="2026-06-12T10:00:00")
 
@@ -108,7 +108,7 @@ def test_build_resource_summary_handles_empty_data():
 
 
 def test_build_daily_resource_report_is_digestible():
-    import resource_monitor
+    from catcam.monitoring import resources as resource_monitor
 
     rows = [
         sample("2026-06-12T00:00:00", cpu=4.0, memory=30.0, temp=44.0, disk=40.0),
@@ -134,7 +134,7 @@ def test_build_daily_resource_report_is_digestible():
 
 
 def test_daily_ntfy_digest_stays_short():
-    import resource_monitor
+    from catcam.monitoring import resources as resource_monitor
 
     report = {
         "date": "2026-06-12",
