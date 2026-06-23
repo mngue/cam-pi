@@ -3,7 +3,6 @@ import shutil
 import threading
 import time
 from datetime import datetime, timedelta
-from enum import Enum
 from pathlib import Path
 
 import cv2
@@ -22,6 +21,7 @@ from catcam.monitoring.resources import (
 from catcam.recordings import repository as db
 from catcam.recordings import storage
 from catcam.state.notifications import send_ntfy_message
+from catcam.state.types import CameraState
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +39,6 @@ def _resource_summary_windows(hours: int) -> tuple[tuple[str, int], ...]:
     if window not in windows:
         windows.append(window)
     return tuple(windows)
-
-
-class CameraState(Enum):
-    STREAMING = "streaming"
-    MONITORING = "monitoring"
-    RECORDING = "recording"
 
 
 class CameraStateMachine:
