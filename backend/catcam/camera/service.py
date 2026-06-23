@@ -27,7 +27,7 @@ from catcam.camera.outputs import _create_recording_output, _mux_audio_into_mp4
 from catcam.config.settings import get_settings
 
 
-VIDEO_BITRATE = 10_000_000
+VIDEO_BITRATE = 6_000_000
 
 
 class PreRollCleanupError(RuntimeError):
