@@ -28,7 +28,8 @@ cp backend/cameras.json.example backend/cameras.json
 
 ## Backend development
 
-The backend uses `uv` and `backend/pyproject.toml` for its Python environment.
+The backend package lives under `backend/catcam/` and uses `uv` with
+`backend/pyproject.toml` for its Python environment.
 Install uv first if it is not already available:
 
 ```bash
@@ -41,7 +42,7 @@ Then sync and run the backend:
 cd backend
 uv sync --dev
 uv run pytest -v
-uv run uvicorn main:app --host 0.0.0.0 --port 8000
+uv run uvicorn catcam.app:app --host 0.0.0.0 --port 8000
 ```
 
 On the Raspberry Pi, use the Makefile target that creates a uv venv with
