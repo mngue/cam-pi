@@ -204,6 +204,8 @@ def test_audio_availability_probe_is_cached_for_ttl(monkeypatch):
 
 
 def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):
+    import catcam.monitoring
+
     fake_motion = types.ModuleType("motion")
     fake_motion.MotionDetector = lambda: object()
 
@@ -238,7 +240,8 @@ def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "camera", fake_camera)
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
-    monkeypatch.setitem(sys.modules, "health", fake_health)
+    monkeypatch.setitem(sys.modules, "catcam.monitoring.health", fake_health)
+    monkeypatch.setattr(catcam.monitoring, "health", fake_health, raising=False)
     sys.modules.pop("state", None)
     try:
         state = importlib.import_module("state")
@@ -261,6 +264,9 @@ def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):
 
 
 def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
+    import catcam.monitoring
+    import catcam.recordings
+
     fake_motion = types.ModuleType("motion")
     fake_motion.MotionDetector = lambda: object()
 
@@ -277,11 +283,13 @@ def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
     inserted = []
     pruned = []
 
-    fake_db = types.ModuleType("db")
-    fake_db.init_db = lambda path: None
-    fake_db.list_recordings = lambda limit=0, **kwargs: [{"timestamp": "2026-06-10 08:14:00"}]
-    fake_db.insert_resource_sample = inserted.append
-    fake_db.prune_resource_samples = pruned.append
+    fake_repository = types.ModuleType("repository")
+    fake_repository.init_db = lambda path: None
+    fake_repository.list_recordings = lambda limit=0, **kwargs: [{"timestamp": "2026-06-10 08:14:00"}]
+
+    fake_resource_repository = types.ModuleType("resource_repository")
+    fake_resource_repository.insert_resource_sample = inserted.append
+    fake_resource_repository.prune_resource_samples = pruned.append
 
     fake_health = types.ModuleType("health")
     fake_health.recent_error_handler = types.SimpleNamespace(records=lambda: [])
@@ -318,9 +326,14 @@ def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "camera", fake_camera)
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
-    monkeypatch.setitem(sys.modules, "db", fake_db)
-    monkeypatch.setitem(sys.modules, "health", fake_health)
-    monkeypatch.setitem(sys.modules, "resource_monitor", fake_resource_monitor)
+    monkeypatch.setitem(sys.modules, "catcam.recordings.repository", fake_repository)
+    monkeypatch.setattr(catcam.recordings, "repository", fake_repository, raising=False)
+    monkeypatch.setitem(sys.modules, "catcam.monitoring.resource_repository", fake_resource_repository)
+    monkeypatch.setattr(catcam.monitoring, "resource_repository", fake_resource_repository, raising=False)
+    monkeypatch.setitem(sys.modules, "catcam.monitoring.health", fake_health)
+    monkeypatch.setattr(catcam.monitoring, "health", fake_health, raising=False)
+    monkeypatch.setitem(sys.modules, "catcam.monitoring.resources", fake_resource_monitor)
+    monkeypatch.setattr(catcam.monitoring, "resources", fake_resource_monitor, raising=False)
     sys.modules.pop("state", None)
     try:
         state = importlib.import_module("state")
@@ -382,6 +395,9 @@ def test_resource_summary_windows_match_requested_range(monkeypatch):
 
 
 def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp_path):
+    import catcam.monitoring
+    import catcam.recordings
+
     fake_motion = types.ModuleType("motion")
     fake_motion.MotionDetector = lambda: object()
     fake_detection = types.ModuleType("detection")
@@ -392,10 +408,12 @@ def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp
     fake_cv2 = types.ModuleType("cv2")
     fake_psutil = types.ModuleType("psutil")
 
-    fake_db = types.ModuleType("db")
-    fake_db.init_db = lambda path: None
-    fake_db.list_recordings = lambda limit=0, **kwargs: []
-    fake_db.list_resource_samples = lambda since=None: []
+    fake_repository = types.ModuleType("repository")
+    fake_repository.init_db = lambda path: None
+    fake_repository.list_recordings = lambda limit=0, **kwargs: []
+
+    fake_resource_repository = types.ModuleType("resource_repository")
+    fake_resource_repository.list_resource_samples = lambda since=None: []
 
     fake_health = types.ModuleType("health")
     fake_health.recent_error_handler = types.SimpleNamespace(records=lambda: [])
@@ -412,9 +430,14 @@ def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp
     monkeypatch.setitem(sys.modules, "camera", fake_camera)
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
-    monkeypatch.setitem(sys.modules, "db", fake_db)
-    monkeypatch.setitem(sys.modules, "health", fake_health)
-    monkeypatch.setitem(sys.modules, "resource_monitor", fake_resource_monitor)
+    monkeypatch.setitem(sys.modules, "catcam.recordings.repository", fake_repository)
+    monkeypatch.setattr(catcam.recordings, "repository", fake_repository, raising=False)
+    monkeypatch.setitem(sys.modules, "catcam.monitoring.resource_repository", fake_resource_repository)
+    monkeypatch.setattr(catcam.monitoring, "resource_repository", fake_resource_repository, raising=False)
+    monkeypatch.setitem(sys.modules, "catcam.monitoring.health", fake_health)
+    monkeypatch.setattr(catcam.monitoring, "health", fake_health, raising=False)
+    monkeypatch.setitem(sys.modules, "catcam.monitoring.resources", fake_resource_monitor)
+    monkeypatch.setattr(catcam.monitoring, "resources", fake_resource_monitor, raising=False)
     sys.modules.pop("state", None)
     try:
         state = importlib.import_module("state")

@@ -3,11 +3,11 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def isolated_db():
-    import db
+    from catcam.recordings import repository
 
-    db.close_db()
+    repository.close_db()
     yield
-    db.close_db()
+    repository.close_db()
 
 
 def sample(timestamp: str, cpu: float, memory: float, temp: float, disk: float, mode: str = "monitoring") -> dict:
@@ -28,13 +28,14 @@ def sample(timestamp: str, cpu: float, memory: float, temp: float, disk: float, 
 
 
 def test_resource_samples_round_trip_and_prune(tmp_path):
-    import db
+    from catcam.monitoring import resource_repository
+    from catcam.recordings import repository
 
-    db.init_db(tmp_path / "recordings.db")
-    db.insert_resource_sample(sample("2026-06-12T10:00:00", cpu=5.0, memory=30.0, temp=45.0, disk=40.0))
-    db.insert_resource_sample(sample("2026-06-12T10:01:00", cpu=9.0, memory=31.0, temp=46.0, disk=39.9, mode="recording"))
+    repository.init_db(tmp_path / "recordings.db")
+    resource_repository.insert_resource_sample(sample("2026-06-12T10:00:00", cpu=5.0, memory=30.0, temp=45.0, disk=40.0))
+    resource_repository.insert_resource_sample(sample("2026-06-12T10:01:00", cpu=9.0, memory=31.0, temp=46.0, disk=39.9, mode="recording"))
 
-    rows = db.list_resource_samples(since="2026-06-12T10:00:30")
+    rows = resource_repository.list_resource_samples(since="2026-06-12T10:00:30")
 
     assert rows == [
         {
@@ -53,9 +54,9 @@ def test_resource_samples_round_trip_and_prune(tmp_path):
         }
     ]
 
-    db.prune_resource_samples(before="2026-06-12T10:01:00")
+    resource_repository.prune_resource_samples(before="2026-06-12T10:01:00")
 
-    assert [row["timestamp"] for row in db.list_resource_samples()] == ["2026-06-12T10:01:00"]
+    assert [row["timestamp"] for row in resource_repository.list_resource_samples()] == ["2026-06-12T10:01:00"]
 
 
 def test_build_resource_summary_returns_digestible_windows():

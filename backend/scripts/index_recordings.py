@@ -18,11 +18,11 @@ import sys
 import time
 from pathlib import Path
 
-# Allow `import db` when invoked as `python scripts/index_recordings.py` from backend/
+# Allow `import catcam...` when invoked as `python scripts/index_recordings.py` from backend/
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
-import db  # noqa: E402
+from catcam.recordings import indexing, repository  # noqa: E402
 
 
 def _parse_args() -> argparse.Namespace:
@@ -70,12 +70,12 @@ def main() -> int:
         print(f"error: recordings dir {args.recordings_dir} does not exist", file=sys.stderr)
         return 1
 
-    db.init_db(args.db)
+    repository.init_db(args.db)
 
     if args.rebuild:
         print("Rebuilding: wiping existing recording rows...")
-        with db._lock:  # type: ignore[attr-defined]
-            conn = db._require_conn()  # type: ignore[attr-defined]
+        with repository._lock:  # type: ignore[attr-defined]
+            conn = repository._require_conn()  # type: ignore[attr-defined]
             conn.execute("DELETE FROM recordings")
 
     rec_dirs = sorted(
@@ -93,7 +93,7 @@ def main() -> int:
 
     for i, rec_dir in enumerate(rec_dirs, start=1):
         try:
-            had_json = db.index_recording_dir(rec_dir)
+            had_json = indexing.index_recording_dir(rec_dir)
             indexed += 1
             if had_json:
                 detections_parsed += 1
@@ -116,12 +116,12 @@ def main() -> int:
     if args.prune:
         print("Pruning DB rows whose directories are gone...")
         on_disk = {d.name for d in rec_dirs}
-        with db._lock:  # type: ignore[attr-defined]
-            conn = db._require_conn()  # type: ignore[attr-defined]
+        with repository._lock:  # type: ignore[attr-defined]
+            conn = repository._require_conn()  # type: ignore[attr-defined]
             rows = conn.execute("SELECT id FROM recordings").fetchall()
             stale = [r["id"] for r in rows if r["id"] not in on_disk]
         if stale:
-            db.delete_recordings(stale)
+            repository.delete_recordings(stale)
             pruned = len(stale)
 
     elapsed = time.monotonic() - started
@@ -136,7 +136,7 @@ def main() -> int:
     if errors:
         print(f"  errors:             {errors}")
 
-    db.close_db()
+    repository.close_db()
     return 0
 
 

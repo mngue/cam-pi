@@ -10,11 +10,13 @@ from pathlib import Path
 import cv2
 import psutil
 
-import db
 from camera import get_camera
 from catcam.config.settings import get_settings
 from catcam.monitoring.detection import get_detector
 from catcam.monitoring.motion import MotionDetector
+from catcam.monitoring import resource_repository
+from catcam.recordings import repository as db
+from catcam.recordings import storage
 
 logger = logging.getLogger(__name__)
 
@@ -294,8 +296,8 @@ class CameraStateMachine:
             recording_count=len(self.get_recordings()),
             health=health,
         )
-        db.insert_resource_sample(sample)
-        db.prune_resource_samples(cutoff)
+        resource_repository.insert_resource_sample(sample)
+        resource_repository.prune_resource_samples(cutoff)
 
     def _notify(self, message: str, title: str = "Cat Cam", ignore_cooldown: bool = False):
         settings = get_settings()
@@ -356,7 +358,7 @@ class CameraStateMachine:
         self._free_disk_space()
 
         try:
-            size = db._dir_size(rec_dir)
+            size = storage.directory_size(rec_dir)
             db.insert_recording(
                 timestamp,
                 datetime.strptime(timestamp, "%Y-%m-%d_%H-%M-%S").strftime("%Y-%m-%d %H:%M:%S"),
@@ -459,7 +461,7 @@ class CameraStateMachine:
                 frames=detection_frames,
             )
             # Refresh size now that frames/*.jpg have been written.
-            db.update_size(rec_dir.name, db._dir_size(rec_dir))
+            db.update_size(rec_dir.name, storage.directory_size(rec_dir))
             logger.info(
                 "Detection analysis complete for %s: human=%s cat=%s (%d frame(s) with detections)",
                 rec_dir.name,
@@ -491,7 +493,7 @@ class CameraStateMachine:
                             rec_dir.name,
                             settings.retention_days,
                         )
-                        shutil.rmtree(rec_dir)
+                        storage.remove_recording_dir(rec_dir)
                         db.delete_recording(rec_dir.name)
                         rec_dirs.remove(rec_dir)
                 except ValueError:
@@ -507,7 +509,7 @@ class CameraStateMachine:
                 free // 1_048_576,
                 oldest.name,
             )
-            shutil.rmtree(oldest)
+            storage.remove_recording_dir(oldest)
             db.delete_recording(oldest.name)
 
     def get_recordings(
@@ -540,7 +542,7 @@ class CameraStateMachine:
         bounded_hours = min(max(hours, 1), 24 * 7)
         now = datetime.now()
         since = (now - timedelta(hours=bounded_hours)).isoformat(timespec="seconds")
-        rows = db.list_resource_samples(since=since)
+        rows = resource_repository.list_resource_samples(since=since)
         return resource_monitor.build_resource_summary(
             rows,
             generated_at=now.isoformat(timespec="seconds"),
@@ -555,7 +557,7 @@ class CameraStateMachine:
         end = f"{report_date}T23:59:59"
         rows = [
             row
-            for row in db.list_resource_samples(since=start)
+            for row in resource_repository.list_resource_samples(since=start)
             if row["timestamp"] <= end
         ]
         return resource_monitor.build_daily_resource_report(rows, date=report_date)
@@ -591,12 +593,11 @@ class CameraStateMachine:
         """Delete recording subdirectories by ID and remove their DB rows."""
         deleted = []
         for rec_id in ids:
-            rec_dir = self.recordings_dir / rec_id
-            # Verify the path stays within recordings_dir (path traversal guard)
-            if rec_dir.resolve().parent != self.recordings_dir.resolve():
+            rec_dir = storage.safe_recording_dir(self.recordings_dir, rec_id)
+            if rec_dir is None:
                 continue
             if rec_dir.is_dir():
-                shutil.rmtree(rec_dir)
+                storage.remove_recording_dir(rec_dir)
                 deleted.append(rec_id)
         if deleted:
             db.delete_recordings(deleted)

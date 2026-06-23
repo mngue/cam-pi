@@ -1,13 +1,27 @@
 import json
+import sys
+import types
+
 import pytest
 
 
 @pytest.fixture(autouse=True)
 def isolated_db():
-    import db
+    from catcam.recordings import repository as db
     db.close_db()
     yield
     db.close_db()
+
+
+@pytest.fixture(autouse=True)
+def fake_camera_module(monkeypatch):
+    fake_camera = types.ModuleType("camera")
+    fake_camera.get_camera = lambda: object()
+    fake_camera.is_audio_available = lambda: True
+    monkeypatch.setitem(sys.modules, "camera", fake_camera)
+    sys.modules.pop("state", None)
+    yield
+    sys.modules.pop("state", None)
 
 
 def test_migrate_flat_recordings(tmp_path):
@@ -48,8 +62,8 @@ def test_get_recordings_lists_subdirectory_items(tmp_path):
 
     from state import CameraStateMachine
     sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
-    import db
-    db.index_recording_dir(rec_dir)
+    from catcam.recordings import indexing
+    indexing.index_recording_dir(rec_dir)
     recs = sm.get_recordings()
 
     assert len(recs) == 1
@@ -74,8 +88,8 @@ def test_get_recordings_reads_detections_json(tmp_path):
 
     from state import CameraStateMachine
     sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
-    import db
-    db.index_recording_dir(rec_dir)
+    from catcam.recordings import indexing
+    indexing.index_recording_dir(rec_dir)
     recs = sm.get_recordings()
 
     assert recs[0]["has_human"] is True

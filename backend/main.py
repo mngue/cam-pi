@@ -17,10 +17,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
-import db
 from camera import get_camera
 from catcam.config.settings import get_settings
 from catcam.monitoring.health import recent_error_handler
+from catcam.recordings import repository as db
+from catcam.recordings.storage import safe_recording_dir
 from state import get_state_machine
 
 CAMERAS_FILE = Path(__file__).parent / "cameras.json"
@@ -125,12 +126,7 @@ def _safe_recording_id(sm, recording_id: str) -> Path | None:
     defending against percent-encoded ``../`` or other traversal attempts.
     Returns None if the ID would escape the recordings directory.
     """
-    recordings_root = sm.recordings_dir.resolve()
-    candidate = (sm.recordings_dir / recording_id).resolve()
-    # Must be exactly one level below recordings_dir, not a sibling or ancestor
-    if candidate.parent != recordings_root:
-        return None
-    return candidate
+    return safe_recording_dir(sm.recordings_dir, recording_id)
 
 
 def _generate_mjpeg():
