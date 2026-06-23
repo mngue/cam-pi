@@ -201,6 +201,74 @@ input:focus-visible {
   backdrop-filter: blur(14px);
 }
 
+.recordings-collapse-button {
+  display: none;
+}
+
+@media (min-width: 769px) {
+  .recordings-collapse-button {
+    width: 2rem;
+    height: 2rem;
+    margin: 0.75rem 0.75rem -0.25rem auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--btn-color-muted);
+    background: var(--btn-bg);
+    border: 1px solid;
+    border-color: var(--btn-border-color);
+    border-radius: var(--radius);
+    box-shadow: var(--btn-shadow);
+    cursor: pointer;
+    transition: var(--btn-transition);
+  }
+
+  .recordings-collapse-button:hover {
+    color: var(--btn-color);
+    border-color: var(--btn-border-color-hover);
+    background: var(--btn-bg-hover);
+  }
+
+  .recordings-collapse-icon {
+    font-size: 1.25rem;
+    line-height: 1;
+  }
+
+  .recordings-collapse-label {
+    display: none;
+  }
+
+  .main-layout.recordings-collapsed .main-recordings {
+    width: 54px;
+    max-height: none;
+    overflow: hidden;
+  }
+
+  .main-layout.recordings-collapsed .main-recordings > :not(.recordings-collapse-button) {
+    display: none;
+  }
+
+  .main-layout.recordings-collapsed .recordings-collapse-button {
+    width: 100%;
+    min-height: 12rem;
+    height: auto;
+    margin: 0;
+    border: none;
+    border-radius: var(--card-radius);
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .main-layout.recordings-collapsed .recordings-collapse-label {
+    display: block;
+    writing-mode: vertical-rl;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.76rem;
+    font-weight: 700;
+  }
+}
+
 @media (max-width: 768px) {
   .main-layout {
     flex-direction: column;

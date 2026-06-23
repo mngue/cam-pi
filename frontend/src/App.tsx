@@ -15,6 +15,7 @@ import { Camera, DetectionFrame, Recording } from "./types";
 const LOCAL_BASE = import.meta.env.DEV
   ? `http://${window.location.hostname}:8000`
   : "";
+const RECORDINGS_COLLAPSED_KEY = "recordings_collapsed";
 
 function App() {
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
@@ -28,6 +29,9 @@ function App() {
     const stored = localStorage.getItem("stream_timeout");
     return stored ? parseInt(stored, 10) : 60;
   });
+  const [recordingsCollapsed, setRecordingsCollapsed] = useState(() => (
+    localStorage.getItem(RECORDINGS_COLLAPSED_KEY) === "true"
+  ));
 
   const cameraRegistryQuery = useCameraRegistry(LOCAL_BASE);
   const fallbackCamera = useMemo<Camera>(
@@ -55,6 +59,10 @@ function App() {
       return cameras[0];
     });
   }, [cameras]);
+
+  useEffect(() => {
+    localStorage.setItem(RECORDINGS_COLLAPSED_KEY, String(recordingsCollapsed));
+  }, [recordingsCollapsed]);
 
   const handleSelectRecording = (rec: Recording) => {
     setSelectedRecording({ ...rec, camera_id: activeCamera?.id });
@@ -111,7 +119,7 @@ function App() {
       </header>
       <main>
         {activeCamera && (
-          <div className="main-layout">
+          <div className={`main-layout ${recordingsCollapsed ? "recordings-collapsed" : ""}`}>
             <div className="main-feed">
               <LiveFeed
                 key={activeCamera.id}
@@ -121,6 +129,18 @@ function App() {
               />
             </div>
             <div className="main-recordings">
+              <button
+                className="recordings-collapse-button"
+                onClick={() => setRecordingsCollapsed((collapsed) => !collapsed)}
+                title={recordingsCollapsed ? "Show recordings" : "Hide recordings"}
+                aria-label={recordingsCollapsed ? "Show recordings" : "Hide recordings"}
+                aria-expanded={!recordingsCollapsed}
+              >
+                <span className="recordings-collapse-icon">
+                  {recordingsCollapsed ? "‹" : "›"}
+                </span>
+                <span className="recordings-collapse-label">Recordings</span>
+              </button>
               <RecordingList
                 key={`rec-${activeCamera.id}`}
                 onSelect={handleSelectRecording}
