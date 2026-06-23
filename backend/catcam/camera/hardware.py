@@ -38,15 +38,15 @@ def _pick_sensor_mode(picam2: Picamera2) -> dict | None:
 
 
 def _pick_resolution(picam2: Picamera2, sensor_mode: dict | None = None) -> tuple[int, int]:
-    """Half the sensor mode resolution for output — full FOV, low bandwidth."""
+    """Use the selected sensor mode resolution for high-quality full-FOV output."""
     props = picam2.camera_properties
     if sensor_mode:
         sw, sh = sensor_mode["size"]
     else:
         sw, sh = props.get("PixelArraySize", (1280, 720))
-    # Halve and keep even
-    w = int(sw / 2 / 2) * 2
-    h = int(sh / 2 / 2) * 2
+    # Keep even dimensions for encoder compatibility.
+    w = int(sw / 2) * 2
+    h = int(sh / 2) * 2
     logger.info(
         "Sensor %s, mode %sx%s, output %sx%s",
         props.get("Model", "unknown"),

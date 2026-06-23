@@ -27,6 +27,9 @@ from catcam.camera.outputs import _create_recording_output, _mux_audio_into_mp4
 from catcam.config.settings import get_settings
 
 
+VIDEO_BITRATE = 10_000_000
+
+
 class PreRollCleanupError(RuntimeError):
     """Raised when an existing pre-roll encoder cannot be stopped cleanly."""
 
@@ -151,7 +154,11 @@ class Camera:
 
             encoder = None
             try:
-                encoder = H264Encoder(repeat=True, iperiod=max(1, self.framerate))
+                encoder = H264Encoder(
+                    repeat=True,
+                    iperiod=max(1, self.framerate),
+                    bitrate=VIDEO_BITRATE,
+                )
                 output = CircularOutput2(buffer_duration_ms=pre_roll_seconds * 1000)
                 self.picam2.start_recording(encoder, output)
                 self._start_audio_buffer_locked(pre_roll_seconds)
@@ -328,7 +335,7 @@ class Camera:
 
     def _record_video_unlocked(self, filepath: str, duration: float = 30.0):
         """Record H264 video to MP4 file."""
-        encoder = H264Encoder()
+        encoder = H264Encoder(bitrate=VIDEO_BITRATE)
         output = _create_recording_output(filepath)
         try:
             self.picam2.start_encoder(encoder, output)

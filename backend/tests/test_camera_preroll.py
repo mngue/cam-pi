@@ -244,7 +244,7 @@ def test_start_monitoring_pipeline_starts_camera_and_circular_buffer(monkeypatch
     assert len(camera.picam2.start_recording_calls) == 1
     encoder = camera.picam2.start_encoder_calls[0][0]
     output = camera.picam2.start_encoder_calls[0][1]
-    assert encoder.kwargs == {"repeat": True, "iperiod": 20}
+    assert encoder.kwargs == {"repeat": True, "iperiod": 20, "bitrate": camera_module.VIDEO_BITRATE}
     assert output.buffer_duration_ms == 5000
 
 
@@ -262,6 +262,30 @@ def test_video_configuration_uses_yuv_for_encoder_compatibility(monkeypatch):
     assert camera.picam2.configured["main"]["format"] == "YUV420"
 
 
+def test_video_configuration_uses_full_selected_sensor_mode_resolution(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    full_mode = {"size": (1640, 1232), "crop_limits": (0, 0, 3280, 2464)}
+    cropped_mode = {"size": (640, 480), "crop_limits": (1000, 752, 1280, 960)}
+
+    def init_imx219(self):
+        self.camera_properties = {"PixelArraySize": (3280, 2464), "Model": "imx219"}
+        self.sensor_modes = [cropped_mode, full_mode]
+        self.started = 0
+        self.stopped = 0
+        self.start_encoder_calls = []
+        self.start_recording_calls = []
+        self.stop_encoder_calls = 0
+        self.stop_recording_calls = 0
+        self.stopped_encoders = []
+
+    monkeypatch.setattr(FakePicamera2, "__init__", init_imx219)
+
+    camera = camera_module.Camera()
+
+    assert camera.picam2.configured["main"]["size"] == (1640, 1232)
+    assert camera.picam2.configured["sensor"]["output_size"] == (1640, 1232)
+
+
 def test_monitoring_pipeline_sets_keyframe_interval_from_framerate(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     camera = camera_module.Camera(framerate=3)
@@ -269,7 +293,17 @@ def test_monitoring_pipeline_sets_keyframe_interval_from_framerate(monkeypatch):
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
 
     encoder = camera.picam2.start_encoder_calls[0][0]
-    assert encoder.kwargs == {"repeat": True, "iperiod": 3}
+    assert encoder.kwargs == {"repeat": True, "iperiod": 3, "bitrate": camera_module.VIDEO_BITRATE}
+
+
+def test_monitoring_pipeline_sets_high_recording_bitrate(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+
+    camera.start_monitoring_pipeline(pre_roll_seconds=5)
+
+    encoder = camera.picam2.start_encoder_calls[0][0]
+    assert encoder.kwargs["bitrate"] == 10_000_000
 
 
 def test_monitoring_pipeline_does_not_enable_audio_when_alsa_device_exists(monkeypatch):
@@ -532,6 +566,17 @@ def test_record_video_clears_monitoring_state_before_direct_recording(monkeypatc
     assert len(camera.picam2.start_encoder_calls) == 3
     assert camera.picam2.start_encoder_calls[2][0] is not monitoring_encoder
     assert camera.picam2.start_encoder_calls[2][1] is not monitoring_output
+
+
+def test_record_video_sets_high_recording_bitrate(monkeypatch):
+    camera_module = import_camera_with_fakes(monkeypatch)
+    camera = camera_module.Camera()
+    monkeypatch.setattr(camera_module.time, "sleep", lambda duration: None)
+
+    camera.record_video("recordings/event/video.mp4", duration=0)
+
+    encoder = camera.picam2.start_encoder_calls[0][0]
+    assert encoder.kwargs["bitrate"] == 10_000_000
 
 
 def test_stop_monitoring_resources_clears_state_if_stop_encoder_raises(monkeypatch):
