@@ -30,7 +30,7 @@ cd frontend && pnpm run build  # Production build to dist/
 ```bash
 cd backend && uv sync --dev
 cd backend && uv run pytest -v
-cd backend && uv run uvicorn main:app --host 0.0.0.0 --port 8000
+cd backend && uv run uvicorn catcam.app:app --host 0.0.0.0 --port 8000
 ```
 
 ### systemd service
