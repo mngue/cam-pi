@@ -63,11 +63,11 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
     fake_camera.get_camera = lambda: object()
     fake_camera.is_audio_available = lambda: True
 
-    fake_state = types.ModuleType("state")
+    fake_state = types.ModuleType("catcam.state")
     fake_state.get_state_machine = lambda: FakeStateMachine()
 
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
-    monkeypatch.setitem(sys.modules, "state", fake_state)
+    monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
     try:
         main = importlib.import_module("main")
 
@@ -109,11 +109,11 @@ def test_resource_summary_endpoint_returns_digest(monkeypatch):
     fake_camera = types.ModuleType("catcam.camera")
     fake_camera.get_camera = lambda: object()
 
-    fake_state = types.ModuleType("state")
+    fake_state = types.ModuleType("catcam.state")
     fake_state.get_state_machine = lambda: FakeStateMachine()
 
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
-    monkeypatch.setitem(sys.modules, "state", fake_state)
+    monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
     try:
         main = importlib.import_module("main")
 
@@ -138,11 +138,11 @@ def test_daily_resource_report_endpoint_returns_report(monkeypatch):
     fake_camera = types.ModuleType("catcam.camera")
     fake_camera.get_camera = lambda: object()
 
-    fake_state = types.ModuleType("state")
+    fake_state = types.ModuleType("catcam.state")
     fake_state.get_state_machine = lambda: FakeStateMachine()
 
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
-    monkeypatch.setitem(sys.modules, "state", fake_state)
+    monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
     try:
         main = importlib.import_module("main")
 
@@ -249,9 +249,10 @@ def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
     monkeypatch.setitem(sys.modules, "catcam.monitoring.health", fake_health)
     monkeypatch.setattr(catcam.monitoring, "health", fake_health, raising=False)
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
     try:
-        state = importlib.import_module("state")
+        state = importlib.import_module("catcam.state.machine")
         monkeypatch.setattr(state.time, "time", lambda: 250.0)
         sm = state.CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
         sm._started_at = 100.0
@@ -267,7 +268,8 @@ def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):
             "recent_errors": [{"message": "low disk"}],
         }
     finally:
-        sys.modules.pop("state", None)
+        sys.modules.pop("catcam.state.machine", None)
+        sys.modules.pop("catcam.state", None)
 
 
 def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
@@ -327,6 +329,9 @@ def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
         }
 
     fake_resource_monitor.build_resource_sample = build_resource_sample
+    fake_resource_monitor.build_daily_ntfy_digest = lambda report: ""
+    fake_resource_monitor.build_daily_resource_report = lambda rows, date: {}
+    fake_resource_monitor.build_resource_summary = lambda rows, generated_at, windows: {}
 
     monkeypatch.setitem(sys.modules, "motion", fake_motion)
     monkeypatch.setitem(sys.modules, "detection", fake_detection)
@@ -341,9 +346,10 @@ def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
     monkeypatch.setattr(catcam.monitoring, "health", fake_health, raising=False)
     monkeypatch.setitem(sys.modules, "catcam.monitoring.resources", fake_resource_monitor)
     monkeypatch.setattr(catcam.monitoring, "resources", fake_resource_monitor, raising=False)
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
     try:
-        state = importlib.import_module("state")
+        state = importlib.import_module("catcam.state.machine")
         sm = state.CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
 
         now = 1_781_258_400.0
@@ -372,7 +378,8 @@ def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
         ]
         assert pruned == [expected_cutoff]
     finally:
-        sys.modules.pop("state", None)
+        sys.modules.pop("catcam.state.machine", None)
+        sys.modules.pop("catcam.state", None)
 
 
 def test_resource_summary_windows_match_requested_range(monkeypatch):
@@ -390,15 +397,17 @@ def test_resource_summary_windows_match_requested_range(monkeypatch):
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
     try:
-        state = importlib.import_module("state")
+        state = importlib.import_module("catcam.state.machine")
 
         assert state._resource_summary_windows(1) == (("1h", 3600),)
         assert state._resource_summary_windows(24) == (("1h", 3600), ("24h", 86400))
         assert state._resource_summary_windows(168) == (("1h", 3600), ("7d", 604800))
     finally:
-        sys.modules.pop("state", None)
+        sys.modules.pop("catcam.state.machine", None)
+        sys.modules.pop("catcam.state", None)
 
 
 def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp_path):
@@ -427,6 +436,9 @@ def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp
     fake_health.build_health_snapshot = lambda **kwargs: {}
 
     fake_resource_monitor = types.ModuleType("resource_monitor")
+    fake_resource_monitor.build_daily_ntfy_digest = lambda report: ""
+    fake_resource_monitor.build_resource_sample = lambda **kwargs: {}
+    fake_resource_monitor.build_resource_summary = lambda rows, generated_at, windows: {}
     fake_resource_monitor.build_daily_resource_report = lambda rows, date: {
         "date": date,
         "ntfy_digest": f"daily report {date}",
@@ -445,9 +457,10 @@ def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp
     monkeypatch.setattr(catcam.monitoring, "health", fake_health, raising=False)
     monkeypatch.setitem(sys.modules, "catcam.monitoring.resources", fake_resource_monitor)
     monkeypatch.setattr(catcam.monitoring, "resources", fake_resource_monitor, raising=False)
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
     try:
-        state = importlib.import_module("state")
+        state = importlib.import_module("catcam.state.machine")
         settings = types.SimpleNamespace(
             notifications_enabled=True,
             ntfy_topic="catcam",
@@ -468,4 +481,5 @@ def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp
         assert sent == [("daily report 2026-06-12", "Cat Cam Daily Report", True)]
         assert sm._last_daily_resource_report_date == "2026-06-12"
     finally:
-        sys.modules.pop("state", None)
+        sys.modules.pop("catcam.state.machine", None)
+        sys.modules.pop("catcam.state", None)

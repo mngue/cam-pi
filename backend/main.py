@@ -22,7 +22,7 @@ from catcam.config.settings import get_settings
 from catcam.monitoring.health import recent_error_handler
 from catcam.recordings import repository as db
 from catcam.recordings.storage import safe_recording_dir
-from state import get_state_machine
+from catcam.state import get_state_machine
 
 CAMERAS_FILE = Path(__file__).parent / "cameras.json"
 

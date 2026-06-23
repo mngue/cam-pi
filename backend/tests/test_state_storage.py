@@ -19,9 +19,11 @@ def fake_camera_module(monkeypatch):
     fake_camera.get_camera = lambda: object()
     fake_camera.is_audio_available = lambda: True
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
     yield
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
 
 
 def test_migrate_flat_recordings(tmp_path):
@@ -30,7 +32,8 @@ def test_migrate_flat_recordings(tmp_path):
     (tmp_path / "2026-05-25_10-30-00.jpg").write_bytes(b"fake thumb")
     (tmp_path / "2026-05-25_11-00-00.mp4").write_bytes(b"fake video 2")
 
-    from state import CameraStateMachine
+    from catcam.state import CameraStateMachine
+
     CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
 
     assert (tmp_path / "2026-05-25_10-30-00" / "video.mp4").exists()
@@ -47,7 +50,8 @@ def test_migrate_idempotent(tmp_path):
     rec_dir.mkdir()
     (rec_dir / "video.mp4").write_bytes(b"fake video")
 
-    from state import CameraStateMachine
+    from catcam.state import CameraStateMachine
+
     CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
 
     assert (rec_dir / "video.mp4").exists()
@@ -60,7 +64,8 @@ def test_get_recordings_lists_subdirectory_items(tmp_path):
     (rec_dir / "video.mp4").write_bytes(b"x" * 2048)
     (rec_dir / "thumbnail.jpg").write_bytes(b"thumb")
 
-    from state import CameraStateMachine
+    from catcam.state import CameraStateMachine
+
     sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
     from catcam.recordings import indexing
     indexing.index_recording_dir(rec_dir)
@@ -86,7 +91,8 @@ def test_get_recordings_reads_detections_json(tmp_path):
         "frames": [],
     }))
 
-    from state import CameraStateMachine
+    from catcam.state import CameraStateMachine
+
     sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
     from catcam.recordings import indexing
     indexing.index_recording_dir(rec_dir)

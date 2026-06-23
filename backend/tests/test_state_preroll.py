@@ -106,10 +106,12 @@ def state_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
 
-    sys.modules.pop("state", None)
-    module = importlib.import_module("state")
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
+    module = importlib.import_module("catcam.state.machine")
     yield module
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
 
 
 class FixedDateTime(datetime):

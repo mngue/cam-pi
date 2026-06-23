@@ -2,7 +2,6 @@ import logging
 import shutil
 import threading
 import time
-import urllib.request
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
@@ -12,11 +11,18 @@ import psutil
 
 from catcam.camera import get_camera
 from catcam.config.settings import get_settings
+from catcam.monitoring import resource_repository
 from catcam.monitoring.detection import get_detector
 from catcam.monitoring.motion import MotionDetector
-from catcam.monitoring import resource_repository
+from catcam.monitoring.resources import (
+    build_daily_ntfy_digest,
+    build_daily_resource_report,
+    build_resource_sample,
+    build_resource_summary,
+)
 from catcam.recordings import repository as db
 from catcam.recordings import storage
+from catcam.state.notifications import send_ntfy_message
 
 logger = logging.getLogger(__name__)
 
@@ -280,8 +286,6 @@ class CameraStateMachine:
             time.sleep(self._resource_sample_interval)
 
     def record_resource_sample(self, now: float | None = None) -> None:
-        from catcam.monitoring import resources as resource_monitor
-
         current_time = time.time() if now is None else now
         sampled_at = datetime.fromtimestamp(current_time)
         timestamp = sampled_at.isoformat(timespec="seconds")
@@ -289,7 +293,7 @@ class CameraStateMachine:
             sampled_at - timedelta(seconds=self._resource_retention_seconds)
         ).isoformat(timespec="seconds")
         health = self.get_health()
-        sample = resource_monitor.build_resource_sample(
+        sample = build_resource_sample(
             timestamp=timestamp,
             mode=self.state.value,
             viewer_count=self.viewer_count,
@@ -309,16 +313,8 @@ class CameraStateMachine:
             return
         if not ignore_cooldown:
             self._last_notification_time = now
-        try:
-            logger.debug("Sending notification: %s", message)
-            req = urllib.request.Request(
-                f"https://ntfy.sh/{settings.ntfy_topic}",
-                data=message.encode(),
-                headers={"Title": title},
-            )
-            urllib.request.urlopen(req, timeout=5)
-        except Exception as e:
-            logger.warning("Failed to send notification: %s", e)
+        logger.debug("Sending notification: %s", message)
+        send_ntfy_message(settings.ntfy_topic, title, message)
 
     def _record(self, thumbnail_frame: bytes | None = None, trigger: str = "Motion detected"):
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -537,21 +533,17 @@ class CameraStateMachine:
         )
 
     def get_resource_summary(self, hours: int = 24) -> dict:
-        from catcam.monitoring import resources as resource_monitor
-
         bounded_hours = min(max(hours, 1), 24 * 7)
         now = datetime.now()
         since = (now - timedelta(hours=bounded_hours)).isoformat(timespec="seconds")
         rows = resource_repository.list_resource_samples(since=since)
-        return resource_monitor.build_resource_summary(
+        return build_resource_summary(
             rows,
             generated_at=now.isoformat(timespec="seconds"),
             windows=_resource_summary_windows(bounded_hours),
         )
 
     def get_daily_resource_report(self, date: str | None = None) -> dict:
-        from catcam.monitoring import resources as resource_monitor
-
         report_date = date or datetime.now().date().isoformat()
         start = f"{report_date}T00:00:00"
         end = f"{report_date}T23:59:59"
@@ -560,7 +552,7 @@ class CameraStateMachine:
             for row in resource_repository.list_resource_samples(since=start)
             if row["timestamp"] <= end
         ]
-        return resource_monitor.build_daily_resource_report(rows, date=report_date)
+        return build_daily_resource_report(rows, date=report_date)
 
     def check_daily_resource_report(self, now: datetime | None = None) -> None:
         settings = get_settings()
