@@ -15,7 +15,6 @@ from catcam.monitoring import resource_repository
 from catcam.monitoring.detection import get_detector
 from catcam.monitoring.motion import MotionDetector
 from catcam.monitoring.resources import (
-    build_daily_ntfy_digest,
     build_daily_resource_report,
     build_resource_sample,
     build_resource_summary,

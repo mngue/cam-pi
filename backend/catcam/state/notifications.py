@@ -16,6 +16,6 @@ def send_ntfy_message(topic: str, title: str, message: str, tags: str | None = N
     if tags:
         request.add_header("Tags", tags)
     try:
-        urllib.request.urlopen(request, timeout=10)
+        urllib.request.urlopen(request, timeout=5)
     except Exception as exc:
         logger.warning("Failed to send ntfy notification: %s", exc)
