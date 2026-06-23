@@ -11,7 +11,7 @@ class FakeProcess:
 
 
 def test_build_health_snapshot_formats_values(monkeypatch, tmp_path):
-    import health
+    from catcam.monitoring import health
 
     monkeypatch.setattr(health.psutil, "cpu_percent", lambda interval=None: 18.234)
     monkeypatch.setattr(
@@ -73,7 +73,7 @@ def test_build_health_snapshot_formats_values(monkeypatch, tmp_path):
 
 
 def test_build_health_snapshot_allows_missing_temperature(monkeypatch, tmp_path):
-    import health
+    from catcam.monitoring import health
 
     monkeypatch.setattr(health.psutil, "cpu_percent", lambda interval=None: 0.0)
     monkeypatch.setattr(health.psutil, "virtual_memory", lambda: types.SimpleNamespace(percent=0.0, total=0))
@@ -105,7 +105,7 @@ def test_build_health_snapshot_allows_missing_temperature(monkeypatch, tmp_path)
 
 
 def test_build_health_snapshot_falls_back_when_system_probes_fail(monkeypatch, tmp_path):
-    import health
+    from catcam.monitoring import health
 
     def fail(*args, **kwargs):
         raise RuntimeError("probe failed")
@@ -149,7 +149,7 @@ def test_build_health_snapshot_falls_back_when_system_probes_fail(monkeypatch, t
 
 
 def test_build_health_snapshot_falls_back_when_probe_values_are_unreadable(monkeypatch, tmp_path):
-    import health
+    from catcam.monitoring import health
 
     class BrokenValue:
         @property
@@ -209,7 +209,7 @@ def test_build_health_snapshot_falls_back_when_probe_values_are_unreadable(monke
 
 
 def test_recent_error_log_handler_keeps_latest_records():
-    import health
+    from catcam.monitoring import health
 
     handler = health.RecentErrorLogHandler(capacity=2)
     logger = logging.getLogger("test-health-buffer")

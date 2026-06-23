@@ -64,12 +64,12 @@ run-no-build:
 
 dev:
 	@trap 'kill 0' EXIT; \
-	cd backend && UV_CACHE_DIR=.uv-cache $(UV) run uvicorn main:app --host 0.0.0.0 --port 8000 --reload & \
+	cd backend && UV_CACHE_DIR=.uv-cache $(UV) run uvicorn catcam.app:app --host 0.0.0.0 --port 8000 --reload & \
 	cd frontend && $(PNPM) run dev & \
 	wait
 
 dev-backend:
-	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) run uvicorn catcam.app:app --host 0.0.0.0 --port 8000 --reload
 
 dev-frontend:
 	cd frontend && $(PNPM) run dev

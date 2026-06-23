@@ -203,11 +203,22 @@ def import_camera_with_fakes(monkeypatch):
     monkeypatch.setitem(sys.modules, "picamera2.encoders", fake_encoders)
     monkeypatch.setitem(sys.modules, "picamera2.outputs", fake_outputs)
     monkeypatch.setitem(sys.modules, "prctl", fake_prctl)
-    sys.modules.pop("camera", None)
-    camera_module = importlib.import_module("camera")
+    for module_name in (
+        "catcam.camera.service",
+        "catcam.camera.outputs",
+        "catcam.camera.audio",
+        "catcam.camera.hardware",
+        "catcam.camera",
+    ):
+        sys.modules.pop(module_name, None)
+    camera_module = importlib.import_module("catcam.camera.service")
+    audio_module = importlib.import_module("catcam.camera.audio")
+    outputs_module = importlib.import_module("catcam.camera.outputs")
     monkeypatch.setattr(camera_module, "AudioRingBuffer", FakeAudioRingBuffer)
-    monkeypatch.setattr(camera_module, "AUDIO_SAMPLE_RATE", 10)
-    monkeypatch.setattr(camera_module, "AUDIO_SAMPLE_WIDTH_BYTES", 1)
+    monkeypatch.setattr(audio_module, "AUDIO_SAMPLE_RATE", 10)
+    monkeypatch.setattr(audio_module, "AUDIO_SAMPLE_WIDTH_BYTES", 1)
+    monkeypatch.setattr(camera_module, "is_audio_available", lambda: False)
+    monkeypatch.setattr(outputs_module, "_alsa_device_exists", lambda device: False)
     return camera_module
 
 
@@ -263,7 +274,7 @@ def test_monitoring_pipeline_sets_keyframe_interval_from_framerate(monkeypatch):
 
 def test_monitoring_pipeline_does_not_enable_audio_when_alsa_device_exists(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
-    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: True)
+    monkeypatch.setattr(camera_module, "is_audio_available", lambda: True)
     camera = camera_module.Camera()
 
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
@@ -505,7 +516,6 @@ def test_start_monitoring_pipeline_zero_clears_existing_monitoring_encoder(monke
 def test_record_video_clears_monitoring_state_before_direct_recording(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     camera = camera_module.Camera()
-    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: False)
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
     monitoring_encoder = camera._monitoring_encoder
     monitoring_output = camera._monitoring_output
@@ -584,7 +594,6 @@ def test_preroll_reconfigure_stop_failure_does_not_fallback_to_record_video(
 def test_record_video_stops_encoder_if_recording_sleep_raises(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
     camera = camera_module.Camera()
-    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: False)
     monkeypatch.setattr(
         camera_module.time,
         "sleep",
@@ -720,7 +729,6 @@ def test_preroll_clean_start_failure_tolerates_other_unregistered_cleanup_errors
 
 def test_preroll_recording_uses_ffmpeg_output_for_mp4(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
-    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: False)
     camera = camera_module.Camera()
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
     monkeypatch.setattr(camera_module.time, "sleep", lambda duration: None)
@@ -745,9 +753,27 @@ def test_preroll_recording_uses_ffmpeg_output_for_mp4(monkeypatch):
     assert calls == []
 
 
+def test_create_recording_output_uses_fresh_audio_probe(monkeypatch):
+    import_camera_with_fakes(monkeypatch)
+    outputs_module = importlib.import_module("catcam.camera.outputs")
+    calls = []
+
+    monkeypatch.setattr(
+        outputs_module,
+        "_alsa_device_exists",
+        lambda device: calls.append(device) or True,
+        raising=False,
+    )
+
+    output = outputs_module._create_recording_output("recordings/event/video.mp4")
+
+    assert isinstance(output, outputs_module.AlsaFfmpegOutput)
+    assert calls == [outputs_module.AUDIO_DEVICE]
+
+
 def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
-    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: True)
+    monkeypatch.setattr(camera_module, "is_audio_available", lambda: True)
     camera = camera_module.Camera()
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
     monkeypatch.setattr(camera_module.time, "sleep", lambda duration: None)
@@ -767,7 +793,8 @@ def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatc
     output = camera.picam2.start_encoder_calls[0][1]
     file_output = output.opened[0]
     assert isinstance(file_output, FakeFfmpegOutput)
-    assert not isinstance(file_output, camera_module.AlsaFfmpegOutput)
+    outputs_module = importlib.import_module("catcam.camera.outputs")
+    assert not isinstance(file_output, outputs_module.AlsaFfmpegOutput)
     assert file_output.kwargs == {}
     assert camera._audio_buffer.started == [38, 38]
     assert camera._audio_buffer.snapshots == [18]
@@ -915,7 +942,6 @@ def test_record_video_partial_start_failure_attempts_direct_encoder_cleanup(monk
     camera_module = import_camera_with_fakes(monkeypatch)
     camera = camera_module.Camera()
     FakePicamera2.fail_start_encoder_after_registering = True
-    monkeypatch.setattr(camera_module, "_alsa_device_exists", lambda device: False)
 
     with pytest.raises(RuntimeError, match="start encoder partial failure"):
         camera.record_video("recordings/event/video.mp4", duration=0)

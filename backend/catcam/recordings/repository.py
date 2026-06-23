@@ -10,11 +10,9 @@ cross-node sync.
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
@@ -303,109 +301,3 @@ def delete_recording(recording_id: str) -> None:
         _require_conn().execute(
             "DELETE FROM recordings WHERE id = ?", (recording_id,)
         )
-
-
-def insert_resource_sample(sample: dict) -> None:
-    with _lock:
-        _require_conn().execute(
-            """
-            INSERT INTO resource_samples (
-              timestamp, mode, viewer_count, recording_count, cpu_percent,
-              load_1m, load_5m, load_15m, memory_percent, process_memory_mb,
-              cpu_temp_c, disk_free_gb
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                sample["timestamp"],
-                sample["mode"],
-                int(sample["viewer_count"]),
-                int(sample["recording_count"]),
-                sample.get("cpu_percent"),
-                sample.get("load_1m"),
-                sample.get("load_5m"),
-                sample.get("load_15m"),
-                sample.get("memory_percent"),
-                sample.get("process_memory_mb"),
-                sample.get("cpu_temp_c"),
-                sample.get("disk_free_gb"),
-            ),
-        )
-
-
-def list_resource_samples(since: str | None = None, limit: int = 0) -> list[dict]:
-    sql = (
-        "SELECT timestamp, mode, viewer_count, recording_count, cpu_percent, "
-        "load_1m, load_5m, load_15m, memory_percent, process_memory_mb, "
-        "cpu_temp_c, disk_free_gb FROM resource_samples"
-    )
-    params: list[object] = []
-    if since:
-        sql += " WHERE timestamp >= ?"
-        params.append(since)
-    sql += " ORDER BY timestamp ASC"
-    if limit > 0:
-        sql += " LIMIT ?"
-        params.append(limit)
-
-    with _lock:
-        rows = _require_conn().execute(sql, params).fetchall()
-        return [dict(row) for row in rows]
-
-
-def prune_resource_samples(before: str) -> None:
-    with _lock:
-        _require_conn().execute("DELETE FROM resource_samples WHERE timestamp < ?", (before,))
-
-
-def _dir_size(rec_dir: Path) -> int:
-    """Sum sizes of immediate files + one level of subdirs (matches old cache logic)."""
-    total = 0
-    for entry in rec_dir.iterdir():
-        try:
-            if entry.is_file():
-                total += entry.stat().st_size
-            elif entry.is_dir():
-                total += sum(f.stat().st_size for f in entry.iterdir() if f.is_file())
-        except FileNotFoundError:
-            continue
-    return total
-
-
-def index_recording_dir(rec_dir: Path) -> bool:
-    """Index a single on-disk recording directory into the DB.
-
-    Returns True iff a detections.json was parsed (caller may then delete it).
-    Safe to call repeatedly: uses INSERT OR REPLACE semantics through an
-    explicit UPDATE for analysis data.
-    """
-    rec_id = rec_dir.name
-    try:
-        dt = datetime.strptime(rec_id, "%Y-%m-%d_%H-%M-%S")
-        timestamp = dt.strftime("%Y-%m-%d %H:%M:%S")
-    except ValueError:
-        timestamp = rec_id
-
-    size = _dir_size(rec_dir)
-    has_thumbnail = (rec_dir / "thumbnail.jpg").exists()
-
-    insert_recording(rec_id, timestamp, size, has_thumbnail)
-    update_size(rec_id, size)
-
-    det_path = rec_dir / "detections.json"
-    if not det_path.exists():
-        return False
-
-    try:
-        data = json.loads(det_path.read_text())
-    except Exception:
-        logger.warning("Could not parse %s, skipping detection payload", det_path)
-        return False
-
-    update_analysis(
-        rec_id,
-        has_human=bool(data.get("has_human", False)),
-        has_cat=bool(data.get("has_cat", False)),
-        analyzed_at=str(data.get("analyzed_at", "")),
-        frames=data.get("frames", []) or [],
-    )
-    return True

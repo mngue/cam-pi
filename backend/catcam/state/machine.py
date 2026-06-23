@@ -2,19 +2,26 @@ import logging
 import shutil
 import threading
 import time
-import urllib.request
 from datetime import datetime, timedelta
-from enum import Enum
 from pathlib import Path
 
 import cv2
 import psutil
 
-import db
-from camera import get_camera
-from detection import get_detector
-from motion import MotionDetector
-from settings import get_settings
+from catcam.camera import get_camera
+from catcam.config.settings import get_settings
+from catcam.monitoring import resource_repository
+from catcam.monitoring.detection import get_detector
+from catcam.monitoring.motion import MotionDetector
+from catcam.monitoring.resources import (
+    build_daily_resource_report,
+    build_resource_sample,
+    build_resource_summary,
+)
+from catcam.recordings import repository as db
+from catcam.recordings import storage
+from catcam.state.notifications import send_ntfy_message
+from catcam.state.types import CameraState
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +39,6 @@ def _resource_summary_windows(hours: int) -> tuple[tuple[str, int], ...]:
     if window not in windows:
         windows.append(window)
     return tuple(windows)
-
-
-class CameraState(Enum):
-    STREAMING = "streaming"
-    MONITORING = "monitoring"
-    RECORDING = "recording"
 
 
 class CameraStateMachine:
@@ -278,8 +279,6 @@ class CameraStateMachine:
             time.sleep(self._resource_sample_interval)
 
     def record_resource_sample(self, now: float | None = None) -> None:
-        import resource_monitor
-
         current_time = time.time() if now is None else now
         sampled_at = datetime.fromtimestamp(current_time)
         timestamp = sampled_at.isoformat(timespec="seconds")
@@ -287,15 +286,15 @@ class CameraStateMachine:
             sampled_at - timedelta(seconds=self._resource_retention_seconds)
         ).isoformat(timespec="seconds")
         health = self.get_health()
-        sample = resource_monitor.build_resource_sample(
+        sample = build_resource_sample(
             timestamp=timestamp,
             mode=self.state.value,
             viewer_count=self.viewer_count,
             recording_count=len(self.get_recordings()),
             health=health,
         )
-        db.insert_resource_sample(sample)
-        db.prune_resource_samples(cutoff)
+        resource_repository.insert_resource_sample(sample)
+        resource_repository.prune_resource_samples(cutoff)
 
     def _notify(self, message: str, title: str = "Cat Cam", ignore_cooldown: bool = False):
         settings = get_settings()
@@ -307,16 +306,8 @@ class CameraStateMachine:
             return
         if not ignore_cooldown:
             self._last_notification_time = now
-        try:
-            logger.debug("Sending notification: %s", message)
-            req = urllib.request.Request(
-                f"https://ntfy.sh/{settings.ntfy_topic}",
-                data=message.encode(),
-                headers={"Title": title},
-            )
-            urllib.request.urlopen(req, timeout=5)
-        except Exception as e:
-            logger.warning("Failed to send notification: %s", e)
+        logger.debug("Sending notification: %s", message)
+        send_ntfy_message(settings.ntfy_topic, title, message)
 
     def _record(self, thumbnail_frame: bytes | None = None, trigger: str = "Motion detected"):
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -356,7 +347,7 @@ class CameraStateMachine:
         self._free_disk_space()
 
         try:
-            size = db._dir_size(rec_dir)
+            size = storage.directory_size(rec_dir)
             db.insert_recording(
                 timestamp,
                 datetime.strptime(timestamp, "%Y-%m-%d_%H-%M-%S").strftime("%Y-%m-%d %H:%M:%S"),
@@ -459,7 +450,7 @@ class CameraStateMachine:
                 frames=detection_frames,
             )
             # Refresh size now that frames/*.jpg have been written.
-            db.update_size(rec_dir.name, db._dir_size(rec_dir))
+            db.update_size(rec_dir.name, storage.directory_size(rec_dir))
             logger.info(
                 "Detection analysis complete for %s: human=%s cat=%s (%d frame(s) with detections)",
                 rec_dir.name,
@@ -491,7 +482,7 @@ class CameraStateMachine:
                             rec_dir.name,
                             settings.retention_days,
                         )
-                        shutil.rmtree(rec_dir)
+                        storage.remove_recording_dir(rec_dir)
                         db.delete_recording(rec_dir.name)
                         rec_dirs.remove(rec_dir)
                 except ValueError:
@@ -507,7 +498,7 @@ class CameraStateMachine:
                 free // 1_048_576,
                 oldest.name,
             )
-            shutil.rmtree(oldest)
+            storage.remove_recording_dir(oldest)
             db.delete_recording(oldest.name)
 
     def get_recordings(
@@ -520,8 +511,8 @@ class CameraStateMachine:
         return db.list_recordings(limit=limit, before=before, after=after, subject=subject)
 
     def get_health(self) -> dict:
-        import health
-        from camera import is_audio_available
+        from catcam.monitoring import health
+        from catcam.camera import is_audio_available
 
         latest = self.get_recordings(limit=1)
         last_recording_time = latest[0]["timestamp"] if latest else None
@@ -535,30 +526,26 @@ class CameraStateMachine:
         )
 
     def get_resource_summary(self, hours: int = 24) -> dict:
-        import resource_monitor
-
         bounded_hours = min(max(hours, 1), 24 * 7)
         now = datetime.now()
         since = (now - timedelta(hours=bounded_hours)).isoformat(timespec="seconds")
-        rows = db.list_resource_samples(since=since)
-        return resource_monitor.build_resource_summary(
+        rows = resource_repository.list_resource_samples(since=since)
+        return build_resource_summary(
             rows,
             generated_at=now.isoformat(timespec="seconds"),
             windows=_resource_summary_windows(bounded_hours),
         )
 
     def get_daily_resource_report(self, date: str | None = None) -> dict:
-        import resource_monitor
-
         report_date = date or datetime.now().date().isoformat()
         start = f"{report_date}T00:00:00"
         end = f"{report_date}T23:59:59"
         rows = [
             row
-            for row in db.list_resource_samples(since=start)
+            for row in resource_repository.list_resource_samples(since=start)
             if row["timestamp"] <= end
         ]
-        return resource_monitor.build_daily_resource_report(rows, date=report_date)
+        return build_daily_resource_report(rows, date=report_date)
 
     def check_daily_resource_report(self, now: datetime | None = None) -> None:
         settings = get_settings()
@@ -591,12 +578,11 @@ class CameraStateMachine:
         """Delete recording subdirectories by ID and remove their DB rows."""
         deleted = []
         for rec_id in ids:
-            rec_dir = self.recordings_dir / rec_id
-            # Verify the path stays within recordings_dir (path traversal guard)
-            if rec_dir.resolve().parent != self.recordings_dir.resolve():
+            rec_dir = storage.safe_recording_dir(self.recordings_dir, rec_id)
+            if rec_dir is None:
                 continue
             if rec_dir.is_dir():
-                shutil.rmtree(rec_dir)
+                storage.remove_recording_dir(rec_dir)
                 deleted.append(rec_id)
         if deleted:
             db.delete_recordings(deleted)

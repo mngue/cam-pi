@@ -86,7 +86,7 @@ def state_module(monkeypatch):
     fake_detection = types.ModuleType("detection")
     fake_detection.get_detector = lambda: None
 
-    fake_camera = types.ModuleType("camera")
+    fake_camera = types.ModuleType("catcam.camera")
     fake_camera.get_camera = lambda: FakeCamera()
 
     fake_cv2 = types.ModuleType("cv2")
@@ -102,14 +102,16 @@ def state_module(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "motion", fake_motion)
     monkeypatch.setitem(sys.modules, "detection", fake_detection)
-    monkeypatch.setitem(sys.modules, "camera", fake_camera)
+    monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
 
-    sys.modules.pop("state", None)
-    module = importlib.import_module("state")
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
+    module = importlib.import_module("catcam.state.machine")
     yield module
-    sys.modules.pop("state", None)
+    sys.modules.pop("catcam.state.machine", None)
+    sys.modules.pop("catcam.state", None)
 
 
 class FixedDateTime(datetime):

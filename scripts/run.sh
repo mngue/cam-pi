@@ -47,4 +47,4 @@ fi
 
 echo "Starting Cat Cam server..."
 cd "$ROOT/backend"
-"$UV_BIN" run uvicorn main:app --host 0.0.0.0 --port 8000
+"$UV_BIN" run uvicorn catcam.app:app --host 0.0.0.0 --port 8000

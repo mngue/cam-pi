@@ -30,7 +30,7 @@ cd frontend && pnpm run build  # Production build to dist/
 ```bash
 cd backend && uv sync --dev
 cd backend && uv run pytest -v
-cd backend && uv run uvicorn main:app --host 0.0.0.0 --port 8000
+cd backend && uv run uvicorn catcam.app:app --host 0.0.0.0 --port 8000
 ```
 
 ### systemd service
@@ -51,7 +51,7 @@ single-camera node. A Pi with `backend/cameras.json` behaves as the hub UI and
 lists the configured camera nodes. There is no separate camera-only deployment
 path.
 
-### State Machine (backend/state.py)
+### State Machine (`backend/catcam/state/machine.py`)
 
 The core logic is a three-state machine in `CameraStateMachine`:
 
@@ -69,11 +69,13 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 ### Backend modules
 
-- **main.py**: FastAPI app, API endpoints, settings endpoints, serves built frontend from `frontend/dist/`
-- **camera.py**: Picamera2 singleton wrapper — YUV420 video configuration, JPEG capture/MJPEG streaming, circular H.264 video pre-roll, rolling PCM audio pre-roll via `arecord`, FFmpeg MP4 muxing
-- **motion.py**: OpenCV frame differencing (downscale to 320x240, Gaussian blur, threshold at 25.0 pixel diff / 0.5% area)
-- **state.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, disk space management (auto-deletes oldest recordings when <1GB free)
-- **db.py**: SQLite recording index used for listing/filtering recordings and metadata
+- **catcam/app.py**: FastAPI app entrypoint, lifespan hooks, route registration, and built frontend static serving from `frontend/dist/`
+- **catcam/api/routes/**: API endpoints for streaming, status, recordings, settings, cameras, and resource monitoring
+- **catcam/camera/**: Picamera2 singleton wrapper, camera hardware setup, JPEG capture/MJPEG streaming, circular H.264 video pre-roll, rolling PCM audio pre-roll via `arecord`, and FFmpeg MP4 muxing
+- **catcam/monitoring/motion.py**: OpenCV frame differencing (downscale to 320x240, Gaussian blur, threshold at 25.0 pixel diff / 0.5% area)
+- **catcam/state/machine.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, and disk space management (auto-deletes oldest recordings when <1GB free)
+- **catcam/recordings/repository.py**: SQLite recording index used for listing/filtering recordings and metadata
+- **catcam/config/settings.py**: Persistent settings model and defaults
 
 ### Recording pipeline
 
@@ -112,14 +114,14 @@ Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost
 
 ## Key Configuration
 
-- Camera resolution: derived from sensor mode unless explicitly passed; 10fps default (camera.py)
-- Camera video format: YUV420 main stream (camera.py)
+- Camera resolution: derived from sensor mode unless explicitly passed; 10fps default (`catcam/camera/`)
+- Camera video format: YUV420 main stream (`catcam/camera/`)
 - Recording duration: 30s default, configurable in settings
 - Pre-record duration: 5s default, configurable in settings
-- Audio device: ALSA `hw:3,0`; pre-roll audio uses `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (camera.py)
-- Viewer timeout: 5s grace period (state.py)
+- Audio device: ALSA `hw:3,0`; pre-roll audio uses `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
+- Viewer timeout: 5s grace period (`catcam/state/machine.py`)
 - Motion thresholds: 25.0 pixel diff, 0.5% area defaults, configurable in settings
-- Min free disk: 1GB before auto-cleanup (state.py)
+- Min free disk: 1GB before auto-cleanup (`catcam/state/machine.py`)
 - Frontend stream timeout: 60s auto-pause (LiveFeed.tsx)
 - Camera registry: `backend/cameras.json` (optional, single-camera fallback)
 - Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
