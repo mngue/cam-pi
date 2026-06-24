@@ -129,23 +129,24 @@ function App() {
               />
             </div>
             <div className="main-recordings">
-              <button
-                className="recordings-collapse-button"
-                onClick={() => setRecordingsCollapsed((collapsed) => !collapsed)}
-                title={recordingsCollapsed ? "Show recordings" : "Hide recordings"}
-                aria-label={recordingsCollapsed ? "Show recordings" : "Hide recordings"}
-                aria-expanded={!recordingsCollapsed}
-              >
-                <span className="recordings-collapse-icon">
-                  {recordingsCollapsed ? "‹" : "›"}
-                </span>
-                <span className="recordings-collapse-label">Recordings</span>
-              </button>
-              <RecordingList
-                key={`rec-${activeCamera.id}`}
-                onSelect={handleSelectRecording}
-                baseUrl={baseUrl}
-              />
+              {recordingsCollapsed ? (
+                <button
+                  className="recordings-collapse-button"
+                  onClick={() => setRecordingsCollapsed(false)}
+                  title="Show recordings"
+                  aria-label="Show recordings"
+                  aria-expanded="false"
+                >
+                  <span className="recordings-collapse-icon">‹</span>
+                </button>
+              ) : (
+                <RecordingList
+                  key={`rec-${activeCamera.id}`}
+                  onSelect={handleSelectRecording}
+                  baseUrl={baseUrl}
+                  onCollapse={() => setRecordingsCollapsed(true)}
+                />
+              )}
             </div>
           </div>
         )}

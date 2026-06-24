@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { recordingThumbnailUrl } from "../api/mediaUrls";
 import {
   flattenRecordings,
@@ -11,6 +12,7 @@ import DateRangePicker from "./DateRangePicker";
 interface Props {
   onSelect: (recording: Recording) => void;
   baseUrl?: string;
+  onCollapse?: () => void;
 }
 
 function formatSize(bytes: number): string {
@@ -47,7 +49,7 @@ function toDatetimeLocal(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function RecordingList({ onSelect, baseUrl = "" }: Props) {
+function RecordingList({ onSelect, baseUrl = "", onCollapse }: Props) {
   const [visibleRecordings, setVisibleRecordings] = useState<Recording[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState(false);
@@ -248,6 +250,32 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     </button>
   );
 
+  const collapseButton = onCollapse ? (
+    <button
+      className="recordings-panel-toggle"
+      onClick={onCollapse}
+      title="Hide recordings"
+      aria-label="Hide recordings"
+    >
+      ›
+    </button>
+  ) : null;
+
+  const renderHeader = (actions?: ReactNode) => (
+    <div className="recordings-header">
+      <h2>
+        Recordings {filterButton}
+        {refreshing && (
+          <span className="recordings-refreshing"> updating…</span>
+        )}
+      </h2>
+      <div className="recordings-header-actions">
+        {actions}
+        {collapseButton}
+      </div>
+    </div>
+  );
+
   const filterDrawer = (
     <div className={`filter-drawer-wrapper${showFilterDrawer ? " open" : ""}`}>
       <div className="filter-drawer">
@@ -323,16 +351,19 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   );
 
   if (loading) {
-    return <div className="recordings-loading">Loading recordings...</div>;
+    return (
+      <div className="recordings">
+        {renderHeader()}
+        <div className="recordings-loading">Loading recordings...</div>
+      </div>
+    );
   }
 
   if (recordings.length === 0 && !loading) {
     if (hasActiveFilter) {
       return (
         <div className="recordings">
-          <div className="recordings-header">
-            <h2>Recordings {filterButton}</h2>
-          </div>
+          {renderHeader()}
           {filterDrawer}
           <div className="recordings-empty">
             No recordings match this filter.
@@ -341,22 +372,19 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       );
     }
     return (
-      <div className="recordings-empty">
-        No recordings yet. Motion-triggered recordings will appear here.
+      <div className="recordings">
+        {renderHeader()}
+        <div className="recordings-empty">
+          No recordings yet. Motion-triggered recordings will appear here.
+        </div>
       </div>
     );
   }
 
   return (
     <div className="recordings">
-      <div className="recordings-header">
-        <h2>
-          Recordings {filterButton}
-          {refreshing && (
-            <span className="recordings-refreshing"> updating…</span>
-          )}
-        </h2>
-        <div className="recordings-header-actions">
+      {renderHeader(
+        <>
           {editing && selected.size > 0 && (
             <button
               className="delete-button"
@@ -372,8 +400,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           >
             {editing ? "Done" : "Edit"}
           </button>
-        </div>
-      </div>
+        </>,
+      )}
       {filterDrawer}
       {editing && recordings.length > 1 && (
         <button className="select-all-button" onClick={selectAll}>

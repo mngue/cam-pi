@@ -207,9 +207,8 @@ input:focus-visible {
 
 @media (min-width: 769px) {
   .recordings-collapse-button {
-    width: 2rem;
-    height: 2rem;
-    margin: 0.75rem 0.75rem -0.25rem auto;
+    width: 40px;
+    height: 40px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -223,7 +222,29 @@ input:focus-visible {
     transition: var(--btn-transition);
   }
 
+  .recordings-panel-toggle {
+    width: 2rem;
+    height: 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--btn-color-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    cursor: pointer;
+    font-size: 1.25rem;
+    line-height: 1;
+    transition: var(--btn-transition);
+  }
+
   .recordings-collapse-button:hover {
+    color: var(--btn-color);
+    border-color: var(--btn-border-color-hover);
+    background: var(--btn-bg-hover);
+  }
+
+  .recordings-panel-toggle:hover {
     color: var(--btn-color);
     border-color: var(--btn-border-color-hover);
     background: var(--btn-bg-hover);
@@ -234,38 +255,20 @@ input:focus-visible {
     line-height: 1;
   }
 
-  .recordings-collapse-label {
-    display: none;
-  }
-
   .main-layout.recordings-collapsed .main-recordings {
-    width: 54px;
+    width: 44px;
     max-height: none;
-    overflow: hidden;
-  }
-
-  .main-layout.recordings-collapsed .main-recordings > :not(.recordings-collapse-button) {
-    display: none;
+    overflow: visible;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    backdrop-filter: none;
   }
 
   .main-layout.recordings-collapsed .recordings-collapse-button {
-    width: 100%;
-    min-height: 12rem;
-    height: auto;
     margin: 0;
-    border: none;
-    border-radius: var(--card-radius);
-    flex-direction: column;
-    gap: 0.65rem;
-  }
-
-  .main-layout.recordings-collapsed .recordings-collapse-label {
-    display: block;
-    writing-mode: vertical-rl;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 0.76rem;
-    font-weight: 700;
+    position: sticky;
+    top: 1rem;
   }
 }
 
