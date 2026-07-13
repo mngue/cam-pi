@@ -16,6 +16,15 @@ make run
 make dev
 ```
 
+Back up the current node settings and optional camera registry:
+
+```bash
+make export-config
+```
+
+This writes `backend/catcam-config.json`. Pass `--output` directly to
+`backend/scripts/export_config.py` when a different destination is needed.
+
 Backend tests:
 
 ```bash

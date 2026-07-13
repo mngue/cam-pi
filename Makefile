@@ -6,7 +6,7 @@ VENV := $(BACKEND_DIR)/.venv
 UV_CACHE_DIR ?= $(BACKEND_DIR)/.uv-cache
 APT_PACKAGES := python3-picamera2 python3-libcamera
 
-.PHONY: help install install-backend install-backend-pi install-apt install-frontend build download-models run run-no-build dev dev-backend dev-frontend test test-backend svc-start svc-stop svc-restart logs clean-backend-venv
+.PHONY: help install install-backend install-backend-pi install-apt install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend svc-start svc-stop svc-restart logs clean-backend-venv
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -16,6 +16,7 @@ help:
 	@echo "  make install-frontend    Install frontend packages with pnpm"
 	@echo "  make build               Build frontend assets served by the backend"
 	@echo "  make download-models     Download model files for subject detection"
+	@echo "  make export-config       Back up settings and cameras.json"
 	@echo "  make run                 Build frontend and start the full app on :8000"
 	@echo "  make run-no-build        Start the full app without rebuilding frontend"
 	@echo "  make dev                 Start backend and frontend dev servers"
@@ -50,6 +51,9 @@ build:
 
 download-models:
 	bash scripts/download_models.sh
+
+export-config:
+	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) run python scripts/export_config.py
 
 test: test-backend
 
