@@ -1,0 +1,76 @@
+/* =============================================
+   HEADER
+   ============================================= */
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--layout-gap);
+  padding: var(--header-pad);
+  background: var(--header-bg);
+  color: var(--header-color);
+  border-bottom: var(--header-border);
+}
+
+.brand-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+header h1 {
+  font-size: var(--header-h1-size);
+  font-weight: 760;
+  color: var(--header-color);
+  line-height: 1;
+}
+
+.brand-group span {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.camera-tabs {
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.camera-tab {
+  flex: 0 0 auto;
+  padding: 0.4rem 0.75rem;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--btn-color-muted);
+  background: var(--btn-bg);
+  border: 1px solid;
+  border-color: var(--btn-border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--btn-shadow);
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.camera-tab:hover {
+  color: var(--btn-color);
+  border-color: var(--btn-border-color-hover);
+}
+
+.camera-tab.active {
+  color: var(--header-color);
+  background: var(--accent-bg);
+  border-color: var(--btn-border-color-active);
+  box-shadow: var(--btn-shadow-active);
+}
+

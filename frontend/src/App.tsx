@@ -7,6 +7,7 @@ import { detectionFrameUrl, recordingVideoUrl } from "./api/mediaUrls";
 import { useCameraRegistry } from "./hooks/useCameraRegistry";
 import { useRecordingDetections } from "./hooks/useRecordingDetections";
 import { useTheme } from "./hooks/useTheme";
+import { useModalDialog } from "./hooks/useModalDialog";
 import { Camera, DetectionFrame, Recording } from "./types";
 
 // In dev mode the frontend runs on a different port than the backend.
@@ -22,6 +23,8 @@ function App() {
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
   const [previewFrame, setPreviewFrame] = useState<{ frame: DetectionFrame; recordingId: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const recordingDialogRef = useRef<HTMLDivElement>(null);
+  const previewDialogRef = useRef<HTMLDivElement>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showHealth, setShowHealth] = useState(false);
   useTheme();
@@ -88,6 +91,16 @@ function App() {
   const baseUrl = activeCamera?.url ?? "";
   const detectionsQuery = useRecordingDetections(baseUrl, selectedRecording?.id);
   const detectionResult = detectionsQuery.data ?? null;
+  useModalDialog(
+    selectedRecording !== null && previewFrame === null,
+    recordingDialogRef,
+    () => setSelectedRecording(null),
+  );
+  useModalDialog(
+    previewFrame !== null,
+    previewDialogRef,
+    () => setPreviewFrame(null),
+  );
 
   return (
     <div className="app">
@@ -114,7 +127,11 @@ function App() {
         )}
         <div className="header-actions">
           <button className="stats-button" onClick={() => setShowHealth(true)}>Stats</button>
-          <button className="settings-gear" onClick={() => setShowSettings(true)}>&#x2699;</button>
+          <button
+            className="settings-gear"
+            onClick={() => setShowSettings(true)}
+            aria-label="Open settings"
+          >&#x2699;</button>
         </div>
       </header>
       <main>
@@ -125,6 +142,7 @@ function App() {
                 key={activeCamera.id}
                 active={!selectedRecording}
                 baseUrl={baseUrl}
+                cameraName={activeCamera.name}
                 streamTimeout={streamTimeout}
               />
             </div>
@@ -152,18 +170,31 @@ function App() {
         )}
         {selectedRecording && (
           <div className="modal-overlay" onClick={() => setSelectedRecording(null)}>
-            <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div
+              ref={recordingDialogRef}
+              className="modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="recording-modal-title"
+              tabIndex={-1}
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="modal-header">
                 <div className="modal-title-group">
-                  <h3>{selectedRecording.timestamp}</h3>
+                  <h3 id="recording-modal-title">{selectedRecording.timestamp}</h3>
                   <a
                     className="modal-download"
                     href={recordingVideoUrl(baseUrl, selectedRecording.id)}
                     download
                     title="Download"
+                    aria-label="Download recording"
                   >⬇</a>
                 </div>
-                <button onClick={() => setSelectedRecording(null)}>✕</button>
+                <button
+                  data-autofocus
+                  onClick={() => setSelectedRecording(null)}
+                  aria-label="Close recording"
+                >✕</button>
               </div>
               <div className="modal-body">
                 <video
@@ -185,7 +216,8 @@ function App() {
                           .map(d => `${d.class === 'person' ? '👤' : '🐱'} ${Math.round(d.confidence * 100)}%`)
                           .join('  ');
                         return (
-                          <div
+                          <button
+                            type="button"
                             key={frame.frame_index}
                             className="detection-frame"
                             title={tooltip}
@@ -213,7 +245,7 @@ function App() {
                                 </span>
                               )}
                             </div>
-                          </div>
+                          </button>
                         );
                       })}
                     </div>
@@ -224,7 +256,15 @@ function App() {
           </div>
         )}
         {previewFrame && (
-          <div className="preview-overlay" onClick={() => setPreviewFrame(null)}>
+          <div
+            ref={previewDialogRef}
+            className="preview-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Detection frame preview"
+            tabIndex={-1}
+            onClick={() => setPreviewFrame(null)}
+          >
             <img
               className="preview-img"
               src={detectionFrameUrl(baseUrl, previewFrame.recordingId, previewFrame.frame.thumbnail)}

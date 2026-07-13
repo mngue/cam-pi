@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
+import { useModalDialog } from "../hooks/useModalDialog";
 import type { BackendSettings } from "../types";
 
 interface Props {
@@ -21,9 +22,11 @@ function SettingsModal({
   const [localStreamTimeout, setLocalStreamTimeout] = useState(streamTimeout);
   const [error, setError] = useState<string | null>(null);
   const loadedSettingsRef = useRef<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const settingsQuery = useSettings(baseUrl);
   const updateSettingsMutation = useUpdateSettings(baseUrl);
   const saving = updateSettingsMutation.isPending;
+  useModalDialog(true, dialogRef, onClose);
 
   useEffect(() => {
     if (
@@ -87,12 +90,21 @@ function SettingsModal({
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div
+        ref={dialogRef}
         className="modal settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h3>Settings</h3>
-          <button onClick={onClose}>&#x2715;</button>
+          <h3 id="settings-modal-title">Settings</h3>
+          <button
+            data-autofocus
+            onClick={onClose}
+            aria-label="Close settings"
+          >&#x2715;</button>
         </div>
         <div className="settings-body">
           {!settings ? (

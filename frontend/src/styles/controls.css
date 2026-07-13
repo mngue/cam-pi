@@ -1,0 +1,62 @@
+/* =============================================
+   ICON BUTTONS (gear)
+   ============================================= */
+
+.stats-button {
+  height: 2.25rem;
+  padding: 0 0.75rem;
+  background: var(--icon-btn-bg);
+  border: var(--icon-btn-border);
+  border-color: var(--icon-btn-border-color);
+  box-shadow: var(--icon-btn-shadow);
+  color: var(--icon-btn-color);
+  cursor: pointer;
+  border-radius: var(--radius);
+  transition: var(--btn-transition);
+  font-family: var(--font);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.stats-button:hover {
+  color: var(--icon-btn-color-hover);
+  background: var(--btn-bg-hover);
+  border-color: var(--btn-border-color-hover);
+}
+
+.settings-gear {
+  background: var(--icon-btn-bg);
+  border: var(--icon-btn-border);
+  border-color: var(--icon-btn-border-color);
+  box-shadow: var(--icon-btn-shadow);
+  color: var(--icon-btn-color);
+  cursor: pointer;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border-radius: var(--radius);
+  transition: var(--btn-transition);
+  line-height: 1;
+  font-family: var(--font);
+  font-size: 1.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings-gear:hover {
+  color: var(--icon-btn-color-hover);
+  background: var(--btn-bg-hover);
+  border-color: var(--btn-border-color-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

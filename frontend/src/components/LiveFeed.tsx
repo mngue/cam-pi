@@ -8,18 +8,21 @@ import type { Status } from "../types";
 interface LiveFeedProps {
   active?: boolean;
   baseUrl?: string;
+  cameraName?: string;
   streamTimeout?: number;
 }
 
 function LiveFeed({
   active = true,
   baseUrl = "",
+  cameraName = "Camera",
   streamTimeout,
 }: LiveFeedProps) {
   const STREAM_TIMEOUT_MS = (streamTimeout ?? 60) * 1000;
   const [streaming, setStreaming] = useState(true);
   const [streamKey, setStreamKey] = useState(Date.now());
   const [optimisticRecording, setOptimisticRecording] = useState(false);
+  const [now, setNow] = useState(() => new Date());
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const statusQuery = useStatus(baseUrl, 2000, true);
@@ -89,6 +92,13 @@ function LiveFeed({
     }
   }, [statusQuery.data]);
 
+  useEffect(() => {
+    if (!streaming || !active) return;
+    setNow(new Date());
+    const interval = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(interval);
+  }, [streaming, active]);
+
   const handleResume = () => {
     setStreamKey(Date.now());
     setStreaming(true);
@@ -153,6 +163,16 @@ function LiveFeed({
               alt="Live camera feed"
               className="feed-image"
             />
+            <div className="feed-overlay">
+              <div className="feed-overlay-context">
+                <strong>{cameraName}</strong>
+                <span>{now.toLocaleString()}</span>
+              </div>
+              <div className="feed-overlay-state">
+                {isRecording && <span className="feed-rec-indicator">REC</span>}
+                <span>{status?.mode ?? "connecting"}</span>
+              </div>
+            </div>
             <div className="feed-pause-hint">❚❚</div>
           </div>
         ) : (
@@ -165,13 +185,19 @@ function LiveFeed({
       </div>
       {isLive && (
         <div className="feed-toolbar">
-          <button className="toolbar-button" onClick={stopStream} title="Pause">
+          <button
+            className="toolbar-button"
+            onClick={stopStream}
+            title="Pause"
+            aria-label="Pause live feed"
+          >
             ❚❚
           </button>
           <button
             className="toolbar-button"
             onClick={handleSnapshot}
             title="Save snapshot"
+            aria-label="Save snapshot"
           >
             📷
           </button>
@@ -180,6 +206,7 @@ function LiveFeed({
             onClick={handleStartRecording}
             disabled={isRecording || recordingStarting}
             title={isRecording ? "Recording in progress" : "Start recording"}
+            aria-label={isRecording ? "Recording in progress" : "Start recording"}
           >
             REC
           </button>

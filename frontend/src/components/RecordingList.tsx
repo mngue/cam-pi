@@ -244,6 +244,8 @@ function RecordingList({ onSelect, baseUrl = "", onCollapse }: Props) {
       className={`filter-button ${hasActiveFilter ? "active" : ""}`}
       onClick={showFilterDrawer ? () => setShowFilterDrawer(false) : openDrawer}
       title="Filter recordings"
+      aria-label={showFilterDrawer ? "Close recording filters" : "Filter recordings"}
+      aria-expanded={showFilterDrawer}
     >
       <span className="filter-icon">&#x25BD;</span>
       {hasActiveFilter && <span className="filter-dot" />}

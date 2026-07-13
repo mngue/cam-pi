@@ -1,0 +1,311 @@
+/* =============================================
+   RECORDINGS
+   ============================================= */
+
+.recordings {
+  margin-top: 0;
+  padding: var(--card-pad);
+}
+
+.recordings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.recordings-header h2 {
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.recordings-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.edit-button {
+  padding: 0.3rem 0.6rem;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--btn-color-muted);
+  background: var(--btn-bg);
+  border: 1px solid;
+  border-color: var(--btn-border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--btn-shadow);
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.edit-button:hover {
+  color: var(--btn-color);
+  border-color: var(--btn-border-color-hover);
+  background: var(--btn-bg-hover);
+}
+
+.edit-button.active {
+  color: var(--accent);
+  border-color: var(--btn-border-color-active);
+  box-shadow: var(--btn-shadow-active);
+}
+
+.delete-button {
+  padding: 0.4rem 0.75rem;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--delete-color);
+  background: linear-gradient(180deg, var(--delete-bg), #bf3939);
+  border: 1px solid;
+  border-color: var(--btn-border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--btn-shadow);
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.delete-button:hover {
+  background: var(--delete-bg-hover);
+}
+
+.delete-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+[data-theme="dark"] .delete-button {
+  border: none;
+}
+
+.select-all-button {
+  display: block;
+  width: 100%;
+  padding: 0.5rem;
+  margin-bottom: 0.5rem;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--btn-color-muted);
+  background: var(--btn-bg);
+  border: 1px dashed;
+  border-color: var(--btn-border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--btn-shadow);
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.select-all-button:hover {
+  color: var(--btn-color);
+  border-color: var(--btn-border-color-hover);
+}
+
+.recordings-loading,
+.recordings-empty {
+  color: var(--text-muted);
+  padding: 2rem 1rem;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: rgba(10, 13, 12, 0.28);
+}
+
+.recordings-refreshing {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  margin-left: 0.5rem;
+}
+
+.subject-filter {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.subject-filter-btn {
+  flex: 1;
+  padding: 0.3rem 0.5rem;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--btn-color-muted);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--btn-shadow);
+  cursor: pointer;
+  transition: var(--btn-transition);
+  white-space: nowrap;
+}
+
+.subject-filter-btn:hover {
+  color: var(--btn-color);
+  border-color: var(--btn-border-color-hover);
+}
+
+.subject-filter-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.recording-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.recording-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.recording-item.selected .recording-button {
+  border-color: var(--recording-selected-border);
+  background: var(--recording-selected-bg);
+  color: var(--recording-selected-color);
+}
+
+.recording-checkbox {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.recording-checkbox input {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+
+.recording-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-height: 84px;
+  padding: 0.65rem 0.75rem;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent),
+    var(--bg-elevated);
+  border: 1px solid;
+  border-color: var(--btn-border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--btn-shadow);
+  color: var(--text);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  transition: var(--btn-transition);
+}
+
+.recording-button:hover {
+  background: var(--recording-hover-bg);
+  border-color: var(--btn-border-color-hover);
+  transform: translateY(-1px);
+}
+
+.recording-icon {
+  font-size: 1.5rem;
+  width: 80px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: var(--thumbnail-border);
+  border-radius: var(--thumbnail-radius);
+  background: #0a0d0c;
+}
+
+.recording-thumbnail {
+  width: 80px;
+  height: 60px;
+  object-fit: cover;
+  border-radius: var(--thumbnail-radius);
+  border: var(--thumbnail-border);
+  flex-shrink: 0;
+}
+
+.recording-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.recording-time {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.recording-badges {
+  display: flex;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.55rem 0.15rem 0.2rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.badge-icon {
+  height: 1.6em;
+  width: 1.6em;
+  object-fit: cover;
+  border-radius: 50%;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.badge.badge-icon-only {
+  padding: 0.15rem;
+  gap: 0;
+}
+
+.badge-human {
+  background: rgba(73, 155, 211, 0.16);
+  color: #8ecbff;
+  border: 1px solid rgba(142, 203, 255, 0.18);
+}
+
+.badge-cat {
+  background: rgba(244, 201, 93, 0.15);
+  color: #ffd988;
+  border: 1px solid rgba(255, 217, 136, 0.18);
+}
+
+.recording-meta {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.recording-play {
+  font-size: 1.25rem;
+  color: var(--text-muted);
+  width: 1.75rem;
+  height: 1.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: rgba(10, 13, 12, 0.38);
+  flex-shrink: 0;
+}
+

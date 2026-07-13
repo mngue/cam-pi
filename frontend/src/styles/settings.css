@@ -1,0 +1,126 @@
+/* =============================================
+   SETTINGS
+   ============================================= */
+
+.settings-modal {
+  width: 100%;
+  max-width: 480px;
+}
+
+.settings-body {
+  padding: 1rem;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--modal-bg);
+}
+
+.settings-section {
+  margin-bottom: 1.5rem;
+}
+
+.settings-section h4 {
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--section-h4-color);
+  text-transform: var(--section-h4-transform);
+  letter-spacing: var(--section-h4-spacing);
+  font-weight: bold;
+  margin-bottom: 0.75rem;
+  border-bottom: var(--section-h4-border);
+  padding-bottom: 2px;
+}
+
+.settings-toggle,
+.settings-range,
+.settings-input {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.6rem 0;
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  color: var(--text);
+}
+
+.settings-range {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.settings-range span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.settings-range input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent-input);
+}
+
+.settings-input input[type="text"] {
+  background: var(--input-bg);
+  border: var(--input-border-width) solid;
+  border-color: var(--input-border-color);
+  box-shadow: var(--input-shadow);
+  border-radius: var(--input-radius);
+  color: var(--input-color);
+  padding: var(--input-pad);
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  width: 180px;
+}
+
+.settings-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent-input);
+}
+
+.settings-error {
+  color: var(--error);
+  font-size: var(--font-size-sm);
+  padding: 0.5rem 0;
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 1rem;
+  border-top: var(--section-bottom-border);
+}
+
+.settings-cancel,
+.settings-save {
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius);
+  font-size: var(--font-size-sm);
+  font-family: var(--font);
+  cursor: pointer;
+}
+
+.settings-cancel {
+  color: var(--btn-color);
+  background: var(--btn-bg);
+  border: 1px solid;
+  border-color: var(--btn-border-color);
+  box-shadow: var(--btn-shadow);
+}
+
+.settings-cancel:hover {
+  background: var(--btn-bg-hover);
+  border-color: var(--btn-border-color-hover);
+}
+
+.settings-save {
+  background: linear-gradient(180deg, #45e389, var(--accent));
+  border: none;
+  color: var(--save-btn-color);
+  font-weight: 500;
+}
+
+.settings-save:disabled {
+  opacity: 0.5;
+}
+

@@ -1,0 +1,211 @@
+/* =============================================
+   HEALTH
+   ============================================= */
+
+.health-modal {
+  width: min(720px, 100%);
+}
+
+.health-modal .modal-title-group {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+
+.health-modal .modal-title-group span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.health-body {
+  padding: 1rem;
+  max-height: 76vh;
+  overflow-y: auto;
+  background: var(--modal-bg);
+}
+
+.health-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.health-stat-card {
+  min-width: 0;
+  padding: 0.85rem;
+  background: rgba(10, 13, 12, 0.42);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.health-stat-card span,
+.health-detail-grid span {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+}
+
+.health-stat-card strong {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--text);
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+
+.health-stat-card small {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.health-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.health-section {
+  min-width: 0;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.health-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.health-section-header h4 {
+  color: var(--section-h4-color);
+  font-size: var(--font-size-sm);
+  text-transform: var(--section-h4-transform);
+  letter-spacing: var(--section-h4-spacing);
+}
+
+.health-section-header span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.health-section-wide {
+  grid-column: 1 / -1;
+}
+
+.health-mode {
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-soft);
+  border-radius: 999px;
+  padding: 0.25rem 0.55rem;
+}
+
+.health-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem 1rem;
+}
+
+.health-detail-grid strong {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.health-policy-note {
+  margin-top: 1rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.resource-digest {
+  margin-top: 1rem;
+  padding: 0.85rem;
+  color: var(--text);
+  background: rgba(10, 13, 12, 0.36);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.health-error-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  list-style: none;
+}
+
+.health-error {
+  padding: 0.7rem;
+  background: rgba(255, 93, 93, 0.08);
+  border: 1px solid rgba(255, 93, 93, 0.22);
+  border-radius: var(--radius);
+}
+
+.health-error div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.health-error strong {
+  color: var(--error);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+}
+
+.health-error span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+.health-error p {
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.health-empty {
+  color: var(--text-muted);
+  padding: 1.25rem;
+  text-align: center;
+  background: rgba(10, 13, 12, 0.28);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.health-error-state {
+  color: var(--error);
+  border-color: rgba(255, 93, 93, 0.28);
+}
+
+@media (max-width: 768px) {
+  .health-stat-grid,
+  .health-sections,
+  .health-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+

@@ -1,7 +1,10 @@
+import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getDailyResourceReport, getResourceSummary } from "../api/cameraApi";
 import { queryKeys } from "../api/queryKeys";
 import { useStatus } from "../hooks/useStatus";
+import { useSettings } from "../hooks/useSettings";
+import { useModalDialog } from "../hooks/useModalDialog";
 import type { HealthError, ResourceWindowSummary, Status } from "../types";
 
 interface Props {
@@ -155,7 +158,10 @@ function ResourceBaseline({ window }: { window: ResourceWindowSummary | undefine
 }
 
 function HealthModal({ baseUrl, onClose }: Props) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog(true, dialogRef, onClose);
   const statusQuery = useStatus(baseUrl, 5000, true);
+  const settingsQuery = useSettings(baseUrl);
   const resourceSummaryQuery = useQuery({
     queryKey: queryKeys.resourceSummary(baseUrl, 24),
     queryFn: () => getResourceSummary(baseUrl, 24),
@@ -176,10 +182,12 @@ function HealthModal({ baseUrl, onClose }: Props) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div
+        ref={dialogRef}
         className="modal health-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="health-modal-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
@@ -187,7 +195,11 @@ function HealthModal({ baseUrl, onClose }: Props) {
             <h3 id="health-modal-title">Camera Health</h3>
             <span>Updated {formatUpdatedAt(statusQuery.dataUpdatedAt)}</span>
           </div>
-          <button onClick={onClose} aria-label="Close camera health">
+          <button
+            data-autofocus
+            onClick={onClose}
+            aria-label="Close camera health"
+          >
             &#x2715;
           </button>
         </div>
@@ -270,6 +282,31 @@ function HealthModal({ baseUrl, onClose }: Props) {
                       value={formatTimestamp(health?.last_recording_time)}
                     />
                   </div>
+                </section>
+
+                <section className="health-section">
+                  <div className="health-section-header">
+                    <h4>Storage Policy</h4>
+                  </div>
+                  <div className="health-detail-grid">
+                    <HealthDetail
+                      label="Free Space"
+                      value={formatGb(health?.disk_free_gb)}
+                    />
+                    <HealthDetail
+                      label="Retention"
+                      value={
+                        settingsQuery.data?.retention_days == null
+                          ? "Unknown"
+                          : `${settingsQuery.data.retention_days} days`
+                      }
+                    />
+                  </div>
+                  <p className="health-policy-note">
+                    Recordings older than the retention window are removed.
+                    If free space falls below 1 GB, Cat Cam deletes the oldest
+                    recordings first until enough space is available.
+                  </p>
                 </section>
 
                 <section className="health-section">
