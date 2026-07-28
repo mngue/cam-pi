@@ -12,7 +12,6 @@ import DateRangePicker from "./DateRangePicker";
 interface Props {
   onSelect: (recording: Recording) => void;
   baseUrl?: string;
-  onCollapse?: () => void;
 }
 
 function formatSize(bytes: number): string {
@@ -49,7 +48,7 @@ function toDatetimeLocal(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function RecordingList({ onSelect, baseUrl = "", onCollapse }: Props) {
+function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [visibleRecordings, setVisibleRecordings] = useState<Recording[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState(false);
@@ -252,17 +251,6 @@ function RecordingList({ onSelect, baseUrl = "", onCollapse }: Props) {
     </button>
   );
 
-  const collapseButton = onCollapse ? (
-    <button
-      className="recordings-panel-toggle"
-      onClick={onCollapse}
-      title="Hide recordings"
-      aria-label="Hide recordings"
-    >
-      ›
-    </button>
-  ) : null;
-
   const renderHeader = (actions?: ReactNode) => (
     <div className="recordings-header">
       <h2>
@@ -273,7 +261,6 @@ function RecordingList({ onSelect, baseUrl = "", onCollapse }: Props) {
       </h2>
       <div className="recordings-header-actions">
         {actions}
-        {collapseButton}
       </div>
     </div>
   );

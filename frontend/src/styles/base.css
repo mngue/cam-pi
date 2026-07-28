@@ -55,14 +55,8 @@ textarea:focus-visible,
   position: relative;
 }
 
-.main-layout {
-  display: flex;
-  gap: var(--layout-gap);
-  align-items: flex-start;
-}
-
 .main-feed {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   background: var(--card-bg);
   border: var(--card-border);
@@ -73,10 +67,7 @@ textarea:focus-visible,
 }
 
 .main-recordings {
-  width: 360px;
-  flex-shrink: 0;
-  max-height: calc(100vh - 6rem);
-  overflow-y: auto;
+  width: 100%;
   background: var(--card-bg);
   border: var(--card-border);
   border-radius: var(--card-radius);
@@ -84,86 +75,8 @@ textarea:focus-visible,
   backdrop-filter: blur(14px);
 }
 
-.recordings-collapse-button {
-  display: none;
-}
-
-@media (min-width: 769px) {
-  .recordings-collapse-button {
-    width: 40px;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--btn-color-muted);
-    background: var(--btn-bg);
-    border: 1px solid;
-    border-color: var(--btn-border-color);
-    border-radius: var(--radius);
-    box-shadow: var(--btn-shadow);
-    cursor: pointer;
-    transition: var(--btn-transition);
-  }
-
-  .recordings-panel-toggle {
-    width: 2rem;
-    height: 2rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--btn-color-muted);
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    cursor: pointer;
-    font-size: 1.25rem;
-    line-height: 1;
-    transition: var(--btn-transition);
-  }
-
-  .recordings-collapse-button:hover {
-    color: var(--btn-color);
-    border-color: var(--btn-border-color-hover);
-    background: var(--btn-bg-hover);
-  }
-
-  .recordings-panel-toggle:hover {
-    color: var(--btn-color);
-    border-color: var(--btn-border-color-hover);
-    background: var(--btn-bg-hover);
-  }
-
-  .recordings-collapse-icon {
-    font-size: 1.25rem;
-    line-height: 1;
-  }
-
-  .main-layout.recordings-collapsed .main-recordings {
-    width: 44px;
-    max-height: none;
-    overflow: visible;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    backdrop-filter: none;
-  }
-
-  .main-layout.recordings-collapsed .recordings-collapse-button {
-    margin: 0;
-    position: sticky;
-    top: 1rem;
-  }
-}
-
 @media (max-width: 768px) {
-  .main-layout {
-    flex-direction: column;
-  }
-  .main-feed {
-    width: 100%;
-  }
   .main-recordings {
-    width: 100%;
     max-height: none;
     overflow-y: visible;
   }
@@ -240,4 +153,3 @@ textarea:focus-visible,
     font-size: 0.78rem;
   }
 }
-

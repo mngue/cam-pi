@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { stopStream as stopStreamRequest } from "../api/cameraApi";
 import { ApiError } from "../api/client";
-import { snapshotUrl, stopStreamUrl, streamUrl } from "../api/mediaUrls";
+import { snapshotUrl, streamUrl } from "../api/mediaUrls";
 import { useStartRecording, useStatus } from "../hooks/useStatus";
 import type { Status } from "../types";
 
@@ -42,8 +41,7 @@ function LiveFeed({
       imgRef.current.src = "";
     }
     setStreaming(false);
-    stopStreamRequest(baseUrl).catch(() => {});
-  }, [baseUrl]);
+  }, []);
 
   const clearStreamTimeout = useCallback(() => {
     if (timeoutRef.current) {
@@ -73,18 +71,6 @@ function LiveFeed({
       stopStream();
     }
   }, [active, stopStream]);
-
-  // Notify backend on page close/navigate and on unmount (camera switch)
-  useEffect(() => {
-    const handleUnload = () => {
-      navigator.sendBeacon(stopStreamUrl(baseUrl));
-    };
-    window.addEventListener("beforeunload", handleUnload);
-    return () => {
-      window.removeEventListener("beforeunload", handleUnload);
-      navigator.sendBeacon(stopStreamUrl(baseUrl));
-    };
-  }, [baseUrl]);
 
   useEffect(() => {
     if (statusQuery.data && statusQuery.data.mode !== "recording") {
@@ -156,7 +142,7 @@ function LiveFeed({
         {error ? (
           <div className="feed-error">{error}</div>
         ) : isLive ? (
-          <div className="feed-live" onClick={stopStream}>
+          <div className="feed-live">
             <img
               ref={imgRef}
               src={streamUrl(baseUrl, streamKey)}
@@ -173,7 +159,6 @@ function LiveFeed({
                 <span>{status?.mode ?? "connecting"}</span>
               </div>
             </div>
-            <div className="feed-pause-hint">❚❚</div>
           </div>
         ) : (
           <div className="feed-paused">

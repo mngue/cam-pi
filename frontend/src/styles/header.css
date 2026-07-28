@@ -74,3 +74,45 @@ header h1 {
   box-shadow: var(--btn-shadow-active);
 }
 
+.view-tabs {
+  display: flex;
+  width: min(100%, 22rem);
+  gap: 0.35rem;
+  margin: 0 0 var(--layout-gap);
+  padding: 0.3rem;
+  background: rgba(10, 13, 12, 0.48);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.view-tab {
+  flex: 1;
+  padding: 0.55rem 1rem;
+  color: var(--btn-color-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font-family: var(--font);
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.view-tab:hover {
+  color: var(--btn-color);
+  background: var(--btn-bg-hover);
+}
+
+.view-tab.active {
+  color: var(--header-color);
+  background: var(--accent-bg);
+  border-color: var(--btn-border-color-active);
+  box-shadow: var(--btn-shadow-active);
+}
+
+@media (max-width: 768px) {
+  .view-tabs {
+    width: 100%;
+  }
+}

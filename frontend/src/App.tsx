@@ -16,10 +16,12 @@ import { Camera, DetectionFrame, Recording } from "./types";
 const LOCAL_BASE = import.meta.env.DEV
   ? `http://${window.location.hostname}:8000`
   : "";
-const RECORDINGS_COLLAPSED_KEY = "recordings_collapsed";
+
+type AppView = "live" | "recordings";
 
 function App() {
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
+  const [activeView, setActiveView] = useState<AppView>("live");
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
   const [previewFrame, setPreviewFrame] = useState<{ frame: DetectionFrame; recordingId: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -32,9 +34,6 @@ function App() {
     const stored = localStorage.getItem("stream_timeout");
     return stored ? parseInt(stored, 10) : 60;
   });
-  const [recordingsCollapsed, setRecordingsCollapsed] = useState(() => (
-    localStorage.getItem(RECORDINGS_COLLAPSED_KEY) === "true"
-  ));
 
   const cameraRegistryQuery = useCameraRegistry(LOCAL_BASE);
   const fallbackCamera = useMemo<Camera>(
@@ -62,10 +61,6 @@ function App() {
       return cameras[0];
     });
   }, [cameras]);
-
-  useEffect(() => {
-    localStorage.setItem(RECORDINGS_COLLAPSED_KEY, String(recordingsCollapsed));
-  }, [recordingsCollapsed]);
 
   const handleSelectRecording = (rec: Recording) => {
     setSelectedRecording({ ...rec, camera_id: activeCamera?.id });
@@ -134,38 +129,49 @@ function App() {
           >&#x2699;</button>
         </div>
       </header>
+      {activeCamera && (
+        <nav className="view-tabs" aria-label="Camera views">
+          <button
+            className={`view-tab ${activeView === "live" ? "active" : ""}`}
+            onClick={() => {
+              setActiveView("live");
+              setSelectedRecording(null);
+            }}
+            aria-current={activeView === "live" ? "page" : undefined}
+          >
+            Live
+          </button>
+          <button
+            className={`view-tab ${activeView === "recordings" ? "active" : ""}`}
+            onClick={() => {
+              setActiveView("recordings");
+              setSelectedRecording(null);
+            }}
+            aria-current={activeView === "recordings" ? "page" : undefined}
+          >
+            Recordings
+          </button>
+        </nav>
+      )}
       <main>
-        {activeCamera && (
-          <div className={`main-layout ${recordingsCollapsed ? "recordings-collapsed" : ""}`}>
-            <div className="main-feed">
-              <LiveFeed
-                key={activeCamera.id}
-                active={!selectedRecording}
-                baseUrl={baseUrl}
-                cameraName={activeCamera.name}
-                streamTimeout={streamTimeout}
-              />
-            </div>
-            <div className="main-recordings">
-              {recordingsCollapsed ? (
-                <button
-                  className="recordings-collapse-button"
-                  onClick={() => setRecordingsCollapsed(false)}
-                  title="Show recordings"
-                  aria-label="Show recordings"
-                  aria-expanded="false"
-                >
-                  <span className="recordings-collapse-icon">‹</span>
-                </button>
-              ) : (
-                <RecordingList
-                  key={`rec-${activeCamera.id}`}
-                  onSelect={handleSelectRecording}
-                  baseUrl={baseUrl}
-                  onCollapse={() => setRecordingsCollapsed(true)}
-                />
-              )}
-            </div>
+        {activeCamera && activeView === "live" && (
+          <div className="main-feed">
+            <LiveFeed
+              key={activeCamera.id}
+              active={!selectedRecording}
+              baseUrl={baseUrl}
+              cameraName={activeCamera.name}
+              streamTimeout={streamTimeout}
+            />
+          </div>
+        )}
+        {activeCamera && activeView === "recordings" && (
+          <div className="main-recordings">
+            <RecordingList
+              key={`rec-${activeCamera.id}`}
+              onSelect={handleSelectRecording}
+              baseUrl={baseUrl}
+            />
           </div>
         )}
         {selectedRecording && (
