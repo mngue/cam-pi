@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from catcam.api.range_response import range_file_response
 from catcam.recordings import repository as db
 from catcam.recordings.storage import safe_recording_dir
 from catcam.state import get_state_machine
@@ -79,16 +80,20 @@ def get_detection_frame(recording_id: str, filename: str):
 
 
 @router.get("/recordings/{recording_id}")
-def get_recording(recording_id: str):
+def get_recording(recording_id: str, request: Request):
     sm = get_state_machine()
     rec_dir = safe_recording_dir(sm.recordings_dir, recording_id)
     if rec_dir is None:
         return JSONResponse(status_code=404, content={"error": "Recording not found"})
     filepath = rec_dir / "video.mp4"
-    if not filepath.exists():
+    try:
+        stat_result = filepath.stat()
+    except FileNotFoundError:
         return JSONResponse(status_code=404, content={"error": "Recording not found"})
-    return FileResponse(
+    return range_file_response(
         filepath,
+        request.headers.get("range"),
         media_type="video/mp4",
         filename=f"{recording_id}.mp4",
+        stat_result=stat_result,
     )
