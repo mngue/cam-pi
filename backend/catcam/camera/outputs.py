@@ -66,15 +66,31 @@ def _create_recording_output(filepath: str, include_audio: bool = True):
     return FfmpegOutput(filepath)
 
 
-def _mux_audio_into_mp4(filepath: str, pcm: bytes):
-    if not pcm:
-        return
+def _finalize_mp4(filepath: str, pcm: bytes = b""):
+    """Rewrite the recording so playback can start before the whole file lands.
 
+    FFmpeg writes the moov atom (the frame index) after the media data by
+    default, so a player has to fetch the entire file before it can decode a
+    single frame. `+faststart` moves moov to the front. When there is pre-roll
+    audio to mux we fold both into one pass; otherwise we remux in place.
+
+    This runs as a separate `subprocess.run` rather than as a flag on the live
+    recording command because `+faststart` rewrites the file when FFmpeg exits,
+    and picamera2 may terminate that process mid-rewrite.
+    """
     video_path = Path(filepath)
+    output_path = video_path.with_suffix(".faststart.mp4")
     audio_path = video_path.with_suffix(".audio.wav")
-    muxed_path = video_path.with_suffix(".with_audio.mp4")
+    audio_input: list[str] = []
+    # Without pre-roll PCM the file may already carry live ALSA audio, so copy
+    # every stream through rather than re-encoding or dropping it.
+    codec_args = ["-c:v", "copy", "-c:a", "aac", "-shortest"] if pcm else ["-c", "copy"]
+
     try:
-        _write_pcm_wav(audio_path, pcm)
+        if pcm:
+            _write_pcm_wav(audio_path, pcm)
+            audio_input = ["-i", str(audio_path)]
+
         subprocess.run(
             [
                 "ffmpeg",
@@ -83,24 +99,19 @@ def _mux_audio_into_mp4(filepath: str, pcm: bytes):
                 "-y",
                 "-i",
                 str(video_path),
-                "-i",
-                str(audio_path),
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-shortest",
-                str(muxed_path),
-            ],
+            ]
+            + audio_input
+            + codec_args
+            + ["-movflags", "+faststart", str(output_path)],
             check=True,
         )
-        muxed_path.replace(video_path)
+        output_path.replace(video_path)
     finally:
         try:
             audio_path.unlink()
         except FileNotFoundError:
             pass
         try:
-            muxed_path.unlink()
+            output_path.unlink()
         except FileNotFoundError:
             pass

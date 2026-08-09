@@ -850,7 +850,7 @@ def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatc
     muxes = []
     monkeypatch.setattr(
         camera_module,
-        "_mux_audio_into_mp4",
+        "_finalize_mp4",
         lambda filepath, pcm: muxes.append((filepath, pcm)),
     )
 

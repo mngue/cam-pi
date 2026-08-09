@@ -23,7 +23,7 @@ from catcam.camera.hardware import (
     _pick_resolution,
     _pick_sensor_mode,
 )
-from catcam.camera.outputs import _create_recording_output, _mux_audio_into_mp4
+from catcam.camera.outputs import _create_recording_output, _finalize_mp4
 from catcam.config.settings import get_settings
 
 
@@ -319,9 +319,9 @@ class Camera:
                     if recording_error is not None:
                         raise recording_error
                     try:
-                        _mux_audio_into_mp4(filepath, audio_pcm)
+                        _finalize_mp4(filepath, audio_pcm)
                     except Exception:
-                        logger.exception("Failed to mux pre-roll audio into %s", filepath)
+                        logger.exception("Failed to finalize pre-roll recording %s", filepath)
 
             if fallback_to_record_video:
                 self._record_video_unlocked(filepath, duration)
@@ -350,6 +350,10 @@ class Camera:
             time.sleep(duration)
         finally:
             self.picam2.stop_encoder(encoder)
+        try:
+            _finalize_mp4(filepath)
+        except Exception:
+            logger.exception("Failed to finalize recording %s", filepath)
 
 
 # Singleton instance

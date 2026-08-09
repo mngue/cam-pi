@@ -83,6 +83,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 - Monitoring starts a Picamera2 `H264Encoder(repeat=True, iperiod=framerate)` into `CircularOutput2` for video pre-roll.
 - If ALSA device `hw:3,0` exists, `AudioRingBuffer` starts `arecord` and keeps raw 48kHz mono PCM for the pre-roll/post-trigger window.
 - On motion, `record_with_preroll()` opens an FFmpeg MP4 output for the circular video buffer, waits only the post-trigger recording duration, closes the video output, snapshots `pre_record_seconds + recording_duration` of audio, writes a temporary WAV, then muxes audio into the MP4 with FFmpeg.
+- Every recording path ends in `_finalize_mp4()`, which remuxes the file with `-movflags +faststart` so the moov atom precedes the media data. Without it players must download the whole clip before the first frame decodes. Audio muxing and faststart share one FFmpeg pass; with no pre-roll PCM it is a plain `-c copy` remux that preserves any live ALSA audio. This runs as a separate `subprocess.run` rather than as a flag on the live recording command, because `+faststart` rewrites the file when FFmpeg exits and picamera2 may terminate that process mid-rewrite.
 - If `pre_record_seconds` is 0, recording uses the direct `H264Encoder` + FFmpeg path with live ALSA audio when available.
 - Pre-roll audio buffering is separate from the Picamera2 encoder; do not re-enable encoder/PyAV audio for the circular video path.
 
@@ -125,6 +126,7 @@ Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost
 - Frontend stream timeout: 60s auto-pause (LiveFeed.tsx)
 - Camera registry: `backend/cameras.json` (optional, single-camera fallback)
 - Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
+- Recordings written before the faststart fix still have moov at the end; convert them in place with `uv run python scripts/faststart_recordings.py` (idempotent, `--dry-run` to preview)
 
 ## Tech Stack
 
