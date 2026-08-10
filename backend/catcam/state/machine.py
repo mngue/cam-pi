@@ -411,14 +411,26 @@ class CameraStateMachine:
                 # Every sampled frame is a thumbnail candidate, including ones
                 # with no detections — a sharp empty frame still beats a blurry
                 # one when the clip has no cat or person in it at all.
-                candidates.append(
-                    Candidate(
-                        frame_index=frame_idx,
-                        jpeg=frame_bytes,
-                        subject_score=score_detections(dets),
-                        sharpness=sharpness(bgr),
+                #
+                # Thumbnail selection is a nice-to-have bolted onto analysis:
+                # scoring a frame must never cost the recording its detection
+                # results, so a bad frame is dropped as a candidate and the loop
+                # carries on.
+                try:
+                    candidates.append(
+                        Candidate(
+                            frame_index=frame_idx,
+                            jpeg=frame_bytes,
+                            subject_score=score_detections(dets),
+                            sharpness=sharpness(bgr),
+                        )
                     )
-                )
+                except Exception:
+                    logger.exception(
+                        "Failed to score frame %d of %s as a thumbnail candidate",
+                        frame_idx,
+                        rec_dir.name,
+                    )
 
                 if not dets:
                     continue
@@ -457,17 +469,24 @@ class CameraStateMachine:
                     }
                 )
 
-            best = pick_best(candidates)
-            if best is not None:
-                (rec_dir / "thumbnail.jpg").write_bytes(best.jpeg)
-                db.set_has_thumbnail(rec_dir.name, True)
-                logger.info(
-                    "Promoted frame %d as thumbnail for %s (subject=%.3f sharpness=%.1f)",
-                    best.frame_index,
-                    rec_dir.name,
-                    best.subject_score,
-                    best.sharpness,
-                )
+            # A failed promotion degrades to "keep the existing trigger
+            # thumbnail"; it must not skip the update_analysis/update_size calls
+            # below, or the recording would lose analysis results it has already
+            # written frames/*.jpg for.
+            try:
+                best = pick_best(candidates)
+                if best is not None:
+                    (rec_dir / "thumbnail.jpg").write_bytes(best.jpeg)
+                    db.set_has_thumbnail(rec_dir.name, True)
+                    logger.info(
+                        "Promoted frame %d as thumbnail for %s (subject=%.3f sharpness=%.1f)",
+                        best.frame_index,
+                        rec_dir.name,
+                        best.subject_score,
+                        best.sharpness,
+                    )
+            except Exception:
+                logger.exception("Failed to promote a thumbnail for %s", rec_dir.name)
 
             db.update_analysis(
                 rec_dir.name,

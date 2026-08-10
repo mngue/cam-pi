@@ -137,6 +137,60 @@ def test_unreadable_video_leaves_the_trigger_thumbnail_untouched(tmp_path, monke
     assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-frame"
 
 
+def test_frame_scoring_failure_still_persists_analysis(tmp_path, monkeypatch):
+    """A raise while scoring a candidate must not cost the recording its analysis."""
+    from catcam.recordings import repository as db
+
+    frames = [_flat_frame(10 + i) for i in range(10)]
+    frames[3] = _detailed_frame(3)
+    cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
+
+    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+
+    import catcam.state.machine as machine
+
+    def boom(_bgr):
+        raise cv2.error("bad channel count")
+
+    monkeypatch.setattr(machine, "sharpness", boom)
+
+    sm._analyze_recording(rec_dir)
+
+    payload = db.get_recording_detections("2026-06-01_12-00-00")
+    assert payload is not None
+    assert payload["analyzed_at"]
+    assert [f["frame_index"] for f in payload["frames"]] == [3]
+    # Every candidate failed, so the trigger thumbnail is left alone.
+    assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-frame"
+    assert (rec_dir / "frames" / "00003.jpg").exists()
+
+
+def test_promotion_failure_still_persists_analysis(tmp_path, monkeypatch):
+    """A raise while promoting the winner must not cost the recording its analysis."""
+    from catcam.recordings import repository as db
+
+    frames = [_flat_frame(10 + i) for i in range(10)]
+    frames[3] = _detailed_frame(3)
+    cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
+
+    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+
+    import catcam.state.machine as machine
+
+    def boom(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(machine.db, "set_has_thumbnail", boom)
+
+    sm._analyze_recording(rec_dir)
+
+    payload = db.get_recording_detections("2026-06-01_12-00-00")
+    assert payload is not None
+    assert payload["analyzed_at"]
+    assert [f["frame_index"] for f in payload["frames"]] == [3]
+    assert (rec_dir / "frames" / "00003.jpg").exists()
+
+
 def test_promotion_marks_the_recording_as_having_a_thumbnail(tmp_path, monkeypatch):
     from catcam.recordings import repository as db
 
