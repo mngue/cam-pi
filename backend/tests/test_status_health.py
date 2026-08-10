@@ -190,14 +190,14 @@ def test_audio_availability_probe_is_cached_for_ttl(monkeypatch):
     camera = import_camera_with_fakes(monkeypatch)
     calls = []
 
-    def probe(device):
-        calls.append(device)
-        return len(calls) == 1
+    def probe():
+        calls.append(1)
+        return "hw:1,0" if len(calls) == 1 else None
 
-    assert camera._cached_audio_available(now=100.0, probe=probe) is True
-    assert camera._cached_audio_available(now=129.9, probe=probe) is True
-    assert camera._cached_audio_available(now=130.1, probe=probe) is False
-    assert calls == [camera.AUDIO_DEVICE, camera.AUDIO_DEVICE]
+    assert camera._cached_audio_device(now=100.0, probe=probe) == "hw:1,0"
+    assert camera._cached_audio_device(now=129.9, probe=probe) == "hw:1,0"
+    assert camera._cached_audio_device(now=130.1, probe=probe) is None
+    assert calls == [1, 1]
 
 
 def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):

@@ -11,11 +11,10 @@ from picamera2.encoders import H264Encoder
 from picamera2.outputs import CircularOutput2
 
 from catcam.camera.audio import (
-    AUDIO_DEVICE,
     AUDIO_PREROLL_ADVANCE_SECONDS,
     AudioRingBuffer,
     _advance_pcm_audio,
-    is_audio_available,
+    resolve_audio_device,
 )
 from catcam.camera.hardware import (
     CameraStartError,
@@ -46,7 +45,7 @@ class Camera:
         self._monitoring_encoder: H264Encoder | None = None
         self._monitoring_output: CircularOutput2 | None = None
         self._monitoring_pre_roll_seconds = 0
-        self._audio_buffer = AudioRingBuffer(AUDIO_DEVICE)
+        self._audio_buffer: AudioRingBuffer | None = None
         self._monitoring_lifecycle_lock = threading.Lock()
         self._configure()
 
@@ -180,9 +179,13 @@ class Camera:
             self._monitoring_pre_roll_seconds = pre_roll_seconds
 
     def _start_audio_buffer_locked(self, pre_roll_seconds: int):
-        if not is_audio_available():
+        device = resolve_audio_device()
+        if device is None:
             self._stop_audio_buffer_locked()
             return
+        if self._audio_buffer is None or self._audio_buffer.device != device:
+            self._stop_audio_buffer_locked()
+            self._audio_buffer = AudioRingBuffer(device)
         try:
             self._audio_buffer.start(
                 pre_roll_seconds
@@ -195,6 +198,8 @@ class Camera:
             self._stop_audio_buffer_locked()
 
     def _stop_audio_buffer_locked(self):
+        if self._audio_buffer is None:
+            return
         try:
             self._audio_buffer.stop()
         except Exception:
@@ -292,10 +297,11 @@ class Camera:
                         output.open_output(file_output)
                         circular_owns_output = True
                         time.sleep(duration)
-                        audio_pcm = self._audio_buffer.snapshot(
-                            pre_roll_seconds + duration + AUDIO_PREROLL_ADVANCE_SECONDS
-                        )
-                        audio_pcm = _advance_pcm_audio(audio_pcm, AUDIO_PREROLL_ADVANCE_SECONDS)
+                        if self._audio_buffer is not None:
+                            audio_pcm = self._audio_buffer.snapshot(
+                                pre_roll_seconds + duration + AUDIO_PREROLL_ADVANCE_SECONDS
+                            )
+                            audio_pcm = _advance_pcm_audio(audio_pcm, AUDIO_PREROLL_ADVANCE_SECONDS)
                     except Exception as exc:
                         logger.exception("Pre-roll recording failed")
                         recording_error = exc

@@ -7,7 +7,7 @@ import subprocess
 import prctl
 from picamera2.outputs import FfmpegOutput
 
-from catcam.camera.audio import AUDIO_DEVICE, AUDIO_SYNC_SECONDS, _alsa_device_exists, _write_pcm_wav
+from catcam.camera.audio import AUDIO_SYNC_SECONDS, _write_pcm_wav, resolve_audio_device
 
 
 class AlsaFfmpegOutput(FfmpegOutput):
@@ -56,11 +56,12 @@ class AlsaFfmpegOutput(FfmpegOutput):
 
 
 def _create_recording_output(filepath: str, include_audio: bool = True):
-    if include_audio and _alsa_device_exists(AUDIO_DEVICE):
+    device = resolve_audio_device() if include_audio else None
+    if device is not None:
         return AlsaFfmpegOutput(
             filepath,
             audio=True,
-            audio_device=AUDIO_DEVICE,
+            audio_device=device,
             audio_sync=AUDIO_SYNC_SECONDS,
         )
     return FfmpegOutput(filepath)

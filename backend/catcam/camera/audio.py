@@ -14,7 +14,6 @@ import prctl
 
 logger = logging.getLogger(__name__)
 
-AUDIO_DEVICE = "hw:3,0"
 AUDIO_SYNC_SECONDS = 0.2
 AUDIO_PREROLL_ADVANCE_SECONDS = 1.0
 AUDIO_SAMPLE_RATE = 48_000
@@ -23,7 +22,7 @@ AUDIO_SAMPLE_WIDTH_BYTES = 2
 AUDIO_AVAILABLE_TTL_SECONDS = 30.0
 
 _audio_available_lock = threading.Lock()
-_audio_available_cache: tuple[float, bool] | None = None
+_audio_available_cache: tuple[float, str | None] | None = None
 
 
 class AudioRingBuffer:
@@ -124,17 +123,11 @@ class AudioRingBuffer:
             self._total_bytes -= len(chunk)
 
 
-def _alsa_device_exists(device: str) -> bool:
-    """Check if an ALSA device (e.g. 'hw:3,0') is available.
+def _detect_capture_device() -> str | None:
+    """Return the first ALSA capture device from `arecord -l`, e.g. 'hw:1,0'.
 
-    Uses 'arecord -l' to list devices rather than opening the device,
-    since some hardware (e.g. Yeti mic) rejects default format probes.
+    USB audio card numbers depend on probe order, so hardcoding is fragile.
     """
-    try:
-        parts = device.split(":")[1].split(",")
-        card, dev = int(parts[0]), int(parts[1])
-    except (IndexError, ValueError):
-        return False
     try:
         result = subprocess.run(
             ["arecord", "-l"],
@@ -142,28 +135,41 @@ def _alsa_device_exists(device: str) -> bool:
             text=True,
             timeout=2,
         )
-        for line in result.stdout.splitlines():
-            if line.startswith(f"card {card}:") and f"device {dev}:" in line:
-                return True
-        return False
     except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+        return None
+    for line in result.stdout.splitlines():
+        if not line.startswith("card "):
+            continue
+        try:
+            after_card = line.split("card ", 1)[1]
+            card = int(after_card.split(":", 1)[0])
+            after_device = line.split("device ", 1)[1]
+            dev = int(after_device.split(":", 1)[0])
+        except (IndexError, ValueError):
+            continue
+        return f"hw:{card},{dev}"
+    return None
 
 
-def _cached_audio_available(now: float, probe: Callable[[str], bool]) -> bool:
+def _cached_audio_device(now: float, probe: Callable[[], str | None]) -> str | None:
     global _audio_available_cache
     with _audio_available_lock:
         if _audio_available_cache is not None:
-            checked_at, available = _audio_available_cache
+            checked_at, device = _audio_available_cache
             if now - checked_at < AUDIO_AVAILABLE_TTL_SECONDS:
-                return available
-        available = probe(AUDIO_DEVICE)
-        _audio_available_cache = (now, available)
-        return available
+                return device
+        device = probe()
+        _audio_available_cache = (now, device)
+        return device
+
+
+def resolve_audio_device() -> str | None:
+    """Return the currently-connected ALSA capture device, or None."""
+    return _cached_audio_device(time.time(), _detect_capture_device)
 
 
 def is_audio_available() -> bool:
-    return _cached_audio_available(time.time(), _alsa_device_exists)
+    return resolve_audio_device() is not None
 
 
 def _write_pcm_wav(filepath: Path, pcm: bytes):

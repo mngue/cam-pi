@@ -217,8 +217,8 @@ def import_camera_with_fakes(monkeypatch):
     monkeypatch.setattr(camera_module, "AudioRingBuffer", FakeAudioRingBuffer)
     monkeypatch.setattr(audio_module, "AUDIO_SAMPLE_RATE", 10)
     monkeypatch.setattr(audio_module, "AUDIO_SAMPLE_WIDTH_BYTES", 1)
-    monkeypatch.setattr(camera_module, "is_audio_available", lambda: False)
-    monkeypatch.setattr(outputs_module, "_alsa_device_exists", lambda device: False)
+    monkeypatch.setattr(camera_module, "resolve_audio_device", lambda: None)
+    monkeypatch.setattr(outputs_module, "resolve_audio_device", lambda: None)
     return camera_module
 
 
@@ -333,7 +333,7 @@ def test_monitoring_pipeline_sets_balanced_recording_bitrate(monkeypatch):
 
 def test_monitoring_pipeline_does_not_enable_audio_when_alsa_device_exists(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
-    monkeypatch.setattr(camera_module, "is_audio_available", lambda: True)
+    monkeypatch.setattr(camera_module, "resolve_audio_device", lambda: "hw:1,0")
     camera = camera_module.Camera()
 
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
@@ -830,20 +830,21 @@ def test_create_recording_output_uses_fresh_audio_probe(monkeypatch):
 
     monkeypatch.setattr(
         outputs_module,
-        "_alsa_device_exists",
-        lambda device: calls.append(device) or True,
+        "resolve_audio_device",
+        lambda: calls.append("probed") or "hw:1,0",
         raising=False,
     )
 
     output = outputs_module._create_recording_output("recordings/event/video.mp4")
 
     assert isinstance(output, outputs_module.AlsaFfmpegOutput)
-    assert calls == [outputs_module.AUDIO_DEVICE]
+    assert calls == ["probed"]
+    assert output.kwargs["audio_device"] == "hw:1,0"
 
 
 def test_preroll_recording_muxes_matching_audio_buffer_when_available(monkeypatch):
     camera_module = import_camera_with_fakes(monkeypatch)
-    monkeypatch.setattr(camera_module, "is_audio_available", lambda: True)
+    monkeypatch.setattr(camera_module, "resolve_audio_device", lambda: "hw:1,0")
     camera = camera_module.Camera()
     camera.start_monitoring_pipeline(pre_roll_seconds=5)
     monkeypatch.setattr(camera_module.time, "sleep", lambda duration: None)
