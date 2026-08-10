@@ -51,7 +51,13 @@ def get_thumbnail(recording_id: str):
     filepath = rec_dir / "thumbnail.jpg"
     if not filepath.exists():
         return JSONResponse(status_code=404, content={"error": "Thumbnail not found"})
-    return FileResponse(filepath, media_type="image/jpeg")
+    # Analysis overwrites this file a few seconds after the recording appears,
+    # so browsers must revalidate rather than pin the trigger frame.
+    return FileResponse(
+        filepath,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @router.get("/recordings/{recording_id}/detections")

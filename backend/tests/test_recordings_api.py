@@ -61,3 +61,14 @@ def test_recording_endpoint_rejects_range_beyond_end_of_file(tmp_path, monkeypat
 
     assert response.status_code == 416
     assert response.headers["content-range"] == "bytes */10"
+
+
+def test_thumbnail_response_asks_browsers_to_revalidate(tmp_path, monkeypatch):
+    """Thumbnails are overwritten after analysis, so a cached copy goes stale."""
+    client = recording_client(tmp_path, monkeypatch)
+    (tmp_path / "event" / "thumbnail.jpg").write_bytes(b"jpeg-bytes")
+
+    response = client.get("/recordings/event/thumbnail")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
