@@ -20,6 +20,7 @@ from catcam.monitoring.resources import (
 )
 from catcam.recordings import repository as db
 from catcam.recordings import storage
+from catcam.recordings.thumbnails import Candidate, pick_best, score_detections, sharpness
 from catcam.state.notifications import send_ntfy_message
 from catcam.state.types import CameraState
 
@@ -391,6 +392,7 @@ class CameraStateMachine:
             frames_dir = rec_dir / "frames"
 
             detection_frames = []
+            candidates: list[Candidate] = []
             has_human = False
             has_cat = False
 
@@ -405,6 +407,19 @@ class CameraStateMachine:
                 frame_bytes = bytes(buf)
 
                 dets = detector.detect(frame_bytes)
+
+                # Every sampled frame is a thumbnail candidate, including ones
+                # with no detections — a sharp empty frame still beats a blurry
+                # one when the clip has no cat or person in it at all.
+                candidates.append(
+                    Candidate(
+                        frame_index=frame_idx,
+                        jpeg=frame_bytes,
+                        subject_score=score_detections(dets),
+                        sharpness=sharpness(bgr),
+                    )
+                )
+
                 if not dets:
                     continue
 
@@ -440,6 +455,18 @@ class CameraStateMachine:
                             for d in dets
                         ],
                     }
+                )
+
+            best = pick_best(candidates)
+            if best is not None:
+                (rec_dir / "thumbnail.jpg").write_bytes(best.jpeg)
+                db.set_has_thumbnail(rec_dir.name, True)
+                logger.info(
+                    "Promoted frame %d as thumbnail for %s (subject=%.3f sharpness=%.1f)",
+                    best.frame_index,
+                    rec_dir.name,
+                    best.subject_score,
+                    best.sharpness,
                 )
 
             db.update_analysis(
