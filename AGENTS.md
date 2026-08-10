@@ -123,13 +123,13 @@ Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost
 - Recording duration: 30s default, configurable in settings
 - Pre-record duration: 5s default, configurable in settings
 - Audio device: auto-detected — `resolve_audio_device()` takes the first capture device from `arecord -l` (cached 30s), since USB card numbers depend on probe order. Pre-roll audio uses an `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
-- Auth: `BasicAuthMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. `CAMERA_PASS` sets the password, `CAMERA_USER` defaults to `admin`; both are read from the environment **per request**, so rotating them needs no restart. It **fails closed** — with no `CAMERA_PASS` the app answers only on loopback, so a deployment that forgot to set it is visibly broken from the network rather than silently open. Credentials live in `Environment=` lines in the systemd unit. Route tests must therefore either send credentials or use `tests/helpers.py:loopback_client`
-- Basic auth sends credentials as reversible base64. Over plain HTTP on the LAN they can be read off the wire — reach the camera over Tailscale for an encrypted path. uvicorn binds `0.0.0.0:8000`, so the port is open to the whole home network and auth is the only barrier
+- Config file: `backend/config.json` holds everything an operator sets — `auth` (`username`, `password`), `cameras` (empty means single-camera node), and `settings` (the flat keys the Settings modal edits). Git-ignored, written mode 600, owned by the app: the whole file is rewritten on Save, so comments do not survive. Managed by `catcam/config/store.py`, the only module that touches it
+- Auth: `BasicAuthMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. Credentials come from `config.json`; `CAMERA_USER`/`CAMERA_PASS` in the environment override it when set. Read per request, so rotating them needs no restart — though a systemd `Environment=` change still needs `daemon-reload` plus a restart. It **fails closed**: with no password configured the app answers only on loopback. Route tests must send credentials or use `tests/helpers.py:loopback_client`
 - Viewer timeout: 5s grace period (`catcam/state/machine.py`)
 - Motion thresholds: 25.0 pixel diff, 0.5% area defaults, configurable in settings
 - Min free disk: 1GB before auto-cleanup (`catcam/state/machine.py`)
 - Frontend stream timeout: 60s auto-pause (LiveFeed.tsx)
-- Camera registry: `backend/cameras.json` (optional, single-camera fallback)
+- Legacy `settings.json` and `cameras.json` are folded into `config.json` on first start and renamed `*.migrated`. The migration runs only when `config.json` is absent
 - Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
 - Recordings written before the faststart fix still have moov at the end; convert them in place with `uv run python scripts/faststart_recordings.py` (idempotent, `--dry-run` to preview)
 

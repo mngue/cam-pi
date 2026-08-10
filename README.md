@@ -24,6 +24,8 @@ make export-config
 
 This writes `backend/catcam-config.json`. Pass `--output` directly to
 `backend/scripts/export_config.py` when a different destination is needed.
+The backup deliberately excludes the auth credentials, so restoring it does not
+carry a password between machines.
 
 Backend tests:
 
