@@ -1,4 +1,5 @@
 import logging
+import os
 import shutil
 import threading
 import time
@@ -20,7 +21,14 @@ from catcam.monitoring.resources import (
 )
 from catcam.recordings import repository as db
 from catcam.recordings import storage
-from catcam.recordings.thumbnails import Candidate, pick_best, score_detections, sharpness
+from catcam.recordings.thumbnails import (
+    TRIGGER_FRAME_INDEX,
+    Candidate,
+    pick_best,
+    score_detections,
+    sharpness,
+    trigger_candidate,
+)
 from catcam.state.notifications import send_ntfy_message
 from catcam.state.types import CameraState
 
@@ -40,6 +48,17 @@ def _resource_summary_windows(hours: int) -> tuple[tuple[str, int], ...]:
     if window not in windows:
         windows.append(window)
     return tuple(windows)
+
+
+def _read_trigger_candidate(thumbnail_path: Path) -> Candidate | None:
+    """Existing thumbnail as a ranking candidate; None if missing or unreadable."""
+    try:
+        return trigger_candidate(thumbnail_path.read_bytes())
+    except FileNotFoundError:
+        return None
+    except Exception:
+        logger.exception("Could not score the existing thumbnail at %s", thumbnail_path)
+        return None
 
 
 class CameraStateMachine:
@@ -474,15 +493,39 @@ class CameraStateMachine:
             # below, or the recording would lose analysis results it has already
             # written frames/*.jpg for.
             try:
+                thumbnail_path = rec_dir / "thumbnail.jpg"
+                existing = _read_trigger_candidate(thumbnail_path)
+                if existing is not None:
+                    candidates.append(existing)
+
                 best = pick_best(candidates)
-                if best is not None:
-                    (rec_dir / "thumbnail.jpg").write_bytes(best.jpeg)
+                if best is not None and best.frame_index != TRIGGER_FRAME_INDEX:
+                    # Write beside the target and rename over it: GET
+                    # /recordings/{id}/thumbnail may be reading this file right
+                    # now, and a truncating write would hand that request a
+                    # half-written JPEG. os.replace is atomic within a
+                    # directory. It fails rather than recreating a recording
+                    # directory that has been purged mid-analysis, which is why
+                    # the temp file lives in the recording directory too.
+                    tmp_path = rec_dir / "thumbnail.jpg.tmp"
+                    try:
+                        tmp_path.write_bytes(best.jpeg)
+                        os.replace(tmp_path, thumbnail_path)
+                    except Exception:
+                        tmp_path.unlink(missing_ok=True)
+                        raise
                     db.set_has_thumbnail(rec_dir.name, True)
                     logger.info(
                         "Promoted frame %d as thumbnail for %s (subject=%.3f sharpness=%.1f)",
                         best.frame_index,
                         rec_dir.name,
                         best.subject_score,
+                        best.sharpness,
+                    )
+                elif best is not None:
+                    logger.info(
+                        "Kept the trigger thumbnail for %s (sharpness=%.1f beat every sample)",
+                        rec_dir.name,
                         best.sharpness,
                     )
             except Exception:

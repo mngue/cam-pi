@@ -1,6 +1,7 @@
 .worktrees/
-recordings/*.mp4
-recordings/
+# Recording data only — anchored so it cannot swallow the source package at
+# backend/catcam/recordings/.
+/backend/recordings/
 __pycache__/
 *.pyc
 .venv/

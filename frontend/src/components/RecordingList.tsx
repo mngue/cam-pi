@@ -421,7 +421,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               {rec.has_thumbnail ? (
                 <img
                   className="recording-thumbnail"
-                  src={recordingThumbnailUrl(baseUrl, rec.id)}
+                  src={recordingThumbnailUrl(baseUrl, rec.id, rec.analyzed)}
                   alt=""
                 />
               ) : (

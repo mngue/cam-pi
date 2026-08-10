@@ -2,7 +2,16 @@ import numpy as np
 import pytest
 
 from catcam.monitoring.detection import Detection
-from catcam.recordings.thumbnails import Candidate, pick_best, score_detections, sharpness
+import cv2
+
+from catcam.recordings.thumbnails import (
+    TRIGGER_FRAME_INDEX,
+    Candidate,
+    pick_best,
+    score_detections,
+    sharpness,
+    trigger_candidate,
+)
 
 
 def _det(class_name="cat", confidence=0.9, w=0.2, h=0.2):
@@ -68,3 +77,40 @@ def test_all_empty_frames_fall_back_to_the_sharpest():
 
 def test_empty_input_returns_none():
     assert pick_best([]) is None
+
+
+def test_trigger_candidate_scores_the_existing_jpeg():
+    rng = np.random.default_rng(1)
+    detailed = rng.integers(0, 255, (64, 64, 3), dtype=np.uint8)
+    jpeg = bytes(cv2.imencode(".jpg", detailed)[1])
+
+    candidate = trigger_candidate(jpeg)
+
+    assert candidate is not None
+    assert candidate.frame_index == TRIGGER_FRAME_INDEX
+    assert candidate.jpeg == jpeg
+    assert candidate.subject_score == 0.0
+    assert candidate.sharpness > 0.0
+
+
+def test_trigger_candidate_returns_none_for_undecodable_bytes():
+    assert trigger_candidate(b"not-a-jpeg") is None
+    assert trigger_candidate(b"") is None
+
+
+def test_trigger_candidate_loses_to_any_subject_frame():
+    rng = np.random.default_rng(2)
+    jpeg = bytes(cv2.imencode(".jpg", rng.integers(0, 255, (64, 64, 3), dtype=np.uint8))[1])
+    trigger = trigger_candidate(jpeg)
+
+    best = pick_best([trigger, _cand(4, subject=0.01, sharp=1.0)])
+    assert best.frame_index == 4
+
+
+def test_trigger_candidate_wins_when_it_is_sharpest_and_nothing_has_a_subject():
+    rng = np.random.default_rng(3)
+    jpeg = bytes(cv2.imencode(".jpg", rng.integers(0, 255, (64, 64, 3), dtype=np.uint8))[1])
+    trigger = trigger_candidate(jpeg)
+
+    best = pick_best([_cand(0, sharp=1.0), trigger, _cand(1, sharp=5.0)])
+    assert best.frame_index == TRIGGER_FRAME_INDEX

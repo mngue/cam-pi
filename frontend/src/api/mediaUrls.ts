@@ -25,10 +25,17 @@ export function recordingVideoUrl(
 export function recordingThumbnailUrl(
   baseUrl: string,
   recordingId: string,
+  analyzed?: boolean,
 ): string {
+  // Analysis overwrites thumbnail.jpg with a better frame a few seconds after
+  // the recording first appears. The URL is otherwise stable, so an already
+  // open list would keep showing the blurry trigger frame until a reload.
+  // Keying the version on `analyzed` changes the src exactly once, when the
+  // promotion has landed.
+  const version = analyzed ? "1" : "0";
   return buildUrl(
     baseUrl,
-    `/recordings/${encodeURIComponent(recordingId)}/thumbnail`,
+    `/recordings/${encodeURIComponent(recordingId)}/thumbnail?v=${version}`,
   );
 }
 

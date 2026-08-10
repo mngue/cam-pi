@@ -25,8 +25,8 @@ show the actual subject.
 
 | Decision | Choice | Why |
 | --- | --- | --- |
-| Storage | Overwrite `thumbnail.jpg` in place | No API, DB schema, or frontend change. The list simply starts showing better images. |
-| Selection | Best cat/person detection; else sharpest frame | A soft cat beats a crisp empty driveway, but a crisp empty driveway beats a blurry one. |
+| Storage | Overwrite `thumbnail.jpg` in place, atomically | No API or DB schema change. The write goes to `thumbnail.jpg.tmp` in the same directory and is `os.replace()`d into place so a concurrent GET never sees a truncated JPEG. |
+| Selection | Best cat/person detection; else sharpest frame, with the existing trigger thumbnail competing as a candidate | A soft cat beats a crisp empty driveway, but a crisp empty driveway beats a blurry one — and promotion can never leave the recording with a worse thumbnail than it started with. |
 | Image | Clean frame, no boxes | Boxes and labels are noisy at list-card size. The annotated copy already exists in `frames/` for the detail view. |
 | Backfill of existing recordings | Out of scope | Can be added later as a standalone script; new recordings improve immediately. |
 
@@ -41,6 +41,7 @@ SUBJECT_CLASSES = frozenset({"cat", "person"})
 
 def score_detections(detections) -> float
 def sharpness(bgr_frame) -> float
+def trigger_candidate(jpeg: bytes) -> Candidate | None
 def pick_best(candidates) -> Candidate | None
 ```
 
@@ -57,12 +58,23 @@ does not grow further.
 Remains the orchestrator; gains no inline ranking logic. It already decodes each
 sampled frame, so per frame it accumulates a `Candidate` (clean JPEG bytes,
 detections, sharpness) in addition to its existing work. After the sampling loop
-it calls `pick_best()` and, on a winner, writes those clean bytes over
-`rec_dir/thumbnail.jpg`.
+it decodes the existing `rec_dir/thumbnail.jpg` into an extra candidate via
+`trigger_candidate()`, calls `pick_best()`, and — only when the winner is a
+sampled frame — writes those clean bytes to `rec_dir/thumbnail.jpg.tmp` and
+`os.replace()`s it over `thumbnail.jpg`.
 
 ### Changed: `backend/catcam/api/routes/recordings.py`
 
 Add `Cache-Control: no-cache` to the thumbnail route.
+
+### Changed: `frontend/src/api/mediaUrls.ts` and `RecordingList.tsx`
+
+`recordingThumbnailUrl()` takes the recording's `analyzed` flag and appends
+`?v=0` or `?v=1`. `Cache-Control: no-cache` only makes the browser revalidate on
+a *new* request; an already-rendered `<img>` with an unchanged `src` is never
+re-requested, so a list left open across the 30s poll would keep showing the
+trigger frame until a reload. Keying the query param on `analyzed` flips the
+`src` exactly once, when the promotion has landed.
 
 ## Ranking rule
 
@@ -78,6 +90,11 @@ For each sampled frame:
   zero.
 - **Sharpness** = variance of the Laplacian of the grayscale frame.
 
+The existing `thumbnail.jpg` joins the pool as one more candidate, decoded with
+`cv2.imdecode` and scored on sharpness with a subject score of 0.0 — the
+detector is deliberately *not* re-run on it, since the whole point of the
+feature is that a trigger frame with a subject in it is the rare case.
+
 Then:
 
 1. If any frame has subject score > 0, the highest score wins; ties break by
@@ -86,9 +103,11 @@ Then:
 3. If there are no candidates at all — detection models missing, video
    unreadable, or no frame decoded — nothing is promoted and the existing trigger
    frame stays.
+4. If the trigger candidate wins, nothing is written at all.
 
-Step 3 means the feature degrades to today's behavior rather than to a broken
-thumbnail.
+Steps 3 and 4 mean the feature degrades to today's behavior rather than to a
+broken or worse thumbnail: promotion is strictly an improvement, because the
+incumbent only loses to a frame that genuinely ranks higher.
 
 ## Edge cases
 
@@ -102,7 +121,18 @@ seconds after the recording first appears in the list. `FileResponse` emits an
 ETag, but the route sends no `Cache-Control`, so browsers apply heuristic freshness
 and can pin the blurry version indefinitely. `Cache-Control: no-cache` forces
 revalidation on each load; it does not prevent storing, so the 304 path still
-avoids re-sending bytes.
+avoids re-sending bytes. That covers a fresh load, but not a tab that is already
+open — hence the `?v=` param keyed on `analyzed`.
+
+**Concurrent reads.** The thumbnail route may be serving the file at the moment
+promotion writes it. A plain `write_bytes()` truncates first, so a request landing
+mid-write returns a truncated JPEG that the browser then caches as a broken image
+for the life of the tab. The write therefore goes to `thumbnail.jpg.tmp` in the
+same directory followed by `os.replace()`, which is atomic on the same filesystem.
+Keeping the temp file inside the recording directory also preserves the property
+that a recording purged mid-analysis is not resurrected: the temp write simply
+fails, and the failure is swallowed by the existing guard so analysis still
+persists.
 
 **Timing.** Analysis already runs in a background daemon thread after the state
 transition, so promotion adds no latency to recording or to the return to
@@ -130,9 +160,14 @@ Integration tests for `_analyze_recording()` with a stub detector:
 - a detected subject replaces the trigger `thumbnail.jpg` with the clean frame
 - no detections anywhere still promotes the sharpest sampled frame
 - an unreadable video leaves the trigger `thumbnail.jpg` byte-identical
+- a trigger thumbnail sharper than every sample survives when nothing has a
+  subject, but still loses to a sampled frame that has one
+- a missing or undecodable trigger thumbnail does not block promotion
+- the write goes through a temp file in the recording directory plus
+  `os.replace()`, and a failing replace leaves the previous thumbnail intact
+  with no temp file left behind
 
 ## Out of scope
 
 - Backfilling thumbnails for recordings already on disk.
-- Any frontend change; the recording list keeps using the same endpoint.
 - Changing what the detail view shows (annotated `frames/` output is untouched).
