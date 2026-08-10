@@ -46,8 +46,8 @@ Backend tests live in `backend/tests/` and run with `cd backend && uv run pytest
 ## Architecture
 
 Every Pi runs the same app shape: FastAPI backend, camera API, recordings API,
-and the built React frontend. A Pi without `backend/cameras.json` behaves as a
-single-camera node. A Pi with `backend/cameras.json` behaves as the hub UI and
+and the built React frontend. A Pi with an empty `cameras` array in `backend/config.json` behaves as a
+single-camera node. A Pi with one or more entries in the `cameras` array behaves as the hub UI and
 lists the configured camera nodes. There is no separate camera-only deployment
 path.
 
