@@ -5,31 +5,23 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from catcam.config.camera_registry import CAMERAS_FILE
-from catcam.config.settings import SETTINGS_FILE, Settings
-
-
-def _read_json(path: Path, fallback: Any) -> Any:
-    try:
-        content = path.read_text()
-    except FileNotFoundError:
-        return fallback
-    return json.loads(content)
+from catcam.config import store
+from catcam.config.settings import Settings
 
 
 def build_config_export(
     *,
-    settings_file: Path = SETTINGS_FILE,
-    cameras_file: Path = CAMERAS_FILE,
+    document: dict[str, Any] | None = None,
     exported_at: str | None = None,
 ) -> dict[str, Any]:
-    """Build a portable snapshot of this node's settings and camera registry."""
-    settings = _read_json(settings_file, Settings().to_dict())
-    cameras = _read_json(cameras_file, [])
-    if not isinstance(settings, dict):
-        raise ValueError(f"Expected an object in {settings_file}")
-    if not isinstance(cameras, list):
-        raise ValueError(f"Expected a list in {cameras_file}")
+    """Build a portable snapshot of this node's settings and camera registry.
+
+    The auth block is deliberately excluded: backups get copied around, and the
+    camera password does not belong in one.
+    """
+    document = store.load() if document is None else document
+    settings = document.get("settings") or Settings().to_dict()
+    cameras = document.get("cameras") or []
 
     return {
         "version": 1,
@@ -42,15 +34,10 @@ def build_config_export(
 def write_config_export(
     output: Path,
     *,
-    settings_file: Path = SETTINGS_FILE,
-    cameras_file: Path = CAMERAS_FILE,
+    document: dict[str, Any] | None = None,
     exported_at: str | None = None,
 ) -> Path:
-    payload = build_config_export(
-        settings_file=settings_file,
-        cameras_file=cameras_file,
-        exported_at=exported_at,
-    )
+    payload = build_config_export(document=document, exported_at=exported_at)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2) + "\n")
     return output
