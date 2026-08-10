@@ -4,7 +4,7 @@ This file provides guidance to agents when working with code in this repository.
 
 ## Project Overview
 
-Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAPI backend controls a picamera2 camera through a state machine, React frontend provides live MJPEG viewing and recording playback. Motion clips include configurable video/audio pre-roll. Deployed as a systemd service, accessed remotely via Tailscale (no auth layer by design).
+Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAPI backend controls a picamera2 camera through a state machine, React frontend provides live MJPEG viewing and recording playback. Motion clips include configurable video/audio pre-roll. Deployed as a systemd service, accessed remotely via Tailscale. Optional HTTP basic auth sits in front of every route.
 
 ## Commands
 
@@ -71,6 +71,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 - **catcam/app.py**: FastAPI app entrypoint, lifespan hooks, route registration, and built frontend static serving from `frontend/dist/`
 - **catcam/api/routes/**: API endpoints for streaming, status, recordings, settings, cameras, and resource monitoring
+- **catcam/api/middleware.py**: optional HTTP basic auth in front of every route (see Key Configuration)
 - **catcam/camera/**: Picamera2 singleton wrapper, camera hardware setup, JPEG capture/MJPEG streaming, circular H.264 video pre-roll, rolling PCM audio pre-roll via `arecord`, and FFmpeg MP4 muxing
 - **catcam/monitoring/motion.py**: OpenCV frame differencing (downscale to 320x240, Gaussian blur, threshold at 25.0 pixel diff / 0.5% area)
 - **catcam/state/machine.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, and disk space management (auto-deletes oldest recordings when <1GB free)
@@ -81,7 +82,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 - Camera is configured for a YUV420 main stream at the selected resolution/framerate.
 - Monitoring starts a Picamera2 `H264Encoder(repeat=True, iperiod=framerate)` into `CircularOutput2` for video pre-roll.
-- If ALSA device `hw:3,0` exists, `AudioRingBuffer` starts `arecord` and keeps raw 48kHz mono PCM for the pre-roll/post-trigger window.
+- If `resolve_audio_device()` finds an ALSA capture device, `AudioRingBuffer` starts `arecord` on it and keeps raw 48kHz mono PCM for the pre-roll/post-trigger window.
 - On motion, `record_with_preroll()` opens an FFmpeg MP4 output for the circular video buffer, waits only the post-trigger recording duration, closes the video output, snapshots `pre_record_seconds + recording_duration` of audio, writes a temporary WAV, then muxes audio into the MP4 with FFmpeg.
 - Every recording path ends in `_finalize_mp4()`, which remuxes the file with `-movflags +faststart` so the moov atom precedes the media data. Without it players must download the whole clip before the first frame decodes. Audio muxing and faststart share one FFmpeg pass; with no pre-roll PCM it is a plain `-c copy` remux that preserves any live ALSA audio. This runs as a separate `subprocess.run` rather than as a flag on the live recording command, because `+faststart` rewrites the file when FFmpeg exits and picamera2 may terminate that process mid-rewrite.
 - If `pre_record_seconds` is 0, recording uses the direct `H264Encoder` + FFmpeg path with live ALSA audio when available.
@@ -121,7 +122,9 @@ Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost
 - Camera video format: YUV420 main stream (`catcam/camera/`)
 - Recording duration: 30s default, configurable in settings
 - Pre-record duration: 5s default, configurable in settings
-- Audio device: ALSA `hw:3,0`; pre-roll audio uses `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
+- Audio device: auto-detected — `resolve_audio_device()` takes the first capture device from `arecord -l` (cached 30s), since USB card numbers depend on probe order. Pre-roll audio uses an `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
+- Auth: `BasicAuthMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. `CAMERA_PASS` sets the password, `CAMERA_USER` defaults to `admin`; both are read from the environment **per request**, so rotating them needs no restart. It **fails closed** — with no `CAMERA_PASS` the app answers only on loopback, so a deployment that forgot to set it is visibly broken from the network rather than silently open. Credentials live in `Environment=` lines in the systemd unit. Route tests must therefore either send credentials or use `tests/helpers.py:loopback_client`
+- Basic auth sends credentials as reversible base64. Over plain HTTP on the LAN they can be read off the wire — reach the camera over Tailscale for an encrypted path. uvicorn binds `0.0.0.0:8000`, so the port is open to the whole home network and auth is the only barrier
 - Viewer timeout: 5s grace period (`catcam/state/machine.py`)
 - Motion thresholds: 25.0 pixel diff, 0.5% area defaults, configurable in settings
 - Min free disk: 1GB before auto-cleanup (`catcam/state/machine.py`)

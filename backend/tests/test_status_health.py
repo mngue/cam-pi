@@ -2,7 +2,7 @@ import importlib
 import sys
 import types
 
-from fastapi.testclient import TestClient
+from tests.helpers import loopback_client
 
 
 class FakeStateValue:
@@ -97,7 +97,7 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
     main, _, status = import_app_with_fakes(monkeypatch)
     monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
 
-    client = TestClient(main.app)
+    client = loopback_client(main.app)
     response = client.get("/status")
 
     assert response.status_code == 200
@@ -130,7 +130,7 @@ def test_resource_summary_endpoint_returns_digest(monkeypatch):
     main, resources, _ = import_app_with_fakes(monkeypatch)
     monkeypatch.setattr(resources, "get_state_machine", lambda: FakeStateMachine())
 
-    client = TestClient(main.app)
+    client = loopback_client(main.app)
     response = client.get("/resources/summary?hours=12")
 
     assert response.status_code == 200
@@ -146,7 +146,7 @@ def test_daily_resource_report_endpoint_returns_report(monkeypatch):
     main, resources, _ = import_app_with_fakes(monkeypatch)
     monkeypatch.setattr(resources, "get_state_machine", lambda: FakeStateMachine())
 
-    client = TestClient(main.app)
+    client = loopback_client(main.app)
     response = client.get("/resources/daily-report?date=2026-06-11")
 
     assert response.status_code == 200

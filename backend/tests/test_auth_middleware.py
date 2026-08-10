@@ -1,0 +1,114 @@
+import base64
+
+import pytest
+from fastapi import FastAPI
+
+from catcam.api.middleware import BasicAuthMiddleware
+from tests.helpers import LOOPBACK, client_at
+
+LAN = ("192.168.1.50", 4444)
+
+
+@pytest.fixture(autouse=True)
+def no_ambient_credentials(monkeypatch):
+    monkeypatch.delenv("CAMERA_USER", raising=False)
+    monkeypatch.delenv("CAMERA_PASS", raising=False)
+
+
+@pytest.fixture
+def app():
+    app = FastAPI()
+    app.add_middleware(BasicAuthMiddleware)
+
+    @app.get("/status")
+    def status():
+        return {"ok": True}
+
+    return app
+
+
+def _auth(user, password):
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def test_unconfigured_deployment_rejects_the_network(app):
+    """No CAMERA_PASS must fail closed, not serve the camera to the LAN."""
+    response = client_at(app, LAN).get("/status")
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"].startswith("Basic ")
+
+
+def test_unconfigured_deployment_still_answers_localhost(app):
+    """Recovery path: the Pi itself can reach the app to diagnose the misconfiguration."""
+    response = client_at(app, LOOPBACK).get("/status")
+
+    assert response.status_code == 200
+
+
+def test_correct_credentials_are_accepted(app, monkeypatch):
+    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+
+    response = client_at(app, LAN).get("/status", headers=_auth("admin", "s3cret"))
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+def test_custom_username_is_honoured(app, monkeypatch):
+    monkeypatch.setenv("CAMERA_USER", "michael")
+    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+    client = client_at(app, LAN)
+
+    assert client.get("/status", headers=_auth("michael", "s3cret")).status_code == 200
+    assert client.get("/status", headers=_auth("admin", "s3cret")).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({}, id="no header"),
+        pytest.param({"Authorization": "Basic"}, id="scheme only"),
+        pytest.param({"Authorization": "Bearer abc"}, id="wrong scheme"),
+        pytest.param({"Authorization": "Basic !!!not-base64!!!"}, id="undecodable"),
+        pytest.param({"Authorization": "Basic " + base64.b64encode(b"nocolon").decode()}, id="no colon"),
+    ],
+)
+def test_malformed_authorization_headers_are_rejected(app, monkeypatch, headers):
+    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+
+    response = client_at(app, LAN).get("/status", headers=headers)
+
+    assert response.status_code == 401
+
+
+def test_wrong_password_is_rejected_even_from_localhost(app, monkeypatch):
+    """The loopback allowance is only for the unconfigured case, not a bypass."""
+    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+
+    response = client_at(app, LOOPBACK).get("/status", headers=_auth("admin", "wrong"))
+
+    assert response.status_code == 401
+
+
+def test_credentials_are_read_per_request(app, monkeypatch):
+    """Rotating the password takes effect without restarting the service."""
+    monkeypatch.setenv("CAMERA_PASS", "old-password")
+    client = client_at(app, LAN)
+
+    assert client.get("/status", headers=_auth("admin", "old-password")).status_code == 200
+
+    monkeypatch.setenv("CAMERA_PASS", "new-password")
+
+    assert client.get("/status", headers=_auth("admin", "old-password")).status_code == 401
+    assert client.get("/status", headers=_auth("admin", "new-password")).status_code == 200
+
+
+def test_non_ascii_password_is_usable(app, monkeypatch):
+    """compare_digest rejects non-ASCII str, so credentials must be compared as bytes."""
+    monkeypatch.setenv("CAMERA_PASS", "pässwörd")
+
+    response = client_at(app, LAN).get("/status", headers=_auth("admin", "pässwörd"))
+
+    assert response.status_code == 200
