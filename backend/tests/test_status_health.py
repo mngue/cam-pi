@@ -67,7 +67,13 @@ def import_app_with_fakes(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
     monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
+    # BasicAuthMiddleware reads CAMERA_USER/CAMERA_PASS at import time, so a
+    # developer with those exported gets 401s from every endpoint under test.
+    # Clear them and drop the module so the re-import sees auth disabled.
+    monkeypatch.delenv("CAMERA_USER", raising=False)
+    monkeypatch.delenv("CAMERA_PASS", raising=False)
     for module_name in (
+        "catcam.api.middleware",
         "catcam.app",
         "catcam.api.routes.status",
         "catcam.api.routes.resources",

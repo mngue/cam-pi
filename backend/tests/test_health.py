@@ -1,6 +1,21 @@
 import logging
 import types
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolated_proc_files(monkeypatch, tmp_path):
+    """Point the /proc reads at paths that do not exist.
+
+    Without this the snapshot reflects whatever machine the suite runs on:
+    on a Pi, /proc/cpuinfo and /proc/device-tree/model are real files, so
+    assertions about missing hardware data fail. Tests that care about the
+    values override these paths themselves.
+    """
+    monkeypatch.setattr("catcam.monitoring.health.PI_MODEL_PATH", tmp_path / "absent-model")
+    monkeypatch.setattr("catcam.monitoring.health.CPUINFO_PATH", tmp_path / "absent-cpuinfo")
+
 
 class FakeProcess:
     def __init__(self, rss=326 * 1_048_576):

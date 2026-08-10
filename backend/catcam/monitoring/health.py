@@ -141,7 +141,10 @@ def _cpu_model() -> str | None:
     if not cpuinfo:
         return None
 
-    for wanted_key in ("model name", "hardware", "processor"):
+    # "processor" is deliberately absent: on ARM /proc/cpuinfo has no model
+    # name, and the per-core "processor : 0" index would be reported as the
+    # CPU model.
+    for wanted_key in ("model name", "hardware"):
         for line in cpuinfo.splitlines():
             key, sep, value = line.partition(":")
             if sep and key.strip().lower() == wanted_key and value.strip():
