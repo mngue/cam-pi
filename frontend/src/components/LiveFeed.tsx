@@ -156,7 +156,6 @@ function LiveFeed({
               </div>
               <div className="feed-overlay-state">
                 {isRecording && <span className="feed-rec-indicator">REC</span>}
-                <span>{status?.mode ?? "connecting"}</span>
               </div>
             </div>
           </div>
