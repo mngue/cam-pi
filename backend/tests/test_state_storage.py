@@ -101,3 +101,17 @@ def test_get_recordings_reads_detections_json(tmp_path):
     assert recs[0]["has_human"] is True
     assert recs[0]["has_cat"] is False
     assert recs[0]["analyzed"] is True
+
+
+def test_set_has_thumbnail_flips_the_flag_on_an_existing_row(tmp_path):
+    """Analysis can promote a thumbnail for a recording that triggered without one."""
+    from catcam.recordings import repository as db
+
+    db.init_db(tmp_path / "recordings.db")
+    db.insert_recording("2026-06-01_00-00-00", "2026-06-01 00:00:00", 2048, False)
+
+    db.set_has_thumbnail("2026-06-01_00-00-00", True)
+
+    recs = db.list_recordings()
+    assert len(recs) == 1
+    assert recs[0]["has_thumbnail"] is True

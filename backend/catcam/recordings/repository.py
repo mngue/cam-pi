@@ -184,6 +184,15 @@ def update_size(recording_id: str, size: int) -> None:
         )
 
 
+def set_has_thumbnail(recording_id: str, has_thumbnail: bool) -> None:
+    """Update the thumbnail flag (used when analysis promotes a better frame)."""
+    with _lock:
+        _require_conn().execute(
+            "UPDATE recordings SET has_thumbnail = ? WHERE id = ?",
+            (int(has_thumbnail), recording_id),
+        )
+
+
 def update_analysis(
     recording_id: str,
     has_human: bool,
