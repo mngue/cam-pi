@@ -69,10 +69,13 @@ Add `Cache-Control: no-cache` to the thumbnail route.
 For each sampled frame:
 
 - **Subject score** = `max(confidence * sqrt(box_w * box_h))` over detections whose
-  class is in `SUBJECT_CLASSES`. Detections of any other COCO class score 0 — a
-  chair or a potted plant is not what makes a clip worth previewing. Boxes are
-  stored normalized (0–1), so `sqrt` of the area keeps a distant but confident
-  subject from collapsing to approximately zero.
+  class is in `SUBJECT_CLASSES`. That constant already exists in
+  `catcam/monitoring/detection.py` as `{"person", "cat"}`, and the detector
+  discards every other COCO class before returning, so this filter is defensive
+  rather than load-bearing — the ranking module reuses the constant instead of
+  defining a second copy. Boxes are stored normalized (0–1), so `sqrt` of the
+  area keeps a distant but confident subject from collapsing to approximately
+  zero.
 - **Sharpness** = variance of the Laplacian of the grayscale frame.
 
 Then:
@@ -117,7 +120,8 @@ Unit tests for the ranking rule, using constructed candidates:
 - a frame with a subject beats a sharper frame with none
 - a large confident box beats a small confident one
 - equal subject scores break toward the sharper frame
-- non-subject classes (e.g. `chair`) do not count as subjects
+- a non-subject class (e.g. `dog`) does not count as a subject, guarding the
+  filter even though the detector never emits one today
 - all-empty candidate set falls back to the sharpest
 - empty input returns `None`
 
