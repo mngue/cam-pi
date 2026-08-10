@@ -119,3 +119,19 @@ def test_migration_with_no_legacy_files_writes_defaults(monkeypatch, tmp_path):
     store.load()
 
     assert json.loads(config_file.read_text()) == store.default_document()
+
+
+def test_config_file_is_isolated_by_default_without_calling_isolated_config(tmp_path):
+    """A test that never mentions the store must still be unable to touch the
+    real backend/config.json.
+
+    This deliberately does not call isolated_config() itself: it relies only
+    on the autouse fixture in conftest.py, which must repoint store.CONFIG_FILE
+    (and the legacy paths) at this same test's tmp_path before the test body
+    runs. If that fixture is ever removed or narrowed, store.CONFIG_FILE
+    reverts to the real backend/config.json path and this assertion fails.
+    """
+    assert store.CONFIG_FILE.resolve().is_relative_to(tmp_path.resolve())
+    assert store.LEGACY_SETTINGS_FILE.resolve().is_relative_to(tmp_path.resolve())
+    assert store.LEGACY_CAMERAS_FILE.resolve().is_relative_to(tmp_path.resolve())
+    assert not store.CONFIG_FILE.resolve().is_relative_to(store.BACKEND_DIR.resolve())
