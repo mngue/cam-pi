@@ -66,13 +66,33 @@ Owns the file and nothing else:
 ```python
 CONFIG_FILE: Path
 
-def load() -> dict          # read, migrate if needed, return the whole document
-def save(document: dict)    # atomic write + chmod 600
-def migrate_if_needed()     # build from legacy files once, then rename them
+def load(migrate: bool = True) -> dict  # read, migrate if needed, return the whole document
+def save(document: dict)                # atomic write + chmod 600
+def migrate_if_needed()                 # build from legacy files once, then rename them
 ```
 
-Writes go through a same-directory temp file and `os.replace`, so a crash mid-write
-cannot leave a truncated config — the same reason the thumbnail write is atomic.
+Writes go through a `tempfile.mkstemp` file in the same directory, fsynced, then
+`os.replace`d over the target, so a crash mid-write cannot leave a truncated
+config — the same reason the thumbnail write is atomic. `mkstemp` creates the
+file mode 600, so the plaintext password is never briefly world-readable and a
+crash cannot leave a world-readable leftover; the unique name also keeps two
+writers from interleaving into one temp file. The fsync is what stops a power
+cut on the Pi's SD card leaving a present but zero-length `config.json`.
+
+A module-level re-entrant lock serializes `migrate_if_needed()` and `save()`.
+Startup reaches the store from two threads — the lifespan hook calls
+`check_camera_health()` while the state machine's monitor thread calls
+`get_settings()` — and both can find `config.json` missing. Unserialized, the
+loser rebuilds a default document after the winner has already written the
+migrated file and renamed the legacy files away, then replaces the operator's
+real settings, cameras and password with defaults. `load()` and `save()` still
+never raise.
+
+Any top-level key the store does not model is carried through a load/save round
+trip, so a hand-added key or a block written by a newer version is not silently
+dropped on the next Save.
+
+`load(migrate=False)` reads without migrating, for read-only consumers.
 
 ### Changed consumers
 
@@ -108,6 +128,12 @@ defaults, which means an empty password. Fail-closed auth then limits the app to
 loopback: visibly broken from the network, and safe. This is preferred over
 raising at startup, which under `Restart=on-failure` would produce a crash loop.
 
+Because the app then runs on defaults, the next Save would write those defaults
+over the only copy of the password and the camera registry. So a save that finds
+an existing but unreadable or unparseable `config.json` first moves it to
+`config.json.corrupt` and logs loudly, leaving the operator something to recover
+from.
+
 A failed write (ENOSPC, permissions) logs and leaves the previous file intact,
 because the write is atomic.
 
@@ -119,6 +145,9 @@ Store:
 - the written file has mode 600
 - an interrupted write leaves the previous file intact (temp file + replace)
 - malformed JSON returns defaults and logs, rather than raising
+- a save over an unparseable file moves it aside as `config.json.corrupt`
+- unknown top-level keys survive a load/save round trip
+- two callers racing the migration keep the migrated config, not defaults
 
 Migration:
 
@@ -132,7 +161,10 @@ Consumers:
 
 - settings saved through the API land in the `settings` block and survive a reload
 - an empty or absent `cameras` block behaves as a single-camera node
-- auth reads the file; the environment variables override it when set
+- auth reads the file; the environment variables override it when set (set means
+  non-empty: `CAMERA_PASS=""` falls back to the file)
+- the config export reads with `migrate=False` and creates or renames nothing,
+  because `make export-config` can be run by another user or under sudo
 
 ## Out of scope
 

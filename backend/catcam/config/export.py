@@ -18,8 +18,12 @@ def build_config_export(
 
     The auth block is deliberately excluded: backups get copied around, and the
     camera password does not belong in one.
+
+    The read skips the migration: a backup command can be run by any user (or
+    under sudo), and migrating there would leave a config.json the service user
+    cannot read plus legacy files renamed out from under it.
     """
-    document = store.load() if document is None else document
+    document = store.load(migrate=False) if document is None else document
     settings = document.get("settings") or Settings().to_dict()
     cameras = document.get("cameras") or []
 

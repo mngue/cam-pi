@@ -23,7 +23,7 @@ def local_camera_fallback() -> list[dict]:
 async def check_camera_health() -> None:
     cameras = load_cameras()
     if not cameras:
-        logger.debug("No cameras.json found, running as single camera")
+        logger.debug("No cameras configured in config.json, running as single camera")
         return
 
     logger.info("Checking health of %d configured camera(s)", len(cameras))
