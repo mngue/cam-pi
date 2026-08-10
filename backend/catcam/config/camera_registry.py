@@ -1,24 +1,18 @@
 from __future__ import annotations
 
-import json
 import logging
 import socket
-from pathlib import Path
 
 import httpx
 
-CAMERAS_FILE = Path(__file__).resolve().parents[2] / "cameras.json"
+from catcam.config import store
 
 logger = logging.getLogger(__name__)
 
 
 def load_cameras() -> list[dict]:
-    if CAMERAS_FILE.exists():
-        try:
-            return json.loads(CAMERAS_FILE.read_text())
-        except json.JSONDecodeError:
-            return []
-    return []
+    """Configured camera nodes; empty means this Pi is a single-camera node."""
+    return store.load()["cameras"]
 
 
 def local_camera_fallback() -> list[dict]:
