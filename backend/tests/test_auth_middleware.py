@@ -112,3 +112,43 @@ def test_non_ascii_password_is_usable(app, monkeypatch):
     response = client_at(app, LAN).get("/status", headers=_auth("admin", "pässwörd"))
 
     assert response.status_code == 200
+
+
+def test_credentials_come_from_the_config_file(app, monkeypatch, tmp_path):
+    from catcam.config import store
+    from tests.helpers import isolated_config
+
+    isolated_config(monkeypatch, tmp_path)
+    document = store.default_document()
+    document["auth"] = {"username": "michael", "password": "from-file"}
+    store.save(document)
+
+    client = client_at(app, LAN)
+
+    assert client.get("/status", headers=_auth("michael", "from-file")).status_code == 200
+    assert client.get("/status", headers=_auth("admin", "from-file")).status_code == 401
+
+
+def test_environment_overrides_the_config_file(app, monkeypatch, tmp_path):
+    from catcam.config import store
+    from tests.helpers import isolated_config
+
+    isolated_config(monkeypatch, tmp_path)
+    document = store.default_document()
+    document["auth"] = {"username": "admin", "password": "from-file"}
+    store.save(document)
+    monkeypatch.setenv("CAMERA_PASS", "from-env")
+
+    client = client_at(app, LAN)
+
+    assert client.get("/status", headers=_auth("admin", "from-env")).status_code == 200
+    assert client.get("/status", headers=_auth("admin", "from-file")).status_code == 401
+
+
+def test_empty_password_in_the_file_still_fails_closed(app, monkeypatch, tmp_path):
+    from tests.helpers import isolated_config
+
+    isolated_config(monkeypatch, tmp_path)
+
+    assert client_at(app, LAN).get("/status").status_code == 401
+    assert client_at(app, LOOPBACK).get("/status").status_code == 200

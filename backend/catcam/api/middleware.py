@@ -9,12 +9,22 @@ from fastapi.requests import Request
 from fastapi.responses import Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from catcam.config import store
+
 DEFAULT_USER = "admin"
 
 
 def _configured_credentials() -> tuple[str, str]:
-    """Read credentials on every request so rotating them needs no restart."""
-    return os.environ.get("CAMERA_USER", DEFAULT_USER), os.environ.get("CAMERA_PASS", "")
+    """Read credentials on every request so rotating them needs no restart.
+
+    The config file is the normal source; the environment variables override it
+    so an existing systemd unit keeps working and a one-off override stays
+    possible.
+    """
+    auth = store.load()["auth"]
+    user = os.environ.get("CAMERA_USER") or auth["username"] or DEFAULT_USER
+    password = os.environ.get("CAMERA_PASS") or auth["password"]
+    return user, password
 
 
 def _is_loopback(request: Request) -> bool:
