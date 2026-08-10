@@ -86,6 +86,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 - Every recording path ends in `_finalize_mp4()`, which remuxes the file with `-movflags +faststart` so the moov atom precedes the media data. Without it players must download the whole clip before the first frame decodes. Audio muxing and faststart share one FFmpeg pass; with no pre-roll PCM it is a plain `-c copy` remux that preserves any live ALSA audio. This runs as a separate `subprocess.run` rather than as a flag on the live recording command, because `+faststart` rewrites the file when FFmpeg exits and picamera2 may terminate that process mid-rewrite.
 - If `pre_record_seconds` is 0, recording uses the direct `H264Encoder` + FFmpeg path with live ALSA audio when available.
 - Pre-roll audio buffering is separate from the Picamera2 encoder; do not re-enable encoder/PyAV audio for the circular video path.
+- After a recording is written, background analysis samples 10 frames and promotes the most representative one over `thumbnail.jpg`, replacing the motion trigger frame. Ranking lives in `catcam/recordings/thumbnails.py`: highest cat/person prominence (confidence × √box area) wins, ties and detection-free clips fall back to sharpness (Laplacian variance). If analysis cannot run, the trigger frame stays.
 
 ### Frontend components
 
