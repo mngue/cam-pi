@@ -72,6 +72,20 @@ def test_missing_username_defaults_to_admin(monkeypatch, tmp_path):
     assert store.load()["auth"] == {"username": "admin", "password": "s3cret"}
 
 
+def test_non_string_username_falls_back_to_admin(monkeypatch, tmp_path):
+    config_file = isolated_config(monkeypatch, tmp_path)
+    config_file.write_text(json.dumps({"auth": {"username": 5, "password": "s3cret"}}))
+
+    assert store.load()["auth"] == {"username": "admin", "password": "s3cret"}
+
+
+def test_non_string_password_falls_back_to_empty(monkeypatch, tmp_path):
+    config_file = isolated_config(monkeypatch, tmp_path)
+    config_file.write_text(json.dumps({"auth": {"username": "michael", "password": {"nested": "object"}}}))
+
+    assert store.load()["auth"] == {"username": "michael", "password": ""}
+
+
 def test_migration_folds_legacy_files_into_one_document(monkeypatch, tmp_path):
     config_file = isolated_config(monkeypatch, tmp_path)
     store.LEGACY_SETTINGS_FILE.write_text(json.dumps({"recording_duration": 45}))

@@ -152,3 +152,16 @@ def test_empty_password_in_the_file_still_fails_closed(app, monkeypatch, tmp_pat
 
     assert client_at(app, LAN).get("/status").status_code == 401
     assert client_at(app, LOOPBACK).get("/status").status_code == 200
+
+
+def test_non_string_password_in_the_file_fails_closed_without_crashing(app, monkeypatch, tmp_path):
+    """A hand-edited or corrupted config.json with a non-string password must not
+    reach _credentials_match's .encode() calls and raise a 500; it must behave
+    like an absent/empty password instead."""
+    from tests.helpers import isolated_config
+
+    config_file = isolated_config(monkeypatch, tmp_path)
+    config_file.write_text('{"auth": {"username": "admin", "password": {"nested": "object"}}, "cameras": [], "settings": {}}')
+
+    assert client_at(app, LAN).get("/status").status_code == 401
+    assert client_at(app, LOOPBACK).get("/status").status_code == 200

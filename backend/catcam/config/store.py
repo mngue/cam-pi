@@ -64,9 +64,11 @@ def load() -> dict[str, Any]:
 
     auth = data.get("auth")
     if isinstance(auth, dict):
+        username = auth.get("username")
+        password = auth.get("password")
         document["auth"] = {
-            "username": auth.get("username") or DEFAULT_USERNAME,
-            "password": auth.get("password") or "",
+            "username": username if isinstance(username, str) and username else DEFAULT_USERNAME,
+            "password": password if isinstance(password, str) else "",
         }
     cameras = data.get("cameras")
     if isinstance(cameras, list):
