@@ -4,13 +4,15 @@ import pytest
 from fastapi import FastAPI
 
 from catcam.api.middleware import BasicAuthMiddleware
-from tests.helpers import LOOPBACK, client_at
+from catcam.config import store
+from tests.helpers import LOOPBACK, client_at, isolated_config
 
 LAN = ("192.168.1.50", 4444)
 
 
 @pytest.fixture(autouse=True)
 def no_ambient_credentials(monkeypatch):
+    """The middleware ignores the environment, but the store's migration reads it."""
     monkeypatch.delenv("CAMERA_USER", raising=False)
     monkeypatch.delenv("CAMERA_PASS", raising=False)
 
@@ -32,8 +34,17 @@ def _auth(user, password):
     return {"Authorization": f"Basic {token}"}
 
 
+def _configure(monkeypatch, tmp_path, *, username="admin", password):
+    """Write credentials to the config file — the only source the middleware reads."""
+    config_file = isolated_config(monkeypatch, tmp_path)
+    document = store.default_document()
+    document["auth"] = {"username": username, "password": password}
+    store.save(document)
+    return config_file
+
+
 def test_unconfigured_deployment_rejects_the_network(app):
-    """No CAMERA_PASS must fail closed, not serve the camera to the LAN."""
+    """No configured password must fail closed, not serve the camera to the LAN."""
     response = client_at(app, LAN).get("/status")
 
     assert response.status_code == 401
@@ -47,8 +58,8 @@ def test_unconfigured_deployment_still_answers_localhost(app):
     assert response.status_code == 200
 
 
-def test_correct_credentials_are_accepted(app, monkeypatch):
-    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+def test_correct_credentials_are_accepted(app, monkeypatch, tmp_path):
+    _configure(monkeypatch, tmp_path, password="s3cret")
 
     response = client_at(app, LAN).get("/status", headers=_auth("admin", "s3cret"))
 
@@ -56,9 +67,8 @@ def test_correct_credentials_are_accepted(app, monkeypatch):
     assert response.json() == {"ok": True}
 
 
-def test_custom_username_is_honoured(app, monkeypatch):
-    monkeypatch.setenv("CAMERA_USER", "michael")
-    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+def test_custom_username_is_honoured(app, monkeypatch, tmp_path):
+    _configure(monkeypatch, tmp_path, username="michael", password="s3cret")
     client = client_at(app, LAN)
 
     assert client.get("/status", headers=_auth("michael", "s3cret")).status_code == 200
@@ -75,39 +85,41 @@ def test_custom_username_is_honoured(app, monkeypatch):
         pytest.param({"Authorization": "Basic " + base64.b64encode(b"nocolon").decode()}, id="no colon"),
     ],
 )
-def test_malformed_authorization_headers_are_rejected(app, monkeypatch, headers):
-    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+def test_malformed_authorization_headers_are_rejected(app, monkeypatch, tmp_path, headers):
+    _configure(monkeypatch, tmp_path, password="s3cret")
 
     response = client_at(app, LAN).get("/status", headers=headers)
 
     assert response.status_code == 401
 
 
-def test_wrong_password_is_rejected_even_from_localhost(app, monkeypatch):
+def test_wrong_password_is_rejected_even_from_localhost(app, monkeypatch, tmp_path):
     """The loopback allowance is only for the unconfigured case, not a bypass."""
-    monkeypatch.setenv("CAMERA_PASS", "s3cret")
+    _configure(monkeypatch, tmp_path, password="s3cret")
 
     response = client_at(app, LOOPBACK).get("/status", headers=_auth("admin", "wrong"))
 
     assert response.status_code == 401
 
 
-def test_credentials_are_read_per_request(app, monkeypatch):
-    """Rotating the password takes effect without restarting the service."""
-    monkeypatch.setenv("CAMERA_PASS", "old-password")
+def test_credentials_are_read_per_request(app, monkeypatch, tmp_path):
+    """Rotating the password in config.json takes effect without restarting."""
+    _configure(monkeypatch, tmp_path, password="old-password")
     client = client_at(app, LAN)
 
     assert client.get("/status", headers=_auth("admin", "old-password")).status_code == 200
 
-    monkeypatch.setenv("CAMERA_PASS", "new-password")
+    document = store.load()
+    document["auth"]["password"] = "new-password"
+    store.save(document)
 
     assert client.get("/status", headers=_auth("admin", "old-password")).status_code == 401
     assert client.get("/status", headers=_auth("admin", "new-password")).status_code == 200
 
 
-def test_non_ascii_password_is_usable(app, monkeypatch):
+def test_non_ascii_password_is_usable(app, monkeypatch, tmp_path):
     """compare_digest rejects non-ASCII str, so credentials must be compared as bytes."""
-    monkeypatch.setenv("CAMERA_PASS", "pässwörd")
+    _configure(monkeypatch, tmp_path, password="pässwörd")
 
     response = client_at(app, LAN).get("/status", headers=_auth("admin", "pässwörd"))
 
@@ -115,39 +127,42 @@ def test_non_ascii_password_is_usable(app, monkeypatch):
 
 
 def test_credentials_come_from_the_config_file(app, monkeypatch, tmp_path):
-    from catcam.config import store
-    from tests.helpers import isolated_config
-
-    isolated_config(monkeypatch, tmp_path)
-    document = store.default_document()
-    document["auth"] = {"username": "michael", "password": "from-file"}
-    store.save(document)
-
+    _configure(monkeypatch, tmp_path, username="michael", password="from-file")
     client = client_at(app, LAN)
 
     assert client.get("/status", headers=_auth("michael", "from-file")).status_code == 200
     assert client.get("/status", headers=_auth("admin", "from-file")).status_code == 401
 
 
-def test_environment_overrides_the_config_file(app, monkeypatch, tmp_path):
-    from catcam.config import store
-    from tests.helpers import isolated_config
-
-    isolated_config(monkeypatch, tmp_path)
-    document = store.default_document()
-    document["auth"] = {"username": "admin", "password": "from-file"}
-    store.save(document)
+def test_environment_variables_are_ignored(app, monkeypatch, tmp_path):
+    """config.json is the only source: a stale CAMERA_PASS in a systemd unit
+    must not silently keep working after the operator changes the file."""
+    _configure(monkeypatch, tmp_path, password="from-file")
+    monkeypatch.setenv("CAMERA_USER", "from-env-user")
     monkeypatch.setenv("CAMERA_PASS", "from-env")
 
     client = client_at(app, LAN)
 
-    assert client.get("/status", headers=_auth("admin", "from-env")).status_code == 200
-    assert client.get("/status", headers=_auth("admin", "from-file")).status_code == 401
+    assert client.get("/status", headers=_auth("admin", "from-file")).status_code == 200
+    assert client.get("/status", headers=_auth("from-env-user", "from-env")).status_code == 401
+
+
+def test_environment_cannot_unlock_a_config_with_no_password(app, monkeypatch, tmp_path):
+    """Seeding from the environment is a one-time migration, not a live fallback.
+
+    Once config.json exists, clearing its password locks the camera down even
+    though a stale CAMERA_PASS is still set in the systemd unit.
+    """
+    _configure(monkeypatch, tmp_path, password="")
+    monkeypatch.setenv("CAMERA_PASS", "from-env")
+
+    client = client_at(app, LAN)
+
+    assert client.get("/status", headers=_auth("admin", "from-env")).status_code == 401
+    assert client.get("/status").status_code == 401
 
 
 def test_empty_password_in_the_file_still_fails_closed(app, monkeypatch, tmp_path):
-    from tests.helpers import isolated_config
-
     isolated_config(monkeypatch, tmp_path)
 
     assert client_at(app, LAN).get("/status").status_code == 401
@@ -158,8 +173,6 @@ def test_non_string_password_in_the_file_fails_closed_without_crashing(app, monk
     """A hand-edited or corrupted config.json with a non-string password must not
     reach _credentials_match's .encode() calls and raise a 500; it must behave
     like an absent/empty password instead."""
-    from tests.helpers import isolated_config
-
     config_file = isolated_config(monkeypatch, tmp_path)
     config_file.write_text('{"auth": {"username": "admin", "password": {"nested": "object"}}, "cameras": [], "settings": {}}')
 

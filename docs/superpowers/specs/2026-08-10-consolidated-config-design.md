@@ -25,7 +25,7 @@ but they are not what this is optimizing for.
 | Location | `backend/config.json`, git-ignored, `chmod 600` on every write | Holds the password. `catcam-config.json` is already the backup file written by `export_config.py`, so the live file needs its own name |
 | Ownership | The app rewrites the whole file on Save | The user chose one file over comment preservation. Hand edits made while the app runs can be clobbered |
 | Settings shape | The `settings` block keeps today's flat keys verbatim | `/settings` GET/PATCH and the frontend types keep working. This stays a config change, not an API change |
-| Password source | File is normal source of truth; `CAMERA_USER`/`CAMERA_PASS` in the environment override it | The current systemd unit keeps working, nothing breaks mid-transition, and a one-off override stays possible |
+| Password source | `config.json` only. `CAMERA_USER`/`CAMERA_PASS` are read once by the migration to seed the file, then ignored | One source beats two. The migration seeding is what keeps a pre-existing systemd unit from locking the operator out on the first restart |
 | Port and bind host | Stay in `scripts/run.sh` | Bash cannot read JSON without a new dependency, and a parse error at boot is a bad failure mode |
 | Tuning constants | Stay in code | They do not vary per deployment |
 | Password editing in the UI | Out of scope | Remains a file edit plus a restart |
@@ -101,8 +101,10 @@ dropped on the next Save.
   dataclass are unchanged.
 - `catcam/config/camera_registry.py` reads the `cameras` block instead of
   `cameras.json`. `local_camera_fallback()` is unchanged.
-- `catcam/api/middleware.py` reads `auth` from the store, with the existing
-  environment variables taking precedence when set.
+- `catcam/api/middleware.py` reads `auth` from the store and nothing else. The
+  environment is not consulted per request, so there is no second place to check
+  when auth misbehaves and no stale `Environment=CAMERA_PASS=` quietly winning
+  over an edited file.
 
 Each module keeps one job; the store is the only thing that knows the file exists.
 
@@ -161,8 +163,11 @@ Consumers:
 
 - settings saved through the API land in the `settings` block and survive a reload
 - an empty or absent `cameras` block behaves as a single-camera node
-- auth reads the file; the environment variables override it when set (set means
-  non-empty: `CAMERA_PASS=""` falls back to the file)
+- auth reads the file only: with a password set in `config.json`, a different
+  `CAMERA_PASS` in the environment is ignored
+- seeding from the environment is one-time, not a live fallback: once
+  `config.json` exists with an empty password, a `CAMERA_PASS` in the
+  environment unlocks nothing
 - the config export reads with `migrate=False` and creates or renames nothing,
   because `make export-config` can be run by another user or under sudo
 

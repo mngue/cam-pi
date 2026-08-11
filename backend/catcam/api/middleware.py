@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import ipaddress
-import os
 import secrets
 
 from fastapi.requests import Request
@@ -15,16 +14,16 @@ DEFAULT_USER = "admin"
 
 
 def _configured_credentials() -> tuple[str, str]:
-    """Read credentials on every request so rotating them needs no restart.
+    """Read credentials from config.json on every request.
 
-    The config file is the normal source; the environment variables override it
-    so an existing systemd unit keeps working and a one-off override stays
-    possible.
+    The file is the only source. Editing it rotates the password with no
+    restart, and there is no second place to check when auth misbehaves.
+    `CAMERA_USER`/`CAMERA_PASS` are read once by the store's migration, purely
+    to seed the file from a pre-existing systemd unit; after that they are
+    ignored.
     """
     auth = store.load()["auth"]
-    user = os.environ.get("CAMERA_USER") or auth["username"] or DEFAULT_USER
-    password = os.environ.get("CAMERA_PASS") or auth["password"]
-    return user, password
+    return auth["username"] or DEFAULT_USER, auth["password"]
 
 
 def _is_loopback(request: Request) -> bool:
