@@ -74,7 +74,13 @@ class RecordingAnalyzer:
                 return
 
             num_samples = 10
-            indices = [int(i * total_frames / num_samples) for i in range(num_samples)]
+            # A clip with fewer than num_samples frames maps several samples
+            # onto the same index. detection_frames is keyed on
+            # (recording_id, frame_index), so leaving duplicates in would fail
+            # the whole update_analysis insert and lose the analysis entirely.
+            indices = sorted(
+                {int(i * total_frames / num_samples) for i in range(num_samples)}
+            )
 
             frames_dir = rec_dir / "frames"
 

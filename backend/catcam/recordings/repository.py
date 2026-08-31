@@ -200,7 +200,7 @@ def update_analysis(
     analyzed_at: str,
     frames: Iterable[dict],
 ) -> None:
-    """Persist the result of _analyze_recording in one transaction.
+    """Persist the result of RecordingAnalyzer.analyze in one transaction.
 
     ``frames`` is the same shape that previously went into detections.json:
     each item has ``frame_index``, ``timestamp_sec``, ``thumbnail`` and a

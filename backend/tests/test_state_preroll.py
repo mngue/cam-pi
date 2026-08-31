@@ -106,10 +106,17 @@ def state_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
 
+    # Importing the state machine pulls in the analyzer, which pulls in
+    # thumbnails; both bind cv2 at import time. Drop them here and again on
+    # teardown, or the fake cv2 outlives this fixture inside those modules.
+    sys.modules.pop("catcam.recordings.analyzer", None)
+    sys.modules.pop("catcam.recordings.thumbnails", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
     module = importlib.import_module("catcam.state.machine")
     yield module
+    sys.modules.pop("catcam.recordings.analyzer", None)
+    sys.modules.pop("catcam.recordings.thumbnails", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
 

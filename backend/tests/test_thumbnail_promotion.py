@@ -24,10 +24,12 @@ def fake_camera_module(monkeypatch):
     fake_camera.is_audio_available = lambda: True
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
     sys.modules.pop("catcam.recordings.analyzer", None)
+    sys.modules.pop("catcam.recordings.thumbnails", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
     yield
     sys.modules.pop("catcam.recordings.analyzer", None)
+    sys.modules.pop("catcam.recordings.thumbnails", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
 
@@ -97,9 +99,9 @@ def _setup(
     trigger_bytes=b"trigger-frame",
 ):
     """Build an analyzer with a recording dir holding a trigger thumbnail."""
-    from catcam.state import CameraStateMachine
+    from catcam.recordings import repository as db
 
-    sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
+    db.init_db(tmp_path / "recordings.db")
 
     rec_dir = tmp_path / "2026-06-01_12-00-00"
     rec_dir.mkdir(exist_ok=True)
@@ -107,7 +109,6 @@ def _setup(
     if trigger_bytes is not None:
         (rec_dir / "thumbnail.jpg").write_bytes(trigger_bytes)
 
-    from catcam.recordings import repository as db
     db.insert_recording("2026-06-01_12-00-00", "2026-06-01 12:00:00", 5, True)
 
     from catcam.recordings.analyzer import RecordingAnalyzer
@@ -340,3 +341,25 @@ def test_promotion_marks_the_recording_as_having_a_thumbnail(tmp_path, monkeypat
 
     recs = db.list_recordings()
     assert recs[0]["has_thumbnail"] is True
+
+
+def test_clip_shorter_than_the_sample_count_still_persists_analysis(tmp_path, monkeypatch):
+    """A 5-frame clip must not sample the same index twice.
+
+    detection_frames is keyed on (recording_id, frame_index), so duplicate
+    indices used to fail the whole insert and leave the clip unanalyzed.
+    """
+    from catcam.recordings import repository as db
+
+    frames = [_flat_frame(10 + i) for i in range(5)]
+    cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
+
+    every_frame = {i: [cat] for i in range(10)}
+
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, every_frame)
+    analyzer.analyze(rec_dir)
+
+    result = db.get_recording_detections("2026-06-01_12-00-00")
+    assert result is not None
+    assert result["has_cat"] is True
+    assert [f["frame_index"] for f in result["frames"]] == [0, 1, 2, 3, 4]
