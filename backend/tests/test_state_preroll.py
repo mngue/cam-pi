@@ -166,7 +166,8 @@ def test_record_uses_preroll_api_without_direct_camera_lifecycle(tmp_path, monke
     monkeypatch.setattr(state_module, "datetime", FixedDateTime)
     monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
     monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
-    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: None)
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: None)
 
     sm = state_module.CameraStateMachine(
         recordings_dir=str(tmp_path),
@@ -196,7 +197,8 @@ def test_record_failure_resets_state_without_indexing_partial_recording(
     monkeypatch.setattr(state_module, "datetime", FixedDateTime)
     monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
     monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
-    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: analyzed.append(rec_dir))
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: analyzed.append(rec_dir))
     monkeypatch.setattr(state_module.db, "insert_recording", lambda *args: inserted.append(args))
 
     sm = state_module.CameraStateMachine(
@@ -237,7 +239,8 @@ def test_start_manual_recording_transitions_and_records_in_background(
     monkeypatch.setattr(state_module, "datetime", FixedDateTime)
     monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
     monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
-    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: None)
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: None)
 
     sm = state_module.CameraStateMachine(
         recordings_dir=str(tmp_path),

@@ -23,9 +23,11 @@ def fake_camera_module(monkeypatch):
     fake_camera.get_camera = lambda: object()
     fake_camera.is_audio_available = lambda: True
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
+    sys.modules.pop("catcam.recordings.analyzer", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
     yield
+    sys.modules.pop("catcam.recordings.analyzer", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
 
@@ -94,7 +96,7 @@ def _setup(
     opened=True,
     trigger_bytes=b"trigger-frame",
 ):
-    """Build a state machine with a recording dir holding a trigger thumbnail."""
+    """Build an analyzer with a recording dir holding a trigger thumbnail."""
     from catcam.state import CameraStateMachine
 
     sm = CameraStateMachine(recordings_dir=str(tmp_path), db_path=tmp_path / "recordings.db")
@@ -108,12 +110,13 @@ def _setup(
     from catcam.recordings import repository as db
     db.insert_recording("2026-06-01_12-00-00", "2026-06-01 12:00:00", 5, True)
 
-    import catcam.state.machine as machine
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    import catcam.recordings.analyzer as analyzer_module
 
     capture = FakeCapture(frames, opened=opened)
-    monkeypatch.setattr(machine.cv2, "VideoCapture", lambda path: capture)
-    monkeypatch.setattr(machine, "get_detector", lambda: StubDetector(results_by_index))
-    return sm, rec_dir, capture
+    monkeypatch.setattr(analyzer_module.cv2, "VideoCapture", lambda path: capture)
+    monkeypatch.setattr(analyzer_module, "get_detector", lambda: StubDetector(results_by_index))
+    return RecordingAnalyzer(), rec_dir, capture
 
 
 def test_frame_with_a_subject_replaces_the_trigger_thumbnail(tmp_path, monkeypatch):
@@ -121,8 +124,8 @@ def test_frame_with_a_subject_replaces_the_trigger_thumbnail(tmp_path, monkeypat
     frames[3] = _detailed_frame(3)
     cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
-    sm._analyze_recording(rec_dir)
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+    analyzer.analyze(rec_dir)
 
     expected = bytes(cv2.imencode(".jpg", frames[3])[1])
     assert (rec_dir / "thumbnail.jpg").read_bytes() == expected
@@ -132,16 +135,16 @@ def test_clip_without_detections_promotes_the_sharpest_frame(tmp_path, monkeypat
     frames = [_flat_frame(10 + i) for i in range(10)]
     frames[7] = _detailed_frame(7)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
-    sm._analyze_recording(rec_dir)
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
+    analyzer.analyze(rec_dir)
 
     expected = bytes(cv2.imencode(".jpg", frames[7])[1])
     assert (rec_dir / "thumbnail.jpg").read_bytes() == expected
 
 
 def test_unreadable_video_leaves_the_trigger_thumbnail_untouched(tmp_path, monkeypatch):
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, [], {}, opened=False)
-    sm._analyze_recording(rec_dir)
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, [], {}, opened=False)
+    analyzer.analyze(rec_dir)
 
     assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-frame"
 
@@ -154,16 +157,16 @@ def test_frame_scoring_failure_still_persists_analysis(tmp_path, monkeypatch):
     frames[3] = _detailed_frame(3)
     cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
 
-    import catcam.state.machine as machine
+    import catcam.recordings.analyzer as analyzer_module
 
     def boom(_bgr):
         raise cv2.error("bad channel count")
 
-    monkeypatch.setattr(machine, "sharpness", boom)
+    monkeypatch.setattr(analyzer_module, "sharpness", boom)
 
-    sm._analyze_recording(rec_dir)
+    analyzer.analyze(rec_dir)
 
     payload = db.get_recording_detections("2026-06-01_12-00-00")
     assert payload is not None
@@ -182,16 +185,16 @@ def test_promotion_failure_still_persists_analysis(tmp_path, monkeypatch):
     frames[3] = _detailed_frame(3)
     cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
 
-    import catcam.state.machine as machine
+    import catcam.recordings.analyzer as analyzer_module
 
     def boom(*_args, **_kwargs):
         raise OSError("No space left on device")
 
-    monkeypatch.setattr(machine.db, "set_has_thumbnail", boom)
+    monkeypatch.setattr(analyzer_module.db, "set_has_thumbnail", boom)
 
-    sm._analyze_recording(rec_dir)
+    analyzer.analyze(rec_dir)
 
     payload = db.get_recording_detections("2026-06-01_12-00-00")
     assert payload is not None
@@ -205,8 +208,8 @@ def test_sharper_trigger_thumbnail_survives_a_clip_with_no_subject(tmp_path, mon
     frames = [_flat_frame(10 + i) for i in range(10)]
     trigger = bytes(cv2.imencode(".jpg", _detailed_frame(42))[1])
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {}, trigger_bytes=trigger)
-    sm._analyze_recording(rec_dir)
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {}, trigger_bytes=trigger)
+    analyzer.analyze(rec_dir)
 
     assert (rec_dir / "thumbnail.jpg").read_bytes() == trigger
 
@@ -216,8 +219,8 @@ def test_sampled_subject_frame_beats_a_sharper_trigger_thumbnail(tmp_path, monke
     trigger = bytes(cv2.imencode(".jpg", _detailed_frame(42))[1])
     cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {5: [cat]}, trigger_bytes=trigger)
-    sm._analyze_recording(rec_dir)
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {5: [cat]}, trigger_bytes=trigger)
+    analyzer.analyze(rec_dir)
 
     expected = bytes(cv2.imencode(".jpg", frames[5])[1])
     assert (rec_dir / "thumbnail.jpg").read_bytes() == expected
@@ -227,8 +230,8 @@ def test_undecodable_trigger_thumbnail_still_allows_promotion(tmp_path, monkeypa
     frames = [_flat_frame(10 + i) for i in range(10)]
     frames[7] = _detailed_frame(7)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {}, trigger_bytes=b"not-a-jpeg")
-    sm._analyze_recording(rec_dir)
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {}, trigger_bytes=b"not-a-jpeg")
+    analyzer.analyze(rec_dir)
 
     expected = bytes(cv2.imencode(".jpg", frames[7])[1])
     assert (rec_dir / "thumbnail.jpg").read_bytes() == expected
@@ -238,8 +241,8 @@ def test_missing_trigger_thumbnail_still_allows_promotion(tmp_path, monkeypatch)
     frames = [_flat_frame(10 + i) for i in range(10)]
     frames[7] = _detailed_frame(7)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {}, trigger_bytes=None)
-    sm._analyze_recording(rec_dir)
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {}, trigger_bytes=None)
+    analyzer.analyze(rec_dir)
 
     expected = bytes(cv2.imencode(".jpg", frames[7])[1])
     assert (rec_dir / "thumbnail.jpg").read_bytes() == expected
@@ -250,20 +253,20 @@ def test_thumbnail_is_written_via_a_temp_file_then_replaced(tmp_path, monkeypatc
     frames = [_flat_frame(10 + i) for i in range(10)]
     frames[3] = _detailed_frame(3)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
 
-    import catcam.state.machine as machine
+    import catcam.recordings.analyzer as analyzer_module
 
     seen: list[tuple[str, str, bytes]] = []
-    real_replace = machine.os.replace
+    real_replace = analyzer_module.os.replace
 
     def spy_replace(src, dst):
         seen.append((str(src), str(dst), Path(src).read_bytes()))
         real_replace(src, dst)
 
-    monkeypatch.setattr(machine.os, "replace", spy_replace)
+    monkeypatch.setattr(analyzer_module.os, "replace", spy_replace)
 
-    sm._analyze_recording(rec_dir)
+    analyzer.analyze(rec_dir)
 
     expected = bytes(cv2.imencode(".jpg", frames[3])[1])
     assert len(seen) == 1
@@ -281,16 +284,16 @@ def test_failed_replace_leaves_the_previous_thumbnail_intact(tmp_path, monkeypat
     frames = [_flat_frame(10 + i) for i in range(10)]
     frames[3] = _detailed_frame(3)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
 
-    import catcam.state.machine as machine
+    import catcam.recordings.analyzer as analyzer_module
 
     def boom(_src, _dst):
         raise OSError("No space left on device")
 
-    monkeypatch.setattr(machine.os, "replace", boom)
+    monkeypatch.setattr(analyzer_module.os, "replace", boom)
 
-    sm._analyze_recording(rec_dir)
+    analyzer.analyze(rec_dir)
 
     assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-frame"
     assert list(rec_dir.glob("thumbnail.jpg.*")) == []
@@ -306,20 +309,20 @@ def test_deleted_recording_directory_is_not_resurrected(tmp_path, monkeypatch):
     frames = [_flat_frame(10 + i) for i in range(10)]
     frames[3] = _detailed_frame(3)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
 
-    import catcam.state.machine as machine
+    import catcam.recordings.analyzer as analyzer_module
 
-    real_pick = machine.pick_best
+    real_pick = analyzer_module.pick_best
 
     def pick_then_purge(candidates):
         best = real_pick(candidates)
         shutil.rmtree(rec_dir, ignore_errors=True)
         return best
 
-    monkeypatch.setattr(machine, "pick_best", pick_then_purge)
+    monkeypatch.setattr(analyzer_module, "pick_best", pick_then_purge)
 
-    sm._analyze_recording(rec_dir)
+    analyzer.analyze(rec_dir)
 
     assert not rec_dir.exists()
 
@@ -330,10 +333,10 @@ def test_promotion_marks_the_recording_as_having_a_thumbnail(tmp_path, monkeypat
     frames = [_flat_frame(10 + i) for i in range(10)]
     frames[2] = _detailed_frame(2)
 
-    sm, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {})
     db.set_has_thumbnail("2026-06-01_12-00-00", False)
 
-    sm._analyze_recording(rec_dir)
+    analyzer.analyze(rec_dir)
 
     recs = db.list_recordings()
     assert recs[0]["has_thumbnail"] is True
