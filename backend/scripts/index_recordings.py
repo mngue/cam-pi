@@ -2,7 +2,7 @@
 
 Run this once per Pi after deploying the SQLite index. After it finishes,
 the running backend keeps the DB in sync incrementally (via _record /
-_analyze_recording / delete_recordings / _free_disk_space hooks).
+RecordingAnalyzer / delete_recordings / _free_disk_space hooks).
 
 Usage:
     cd backend

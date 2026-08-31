@@ -106,10 +106,17 @@ def state_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
 
+    # Importing the state machine pulls in the analyzer, which pulls in
+    # thumbnails; both bind cv2 at import time. Drop them here and again on
+    # teardown, or the fake cv2 outlives this fixture inside those modules.
+    sys.modules.pop("catcam.recordings.analyzer", None)
+    sys.modules.pop("catcam.recordings.thumbnails", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
     module = importlib.import_module("catcam.state.machine")
     yield module
+    sys.modules.pop("catcam.recordings.analyzer", None)
+    sys.modules.pop("catcam.recordings.thumbnails", None)
     sys.modules.pop("catcam.state.machine", None)
     sys.modules.pop("catcam.state", None)
 
@@ -166,7 +173,8 @@ def test_record_uses_preroll_api_without_direct_camera_lifecycle(tmp_path, monke
     monkeypatch.setattr(state_module, "datetime", FixedDateTime)
     monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
     monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
-    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: None)
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: None)
 
     sm = state_module.CameraStateMachine(
         recordings_dir=str(tmp_path),
@@ -196,7 +204,8 @@ def test_record_failure_resets_state_without_indexing_partial_recording(
     monkeypatch.setattr(state_module, "datetime", FixedDateTime)
     monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
     monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
-    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: analyzed.append(rec_dir))
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: analyzed.append(rec_dir))
     monkeypatch.setattr(state_module.db, "insert_recording", lambda *args: inserted.append(args))
 
     sm = state_module.CameraStateMachine(
@@ -237,7 +246,8 @@ def test_start_manual_recording_transitions_and_records_in_background(
     monkeypatch.setattr(state_module, "datetime", FixedDateTime)
     monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
     monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
-    monkeypatch.setattr(state_module.CameraStateMachine, "_analyze_recording", lambda self, rec_dir: None)
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: None)
 
     sm = state_module.CameraStateMachine(
         recordings_dir=str(tmp_path),
