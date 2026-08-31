@@ -1,83 +1,77 @@
+"""Network-level access control.
+
+The app has no password. Access is restricted to clients that reach it over
+Tailscale, plus loopback so that a dev server (or an SSH tunnel) on the Pi
+itself keeps working. See CLAUDE.md for the development workflow.
+"""
+
 from __future__ import annotations
 
-import base64
 import ipaddress
+import logging
 import os
-import secrets
 
 from fastapi.requests import Request
 from fastapi.responses import Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
-DEFAULT_USER = "admin"
+logger = logging.getLogger(__name__)
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+# Tailscale hands out addresses from the CGNAT range (v4) and its own ULA
+# prefix (v6). Loopback covers the Vite dev server and `ssh -L` tunnels.
+DEFAULT_ALLOWED_NETWORKS = (
+    "100.64.0.0/10",
+    "fd7a:115c:a1e0::/48",
+    "127.0.0.0/8",
+    "::1/128",
+)
+
+EXTRA_NETWORKS_ENV = "CATCAM_ALLOWED_NETWORKS"
 
 
-def _configured_credentials() -> tuple[str, str]:
-    """Read credentials on every request so rotating them needs no restart."""
-    return os.environ.get("CAMERA_USER", DEFAULT_USER), os.environ.get("CAMERA_PASS", "")
+def parse_networks(values) -> tuple[Network, ...]:
+    """Parse CIDRs or bare addresses, skipping anything unparseable."""
+    networks: list[Network] = []
+    for value in values:
+        value = value.strip()
+        if not value:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(value, strict=False))
+        except ValueError:
+            logger.warning("Ignoring unparseable allowed network %r", value)
+    return tuple(networks)
 
 
-def _is_loopback(request: Request) -> bool:
-    client = request.client
-    if client is None:
+def load_allowed_networks() -> tuple[Network, ...]:
+    extra = os.environ.get(EXTRA_NETWORKS_ENV, "").split(",")
+    return parse_networks([*DEFAULT_ALLOWED_NETWORKS, *extra])
+
+
+def is_allowed_host(host: str | None, networks) -> bool:
+    if not host:
         return False
     try:
-        return ipaddress.ip_address(client.host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    return any(address in network for network in networks)
 
 
-def _credentials_match(header: str, user: str, password: str) -> bool:
-    scheme, _, encoded = header.partition(" ")
-    if scheme.lower() != "basic" or not encoded:
-        return False
-    try:
-        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
-    except Exception:
-        return False
-    got_user, separator, got_password = decoded.partition(":")
-    if not separator:
-        return False
-    # Both comparisons always run, and both operate on bytes: compare_digest
-    # rejects non-ASCII str, and short-circuiting on the username would leak
-    # whether it was correct.
-    user_ok = secrets.compare_digest(got_user.encode(), user.encode())
-    password_ok = secrets.compare_digest(got_password.encode(), password.encode())
-    return user_ok and password_ok
-
-
-def _unauthorized() -> Response:
-    return Response(
-        status_code=401,
-        headers={
-            "WWW-Authenticate": 'Basic realm="Cat Cam"',
-            "Cache-Control": "no-store",
-        },
-    )
-
-
-class BasicAuthMiddleware(BaseHTTPMiddleware):
-    """HTTP basic auth in front of every route, including the frontend.
-
-    Fails closed: with no `CAMERA_PASS` configured the app answers only on
-    loopback, so a deployment that forgot to set it is visibly broken from the
-    network instead of silently serving the camera to it. The loopback
-    allowance is a recovery path for the Pi itself, not an auth bypass — once a
-    password is set, localhost must authenticate like everyone else.
-
-    Note that basic auth sends credentials as reversible base64. Over plain
-    HTTP on a LAN they can be read off the wire; reach the camera over
-    Tailscale for an encrypted path.
-    """
+class IPAllowlistMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, networks=None):
+        super().__init__(app)
+        self._networks = (
+            parse_networks(networks) if networks is not None else load_allowed_networks()
+        )
 
     async def dispatch(self, request: Request, call_next):
-        user, password = _configured_credentials()
-
-        if not password:
-            if _is_loopback(request):
-                return await call_next(request)
-            return _unauthorized()
-
-        if _credentials_match(request.headers.get("Authorization", ""), user, password):
-            return await call_next(request)
-        return _unauthorized()
+        # Deliberately uses the real peer address, never X-Forwarded-For:
+        # nothing proxies this app, so a forwarded header is only ever a spoof.
+        host = request.client.host if request.client else None
+        if not is_allowed_host(host, self._networks):
+            logger.warning("Denied request from %s to %s", host, request.url.path)
+            return Response(status_code=403)
+        return await call_next(request)

@@ -2,7 +2,7 @@ import importlib
 import sys
 import types
 
-from tests.helpers import loopback_client
+from tests.helpers import client_at, loopback_client
 
 
 class FakeStateValue:
@@ -67,11 +67,10 @@ def import_app_with_fakes(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "catcam.camera", fake_camera)
     monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
-    # BasicAuthMiddleware reads CAMERA_USER/CAMERA_PASS at import time, so a
-    # developer with those exported gets 401s from every endpoint under test.
-    # Clear them and drop the module so the re-import sees auth disabled.
-    monkeypatch.delenv("CAMERA_USER", raising=False)
-    monkeypatch.delenv("CAMERA_PASS", raising=False)
+    # IPAllowlistMiddleware reads CATCAM_ALLOWED_NETWORKS when the app builds
+    # its middleware stack. A developer with that exported would widen the
+    # allowlist under test and mask the denial case, so clear it.
+    monkeypatch.delenv("CATCAM_ALLOWED_NETWORKS", raising=False)
     for module_name in (
         "catcam.api.middleware",
         "catcam.app",
@@ -479,3 +478,12 @@ def test_daily_resource_report_sends_once_after_configured_time(monkeypatch, tmp
     finally:
         sys.modules.pop("catcam.state.machine", None)
         sys.modules.pop("catcam.state", None)
+
+
+def test_app_denies_clients_outside_the_allowlist(monkeypatch):
+    main, _, status = import_app_with_fakes(monkeypatch)
+    monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
+
+    client = client_at(main.app, ("192.168.1.50", 4444))
+
+    assert client.get("/status").status_code == 403

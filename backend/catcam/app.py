@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from catcam.api.middleware import BasicAuthMiddleware
+from catcam.api.middleware import IPAllowlistMiddleware
 from catcam.api.routes import cameras, recordings, resources, settings, status, stream
 from catcam.api.static import mount_static_frontend
 from catcam.camera import get_camera
@@ -42,7 +42,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Cat Cam", lifespan=lifespan)
 
-app.add_middleware(BasicAuthMiddleware)
+app.add_middleware(IPAllowlistMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

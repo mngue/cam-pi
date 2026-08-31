@@ -37,8 +37,7 @@ User=$(whoami)
 WorkingDirectory=${PROJECT_DIR}
 Environment=SKIP_BUILD=1
 ${NTFY_TOPIC:+Environment=NTFY_TOPIC=${NTFY_TOPIC}}
-${CAMERA_USER:+Environment=CAMERA_USER=${CAMERA_USER}}
-${CAMERA_PASS:+Environment=CAMERA_PASS=${CAMERA_PASS}}
+${CATCAM_ALLOWED_NETWORKS:+Environment=CATCAM_ALLOWED_NETWORKS=${CATCAM_ALLOWED_NETWORKS}}
 ExecStart=${PROJECT_DIR}/scripts/run.sh
 Restart=on-failure
 RestartSec=5

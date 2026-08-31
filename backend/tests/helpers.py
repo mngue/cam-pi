@@ -23,9 +23,10 @@ def client_at(app, address):
 
 
 def loopback_client(app):
-    """A client BasicAuthMiddleware lets through when no password is configured.
+    """A client IPAllowlistMiddleware lets through.
 
-    Auth fails closed, so tests that exercise routes rather than auth must
-    either send credentials or arrive on loopback. This is the latter.
+    TestClient's own peer address is the string "testclient", which the
+    allowlist rejects, so tests that exercise routes rather than access
+    control must arrive from an allowed address. Loopback is one.
     """
     return client_at(app, LOOPBACK)

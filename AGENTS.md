@@ -4,7 +4,7 @@ This file provides guidance to agents when working with code in this repository.
 
 ## Project Overview
 
-Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAPI backend controls a picamera2 camera through a state machine, React frontend provides live MJPEG viewing and recording playback. Motion clips include configurable video/audio pre-roll. Deployed as a systemd service, accessed remotely via Tailscale. Optional HTTP basic auth sits in front of every route.
+Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAPI backend controls a picamera2 camera through a state machine, React frontend provides live MJPEG viewing and recording playback. Motion clips include configurable video/audio pre-roll. Deployed as a systemd service, accessed remotely via Tailscale. There is no password; access control is a network-level IP allowlist in front of every route (see Access control).
 
 ## Commands
 
@@ -71,7 +71,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 - **catcam/app.py**: FastAPI app entrypoint, lifespan hooks, route registration, and built frontend static serving from `frontend/dist/`
 - **catcam/api/routes/**: API endpoints for streaming, status, recordings, settings, cameras, and resource monitoring
-- **catcam/api/middleware.py**: optional HTTP basic auth in front of every route (see Key Configuration)
+- **catcam/api/middleware.py**: IP allowlist in front of every route (see Access control)
 - **catcam/camera/**: Picamera2 singleton wrapper, camera hardware setup, JPEG capture/MJPEG streaming, circular H.264 video pre-roll, rolling PCM audio pre-roll via `arecord`, and FFmpeg MP4 muxing
 - **catcam/monitoring/motion.py**: OpenCV frame differencing (downscale to 320x240, Gaussian blur, threshold at 25.0 pixel diff / 0.5% area)
 - **catcam/state/machine.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, and disk space management (auto-deletes oldest recordings when <1GB free)
@@ -112,9 +112,49 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 | `/cameras`         | GET    | List configured camera nodes           |
 | `/{path}`          | GET    | Serve frontend static files            |
 
-### Dev proxy
+### Access control
 
-Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost:8000`. Run backend and `pnpm run dev` simultaneously for frontend development with HMR.
+There is no password. `IPAllowlistMiddleware` (`catcam/api/middleware.py`) rejects any request
+whose peer address falls outside the allowlist with a bare `403`:
+
+- `100.64.0.0/10` and `fd7a:115c:a1e0::/48` — Tailscale's IPv4 (CGNAT) and IPv6 ranges
+- `127.0.0.0/8` and `::1/128` — loopback, which is what makes local dev and SSH tunnels work
+- Anything in `CATCAM_ALLOWED_NETWORKS` (comma-separated CIDRs or bare addresses)
+
+The check uses the real ASGI peer address and deliberately ignores `X-Forwarded-For`. Nothing
+proxies this app, so a forwarded header could only ever be a spoof. If a reverse proxy is ever
+put in front (Tailscale Serve, nginx), this middleware must be revisited — every request would
+then arrive from `127.0.0.1` and the allowlist would stop discriminating.
+
+Private LAN ranges are **not** allowed by default. uvicorn binds `0.0.0.0:8000`, so without the
+allowlist the port is open to the whole home network; with no password, allowing those ranges
+would give every device on it full access, including recording deletion. Use
+`CATCAM_ALLOWED_NETWORKS=192.168.1.0/24` for a temporary exception.
+
+`TestClient` sets the peer address to the string `"testclient"`, which the allowlist rejects, so
+route tests must use `tests/helpers.py:loopback_client` (or `client_at` for a specific address).
+
+### Dev server
+
+There is **no Vite proxy**, despite the two servers. In dev, `App.tsx` builds the API base as
+`http://${window.location.hostname}:8000`, so the browser talks to the backend directly and Vite
+(port 3000) only serves the JS. Both ports must therefore be reachable from the browser.
+
+Since the camera hardware only exists on the Pi, run both dev servers there (`make dev`) and
+reach them from a laptop one of two ways:
+
+```bash
+# SSH tunnel - works even with Tailscale down, backend sees 127.0.0.1
+ssh -L 3000:localhost:3000 -L 8000:localhost:8000 michael@pi4cam
+# then browse http://localhost:3000
+```
+
+Forward **both** ports: loading the page from `localhost:3000` makes the API base
+`http://localhost:8000`, which needs the second tunnel. HMR works because the port matches.
+
+Alternatively browse `http://<pi-tailscale-name>:3000` directly, which puts both the page and the
+API calls on the tailnet. That requires the hostname to resolve to the Pi's `100.x` address
+rather than a LAN one, and the host must be listed in `server.allowedHosts` in `vite.config.ts`.
 
 ## Key Configuration
 
@@ -123,13 +163,12 @@ Vite dev server proxies `/stream`, `/status`, `/recordings` to `http://localhost
 - Recording duration: 30s default, configurable in settings
 - Pre-record duration: 5s default, configurable in settings
 - Audio device: auto-detected — `resolve_audio_device()` takes the first capture device from `arecord -l` (cached 30s), since USB card numbers depend on probe order. Pre-roll audio uses an `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
-- Auth: `BasicAuthMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. `CAMERA_PASS` sets the password, `CAMERA_USER` defaults to `admin`; both are read from the environment **per request**, so rotating them needs no restart. It **fails closed** — with no `CAMERA_PASS` the app answers only on loopback, so a deployment that forgot to set it is visibly broken from the network rather than silently open. Credentials live in `Environment=` lines in the systemd unit. Route tests must therefore either send credentials or use `tests/helpers.py:loopback_client`
-- Basic auth sends credentials as reversible base64. Over plain HTTP on the LAN they can be read off the wire — reach the camera over Tailscale for an encrypted path. uvicorn binds `0.0.0.0:8000`, so the port is open to the whole home network and auth is the only barrier
+- Access control: `IPAllowlistMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. Tailscale ranges plus loopback; extend with `CATCAM_ALLOWED_NETWORKS`. See Access control
 - Viewer timeout: 5s grace period (`catcam/state/machine.py`)
 - Motion thresholds: 25.0 pixel diff, 0.5% area defaults, configurable in settings
 - Min free disk: 1GB before auto-cleanup (`catcam/state/machine.py`)
 - Frontend stream timeout: 60s auto-pause (LiveFeed.tsx)
-- Camera registry: `backend/cameras.json` (optional, single-camera fallback)
+- Camera registry: `backend/cameras.json` (optional, single-camera fallback); node URLs must use tailnet addresses so hub-to-node health checks pass the allowlist
 - Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
 - Recordings written before the faststart fix still have moov at the end; convert them in place with `uv run python scripts/faststart_recordings.py` (idempotent, `--dry-run` to preview)
 
