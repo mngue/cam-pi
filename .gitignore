@@ -12,6 +12,11 @@ mise.toml
 .mise/
 backend/cameras.json
 backend/settings.json
+backend/config.json
+backend/config.json.*.tmp
+backend/config.json.corrupt
+backend/settings.json.migrated
+backend/cameras.json.migrated
 backend/catcam-config.json
 backend/recordings.db
 backend/recordings.db-*

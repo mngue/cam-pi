@@ -24,6 +24,8 @@ make export-config
 
 This writes `backend/catcam-config.json`. Pass `--output` directly to
 `backend/scripts/export_config.py` when a different destination is needed.
+The backup carries only the `settings` and `cameras` blocks, so a leftover
+`auth` block from an older install is never copied between machines.
 
 Backend tests:
 

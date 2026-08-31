@@ -46,8 +46,8 @@ Backend tests live in `backend/tests/` and run with `cd backend && uv run pytest
 ## Architecture
 
 Every Pi runs the same app shape: FastAPI backend, camera API, recordings API,
-and the built React frontend. A Pi without `backend/cameras.json` behaves as a
-single-camera node. A Pi with `backend/cameras.json` behaves as the hub UI and
+and the built React frontend. A Pi with an empty `cameras` array in `backend/config.json` behaves as a
+single-camera node. A Pi with one or more entries in the `cameras` array behaves as the hub UI and
 lists the configured camera nodes. There is no separate camera-only deployment
 path.
 
@@ -163,12 +163,10 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 - Recording duration: 30s default, configurable in settings
 - Pre-record duration: 5s default, configurable in settings
 - Audio device: auto-detected — `resolve_audio_device()` takes the first capture device from `arecord -l` (cached 30s), since USB card numbers depend on probe order. Pre-roll audio uses an `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
-- Access control: `IPAllowlistMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. Tailscale ranges plus loopback; extend with `CATCAM_ALLOWED_NETWORKS`. See Access control
-- Viewer timeout: 5s grace period (`catcam/state/machine.py`)
-- Motion thresholds: 25.0 pixel diff, 0.5% area defaults, configurable in settings
-- Min free disk: 1GB before auto-cleanup (`catcam/state/machine.py`)
-- Frontend stream timeout: 60s auto-pause (LiveFeed.tsx)
-- Camera registry: `backend/cameras.json` (optional, single-camera fallback); node URLs must use tailnet addresses so hub-to-node health checks pass the allowlist
+- Config file: `backend/config.json` holds everything an operator sets — `cameras` (empty means single-camera node) and `settings` (the flat keys the Settings modal edits). Git-ignored, written mode 600, owned by the app: the whole file is rewritten on Save, so comments do not survive. Managed by `catcam/config/store.py`, the only module that touches it. Writes go through a unique mode 600 temp file, fsync, then rename; unknown top-level keys survive a load/save round trip. A `config.json` that cannot be read or parsed is moved to `config.json.corrupt` (loudly logged) before the app rewrites it from defaults, so the camera registry stays recoverable. `store.load(migrate=False)` reads without triggering the migration — what `make export-config` uses
+- Access control: `IPAllowlistMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. Tailscale ranges plus loopback; extend with `CATCAM_ALLOWED_NETWORKS`. Not stored in `config.json` — there is nothing per-node to configure. See Access control
+- Camera registry: lives in `config.json`'s `cameras` block; node URLs must use tailnet addresses so hub-to-node health checks pass the allowlist
+- Legacy `settings.json` and `cameras.json` are folded into `config.json` on first start and renamed `*.migrated`. The migration runs only when `config.json` is absent, and a module-level lock serializes it against concurrent loads and saves so two startup threads cannot both run it. An `auth` block from a pre-allowlist `config.json` is carried through untouched by the unknown-key passthrough, but nothing reads it — delete it by hand if you want the stale password gone
 - Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
 - Recordings written before the faststart fix still have moov at the end; convert them in place with `uv run python scripts/faststart_recordings.py` (idempotent, `--dry-run` to preview)
 

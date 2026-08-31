@@ -16,7 +16,7 @@ help:
 	@echo "  make install-frontend    Install frontend packages with pnpm"
 	@echo "  make build               Build frontend assets served by the backend"
 	@echo "  make download-models     Download model files for subject detection"
-	@echo "  make export-config       Back up settings and cameras.json"
+	@echo "  make export-config       Back up settings and cameras from config.json"
 	@echo "  make run                 Build frontend and start the full app on :8000"
 	@echo "  make run-no-build        Start the full app without rebuilding frontend"
 	@echo "  make dev                 Start backend and frontend dev servers"

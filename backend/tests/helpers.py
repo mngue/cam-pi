@@ -30,3 +30,15 @@ def loopback_client(app):
     control must arrive from an allowed address. Loopback is one.
     """
     return client_at(app, LOOPBACK)
+
+
+def isolated_config(monkeypatch, tmp_path):
+    """Point the config store at tmp_path so tests never touch the real files."""
+    from catcam.config import store
+
+    config_file = tmp_path / "config.json"
+    monkeypatch.setattr(store, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(store, "LEGACY_SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(store, "LEGACY_CAMERAS_FILE", tmp_path / "cameras.json")
+    monkeypatch.delenv("CATCAM_ALLOWED_NETWORKS", raising=False)
+    return config_file

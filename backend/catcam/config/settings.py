@@ -1,13 +1,11 @@
-import json
 import logging
 import os
 import re
 from dataclasses import asdict, dataclass, fields
-from pathlib import Path
+
+from catcam.config import store
 
 logger = logging.getLogger(__name__)
-
-SETTINGS_FILE = Path(__file__).resolve().parents[2] / "settings.json"
 
 VALIDATION_RANGES = {
     "motion_threshold": (1.0, 100.0),
@@ -42,9 +40,10 @@ class Settings:
             self.ntfy_topic = os.environ.get("NTFY_TOPIC", "")
 
     def save(self):
-        with open(SETTINGS_FILE, "w") as f:
-            json.dump(self.to_dict(), f, indent=2)
-        logger.info("Settings saved to %s", SETTINGS_FILE)
+        document = store.load()
+        document["settings"] = self.to_dict()
+        store.save(document)
+        logger.info("Settings saved to %s", store.CONFIG_FILE)
 
     def update(self, data: dict) -> dict[str, str]:
         errors: dict[str, str] = {}
@@ -92,17 +91,13 @@ class Settings:
 
 
 def _load_settings() -> Settings:
-    if not SETTINGS_FILE.exists():
-        return Settings()
-
+    data = store.load()["settings"]
+    known_fields = {f.name for f in fields(Settings)}
+    filtered = {k: v for k, v in data.items() if k in known_fields}
     try:
-        with open(SETTINGS_FILE) as f:
-            data = json.load(f)
-        known_fields = {f.name for f in fields(Settings)}
-        filtered = {k: v for k, v in data.items() if k in known_fields}
         return Settings(**filtered)
     except Exception:
-        logger.exception("Failed to load settings from %s, using defaults", SETTINGS_FILE)
+        logger.exception("Invalid settings in %s, using defaults", store.CONFIG_FILE)
         return Settings()
 
 
