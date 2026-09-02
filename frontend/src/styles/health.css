@@ -34,7 +34,7 @@
 .health-stat-card {
   min-width: 0;
   padding: 0.85rem;
-  background: rgba(10, 13, 12, 0.42);
+  background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
@@ -137,7 +137,7 @@
   margin-top: 1rem;
   padding: 0.85rem;
   color: var(--text);
-  background: rgba(10, 13, 12, 0.36);
+  background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   font-family: var(--font-mono);
@@ -191,7 +191,7 @@
   color: var(--text-muted);
   padding: 1.25rem;
   text-align: center;
-  background: rgba(10, 13, 12, 0.28);
+  background: var(--bg-input);
   border: 1px dashed var(--border);
   border-radius: var(--radius-lg);
 }

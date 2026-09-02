@@ -10,18 +10,82 @@ Kept free of camera, video, and model dependencies so the rule is unit-testable.
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from math import sqrt
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from catcam.monitoring.detection import SUBJECT_CLASSES, Detection
 
+logger = logging.getLogger(__name__)
+
 #: Sentinel frame index for the existing (motion trigger) thumbnail, which is
 #: not one of the sampled frames and has no position in the video.
 TRIGGER_FRAME_INDEX = -1
+
+#: Filename of the downscaled copy the recordings list is served.
+SMALL_THUMBNAIL_NAME = "thumbnail_sm.jpg"
+
+#: The list paints thumbnails into an 80px-wide box (see .recording-thumbnail in
+#: styles/recordings.css). 320 leaves headroom for 2x and 3x displays without
+#: shipping a 1920px frame to draw a postage stamp.
+SMALL_THUMBNAIL_WIDTH = 320
+
+#: Quality 80 is visually indistinguishable at this size and roughly halves the
+#: bytes against OpenCV's default of 95.
+SMALL_THUMBNAIL_QUALITY = 80
+
+
+def write_small_thumbnail(jpeg: bytes, path: Path) -> bool:
+    """Write a downscaled copy of ``jpeg`` to ``path``; True when one lands.
+
+    ``thumbnail.jpg`` stays full resolution because promotion ranks it on
+    Laplacian variance, which is scale-dependent — downscaling it in place would
+    silently change how the trigger frame competes. This derivative exists only
+    to be served, and never feeds ranking.
+
+    Best-effort by contract: a source that will not decode returns False rather
+    than raising, so a bad frame costs a recording its small thumbnail (the
+    route falls back to the full-size one) and nothing else.
+    """
+    if not jpeg:
+        return False
+    bgr = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if bgr is None:
+        return False
+
+    height, width = bgr.shape[:2]
+    if width > SMALL_THUMBNAIL_WIDTH:
+        scale = SMALL_THUMBNAIL_WIDTH / width
+        bgr = cv2.resize(
+            bgr,
+            (SMALL_THUMBNAIL_WIDTH, max(1, round(height * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+
+    success, buf = cv2.imencode(
+        ".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), SMALL_THUMBNAIL_QUALITY]
+    )
+    if not success:
+        return False
+
+    # Write beside the target and rename over it: analysis rewrites this file
+    # while GET /recordings/{id}/thumbnail may be reading it, and a truncating
+    # write would hand that request a half-written JPEG. os.replace is atomic
+    # within a directory, which is why the temp file lives in the same one.
+    tmp_path = path.with_name(path.name + ".tmp")
+    try:
+        tmp_path.write_bytes(bytes(buf))
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return True
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,7 @@
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(4, 6, 5, 0.82);
+  background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
@@ -17,7 +17,7 @@
 .preview-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(4, 6, 5, 0.92);
+  background: rgba(0, 0, 0, 0.88);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;

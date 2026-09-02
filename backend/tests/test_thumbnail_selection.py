@@ -5,12 +5,15 @@ from catcam.monitoring.detection import Detection
 import cv2
 
 from catcam.recordings.thumbnails import (
+    SMALL_THUMBNAIL_NAME,
+    SMALL_THUMBNAIL_WIDTH,
     TRIGGER_FRAME_INDEX,
     Candidate,
     pick_best,
     score_detections,
     sharpness,
     trigger_candidate,
+    write_small_thumbnail,
 )
 
 
@@ -114,3 +117,75 @@ def test_trigger_candidate_wins_when_it_is_sharpest_and_nothing_has_a_subject():
 
     best = pick_best([_cand(0, sharp=1.0), trigger, _cand(1, sharp=5.0)])
     assert best.frame_index == TRIGGER_FRAME_INDEX
+
+
+def _jpeg(width, height, seed=7):
+    """A noisy JPEG of the given size — noise keeps it from compressing to nothing."""
+    rng = np.random.default_rng(seed)
+    frame = rng.integers(0, 255, (height, width, 3), dtype=np.uint8)
+    return bytes(cv2.imencode(".jpg", frame)[1])
+
+
+def _decode_size(path):
+    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert bgr is not None, f"{path} did not decode"
+    return bgr.shape[1], bgr.shape[0]
+
+
+def test_write_small_thumbnail_downscales_to_the_display_width(tmp_path):
+    target = tmp_path / SMALL_THUMBNAIL_NAME
+
+    assert write_small_thumbnail(_jpeg(1920, 1080), target) is True
+
+    width, height = _decode_size(target)
+    assert width == SMALL_THUMBNAIL_WIDTH
+    # 1920x1080 is 16:9, so 320 wide lands on 180 high.
+    assert height == 180
+
+
+def test_write_small_thumbnail_is_much_smaller_than_the_full_frame(tmp_path):
+    source = _jpeg(1920, 1080)
+    target = tmp_path / SMALL_THUMBNAIL_NAME
+
+    write_small_thumbnail(source, target)
+
+    assert target.stat().st_size < len(source) / 4
+
+
+def test_write_small_thumbnail_does_not_upscale_a_smaller_source(tmp_path):
+    target = tmp_path / SMALL_THUMBNAIL_NAME
+
+    write_small_thumbnail(_jpeg(160, 120), target)
+
+    assert _decode_size(target) == (160, 120)
+
+
+def test_write_small_thumbnail_reports_failure_on_undecodable_bytes(tmp_path):
+    target = tmp_path / SMALL_THUMBNAIL_NAME
+
+    assert write_small_thumbnail(b"not-a-jpeg", target) is False
+    assert not target.exists()
+
+
+def test_write_small_thumbnail_reports_failure_on_empty_bytes(tmp_path):
+    target = tmp_path / SMALL_THUMBNAIL_NAME
+
+    assert write_small_thumbnail(b"", target) is False
+    assert not target.exists()
+
+
+def test_write_small_thumbnail_leaves_no_temp_file_behind(tmp_path):
+    """The write goes through a temp file so a concurrent read never sees a
+    half-written JPEG; the temp file must not survive the rename."""
+    write_small_thumbnail(_jpeg(1920, 1080), tmp_path / SMALL_THUMBNAIL_NAME)
+
+    assert [p.name for p in tmp_path.iterdir()] == [SMALL_THUMBNAIL_NAME]
+
+
+def test_write_small_thumbnail_replaces_an_existing_file(tmp_path):
+    target = tmp_path / SMALL_THUMBNAIL_NAME
+    target.write_bytes(b"stale")
+
+    assert write_small_thumbnail(_jpeg(1920, 1080), target) is True
+
+    assert _decode_size(target) == (SMALL_THUMBNAIL_WIDTH, 180)

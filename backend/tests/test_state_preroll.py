@@ -370,3 +370,79 @@ def test_monitor_loop_records_on_motion_and_resets_detection_baseline(
     assert previous_frames == [None, b"a", None]
     assert detect_calls == [(b"a", b"b", 25.0, 0.5)]
     assert camera.started_pipelines == [5, 5, 5]
+
+
+def test_record_writes_a_small_thumbnail_beside_the_full_one(
+    tmp_path,
+    monkeypatch,
+    state_module,
+):
+    """The list is served the small copy, so the trigger frame needs one too —
+    otherwise every recording ships a 1920px frame until analysis promotes.
+
+    The downscaling itself is covered in test_thumbnail_selection; this fixture
+    runs against a stub cv2, so what it pins is the wiring: the trigger bytes go
+    to the right path, and the full-resolution original is left alone for
+    promotion to rank against.
+    """
+    from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME
+
+    written = []
+    camera = FakeCamera()
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: FakeSettings())
+    monkeypatch.setattr(state_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
+    monkeypatch.setattr(
+        state_module,
+        "write_small_thumbnail",
+        lambda jpeg, path: written.append((jpeg, path)) or True,
+    )
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: None)
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    sm._record(thumbnail_frame=b"trigger-jpeg-bytes")
+
+    rec_dir = tmp_path / "2026-06-09_12-34-56"
+    assert written == [(b"trigger-jpeg-bytes", rec_dir / SMALL_THUMBNAIL_NAME)]
+    assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-jpeg-bytes"
+
+
+def test_record_survives_a_thumbnail_that_will_not_downscale(
+    tmp_path,
+    monkeypatch,
+    state_module,
+):
+    """A frame that will not downscale costs the recording its small thumbnail
+    and nothing else — the route falls back to the full-size one."""
+    camera = FakeCamera()
+    inserted = []
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: FakeSettings())
+    monkeypatch.setattr(state_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
+    monkeypatch.setattr(state_module.db, "insert_recording", lambda *args: inserted.append(args))
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: None)
+
+    def boom(_jpeg, _path):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(state_module, "write_small_thumbnail", boom)
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    sm._record(thumbnail_frame=b"trigger-jpeg-bytes")
+
+    rec_dir = tmp_path / "2026-06-09_12-34-56"
+    assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-jpeg-bytes"
+    assert (rec_dir / "video.mp4").exists()
+    assert len(inserted) == 1

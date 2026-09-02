@@ -23,12 +23,14 @@ from catcam.monitoring.detection import get_detector
 from catcam.recordings import repository as db
 from catcam.recordings import storage
 from catcam.recordings.thumbnails import (
+    SMALL_THUMBNAIL_NAME,
     TRIGGER_FRAME_INDEX,
     Candidate,
     pick_best,
     score_detections,
     sharpness,
     trigger_candidate,
+    write_small_thumbnail,
 )
 
 logger = logging.getLogger(__name__)
@@ -188,6 +190,14 @@ class RecordingAnalyzer:
                     except Exception:
                         tmp_path.unlink(missing_ok=True)
                         raise
+                    # The list is served the small copy, so a promotion that
+                    # leaves it alone would pin the list to the trigger frame
+                    # that was just replaced. If it cannot be rewritten, delete
+                    # it: falling back to the full-size promoted thumbnail costs
+                    # bytes, serving a stale one shows the wrong picture.
+                    small_path = rec_dir / SMALL_THUMBNAIL_NAME
+                    if not write_small_thumbnail(best.jpeg, small_path):
+                        small_path.unlink(missing_ok=True)
                     db.set_has_thumbnail(rec_dir.name, True)
                     logger.info(
                         "Promoted frame %d as thumbnail for %s (subject=%.3f sharpness=%.1f)",

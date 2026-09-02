@@ -269,14 +269,20 @@ def test_thumbnail_is_written_via_a_temp_file_then_replaced(tmp_path, monkeypatc
 
     analyzer.analyze(rec_dir)
 
+    from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME
+
     expected = bytes(cv2.imencode(".jpg", frames[3])[1])
-    assert len(seen) == 1
-    src, dst, payload = seen[0]
-    assert Path(src).parent == rec_dir
-    assert Path(dst) == rec_dir / "thumbnail.jpg"
-    assert payload == expected
+    # Promotion writes two files — the full-resolution thumbnail and the small
+    # copy the list is served — and both have to be atomic for the same reason.
+    by_dst = {Path(dst).name: (src, payload) for src, dst, payload in seen}
+    assert set(by_dst) == {"thumbnail.jpg", SMALL_THUMBNAIL_NAME}
+    for name, (src, payload) in by_dst.items():
+        assert Path(src).parent == rec_dir, f"{name} staged outside the recording dir"
+        assert payload, f"{name} was replaced in from an empty file"
+    assert by_dst["thumbnail.jpg"][1] == expected
     assert (rec_dir / "thumbnail.jpg").read_bytes() == expected
     assert list(rec_dir.glob("thumbnail.jpg.*")) == []
+    assert list(rec_dir.glob(f"{SMALL_THUMBNAIL_NAME}.*")) == []
 
 
 def test_failed_replace_leaves_the_previous_thumbnail_intact(tmp_path, monkeypatch):
@@ -363,3 +369,74 @@ def test_clip_shorter_than_the_sample_count_still_persists_analysis(tmp_path, mo
     assert result is not None
     assert result["has_cat"] is True
     assert [f["frame_index"] for f in result["frames"]] == [0, 1, 2, 3, 4]
+
+
+def test_promotion_refreshes_the_small_thumbnail(tmp_path, monkeypatch):
+    """The list is served thumbnail_sm.jpg, so a promotion that does not refresh
+    it would show the trigger frame forever."""
+    from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME
+
+    frames = [_flat_frame(10 + i) for i in range(10)]
+    frames[3] = _detailed_frame(3)
+    cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
+
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+    (rec_dir / SMALL_THUMBNAIL_NAME).write_bytes(b"stale-trigger-copy")
+
+    analyzer.analyze(rec_dir)
+
+    small = cv2.imread(str(rec_dir / SMALL_THUMBNAIL_NAME), cv2.IMREAD_COLOR)
+    assert small is not None
+    # Frames are 64px wide, under the downscale threshold, so the promoted frame
+    # comes through at its own size rather than being upscaled.
+    assert small.shape[:2] == (64, 64)
+
+
+def test_failed_small_write_drops_the_stale_copy(tmp_path, monkeypatch):
+    """If the promoted frame cannot be downscaled, the old small copy must go:
+    serving it would pin the list to the trigger frame that was just replaced.
+    Falling back to the full-size promoted thumbnail is the lesser cost."""
+    from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME
+    import catcam.recordings.analyzer as analyzer_module
+
+    frames = [_flat_frame(10 + i) for i in range(10)]
+    frames[3] = _detailed_frame(3)
+    cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
+
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+    (rec_dir / SMALL_THUMBNAIL_NAME).write_bytes(b"stale-trigger-copy")
+
+    monkeypatch.setattr(
+        analyzer_module, "write_small_thumbnail", lambda jpeg, path: False
+    )
+
+    analyzer.analyze(rec_dir)
+
+    expected = bytes(cv2.imencode(".jpg", frames[3])[1])
+    assert (rec_dir / "thumbnail.jpg").read_bytes() == expected
+    assert not (rec_dir / SMALL_THUMBNAIL_NAME).exists()
+
+
+def test_small_thumbnail_failure_still_persists_analysis(tmp_path, monkeypatch):
+    """A raise while writing the small copy must not cost the recording its
+    detections — the thumbnail is a nice-to-have bolted onto analysis."""
+    from catcam.recordings import repository as db
+    import catcam.recordings.analyzer as analyzer_module
+
+    frames = [_flat_frame(10 + i) for i in range(10)]
+    frames[3] = _detailed_frame(3)
+    cat = Detection(class_name="cat", confidence=0.9, x=0.1, y=0.1, w=0.4, h=0.4)
+
+    analyzer, rec_dir, _ = _setup(tmp_path, monkeypatch, frames, {3: [cat]})
+
+    def boom(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(analyzer_module, "write_small_thumbnail", boom)
+
+    analyzer.analyze(rec_dir)
+
+    payload = db.get_recording_detections("2026-06-01_12-00-00")
+    assert payload is not None
+    assert payload["analyzed_at"]
+    assert [f["frame_index"] for f in payload["frames"]] == [3]

@@ -4,7 +4,6 @@
 
 .recordings {
   margin-top: 0;
-  padding: var(--card-pad);
 }
 
 .recordings-header {
@@ -12,14 +11,14 @@
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
-  margin-bottom: 1rem;
+  margin-bottom: 0.85rem;
 }
 
-.recordings-header h2 {
-  font-size: 1rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text);
+.recordings-header-lead {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .recordings-header-actions {
@@ -109,8 +108,8 @@
   padding: 2rem 1rem;
   text-align: center;
   border: 1px dashed var(--border);
-  border-radius: var(--radius-lg);
-  background: rgba(10, 13, 12, 0.28);
+  border-radius: var(--radius);
+  background: transparent;
 }
 
 .recordings-refreshing {
@@ -190,9 +189,7 @@
   gap: 0.85rem;
   min-height: 84px;
   padding: 0.65rem 0.75rem;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent),
-    var(--bg-elevated);
+  background: var(--bg-elevated);
   border: 1px solid;
   border-color: var(--btn-border-color);
   border-radius: var(--radius-lg);
@@ -207,7 +204,6 @@
 .recording-button:hover {
   background: var(--recording-hover-bg);
   border-color: var(--btn-border-color-hover);
-  transform: translateY(-1px);
 }
 
 .recording-icon {
@@ -220,7 +216,7 @@
   flex-shrink: 0;
   border: var(--thumbnail-border);
   border-radius: var(--thumbnail-radius);
-  background: #0a0d0c;
+  background: #0b0b0c;
 }
 
 .recording-thumbnail {
@@ -305,7 +301,7 @@
   justify-content: center;
   border: 1px solid var(--border);
   border-radius: 50%;
-  background: rgba(10, 13, 12, 0.38);
+  background: transparent;
   flex-shrink: 0;
 }
 

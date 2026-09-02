@@ -126,18 +126,6 @@ function LiveFeed({
 
   return (
     <div className="live-feed">
-      <div className="feed-header">
-        <div className="feed-title">
-          <span className="feed-title-kicker">Live</span>
-          <span>Camera Feed</span>
-        </div>
-        <span className="status-indicator">
-          {status?.mode === "streaming" && <span className="dot live" />}
-          {status?.mode === "monitoring" && <span className="dot monitoring" />}
-          {status?.mode === "recording" && <span className="dot recording" />}
-          {status?.mode ?? "connecting..."}
-        </span>
-      </div>
       <div className="feed-container">
         {error ? (
           <div className="feed-error">{error}</div>

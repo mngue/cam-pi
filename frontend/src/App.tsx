@@ -5,6 +5,7 @@ import SettingsModal from "./components/SettingsModal";
 import HealthModal from "./components/HealthModal";
 import { detectionFrameUrl, recordingVideoUrl } from "./api/mediaUrls";
 import { useCameraRegistry } from "./hooks/useCameraRegistry";
+import { useStatus } from "./hooks/useStatus";
 import { useRecordingDetections } from "./hooks/useRecordingDetections";
 import { useTheme } from "./hooks/useTheme";
 import { useModalDialog } from "./hooks/useModalDialog";
@@ -84,7 +85,25 @@ function App() {
   }, [selectedRecording]);
 
   const baseUrl = activeCamera?.url ?? "";
-  const detectionsQuery = useRecordingDetections(baseUrl, selectedRecording?.id);
+  // The mode chip lives in the panel's tab row so it stays visible while
+  // browsing recordings. LiveFeed polls the same query key, so mounting it
+  // adds an observer rather than a second request.
+  const panelStatusQuery = useStatus(baseUrl, 5000, Boolean(activeCamera));
+  const panelMode = panelStatusQuery.data?.mode;
+  // The detection strip is a few MB of annotated frames. Fetching it the moment
+  // the modal opens puts it in a race with the video's first bytes over the
+  // Pi's uplink, which is exactly the wrong trade: the strip is below the fold
+  // and the video is what the user clicked. Wait until the video can play.
+  // onError counts as ready too, so a clip that will not decode still shows
+  // whatever the analyzer found in it.
+  const [videoReady, setVideoReady] = useState(false);
+  useEffect(() => {
+    setVideoReady(false);
+  }, [selectedRecording?.id]);
+  const detectionsQuery = useRecordingDetections(
+    baseUrl,
+    videoReady ? selectedRecording?.id : undefined,
+  );
   const detectionResult = detectionsQuery.data ?? null;
   useModalDialog(
     selectedRecording !== null && previewFrame === null,
@@ -129,49 +148,54 @@ function App() {
           >&#x2699;</button>
         </div>
       </header>
-      {activeCamera && (
-        <nav className="view-tabs" aria-label="Camera views">
-          <button
-            className={`view-tab ${activeView === "live" ? "active" : ""}`}
-            onClick={() => {
-              setActiveView("live");
-              setSelectedRecording(null);
-            }}
-            aria-current={activeView === "live" ? "page" : undefined}
-          >
-            Live
-          </button>
-          <button
-            className={`view-tab ${activeView === "recordings" ? "active" : ""}`}
-            onClick={() => {
-              setActiveView("recordings");
-              setSelectedRecording(null);
-            }}
-            aria-current={activeView === "recordings" ? "page" : undefined}
-          >
-            Recordings
-          </button>
-        </nav>
-      )}
       <main>
-        {activeCamera && activeView === "live" && (
-          <div className="main-feed">
-            <LiveFeed
-              key={activeCamera.id}
-              active={!selectedRecording}
-              baseUrl={baseUrl}
-              cameraName={activeCamera.name}
-              streamTimeout={streamTimeout}
-            />
-          </div>
-        )}
-        {activeCamera && activeView === "recordings" && (
-          <div className="main-recordings">
-            <RecordingList
-              key={`rec-${activeCamera.id}`}
-              onSelect={handleSelectRecording}
-              baseUrl={baseUrl}
-            />
+        {activeCamera && (
+          <div className="panel">
+            <nav className="panel-tabs" aria-label="Camera views">
+              <button
+                className={`panel-tab ${activeView === "live" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveView("live");
+                  setSelectedRecording(null);
+                }}
+                aria-current={activeView === "live" ? "page" : undefined}
+              >
+                Live
+              </button>
+              <button
+                className={`panel-tab ${activeView === "recordings" ? "active" : ""}`}
+                onClick={() => {
+                  setActiveView("recordings");
+                  setSelectedRecording(null);
+                }}
+                aria-current={activeView === "recordings" ? "page" : undefined}
+              >
+                Recordings
+              </button>
+              <span className="status-indicator">
+                {panelMode === "streaming" && <span className="dot live" />}
+                {panelMode === "monitoring" && <span className="dot monitoring" />}
+                {panelMode === "recording" && <span className="dot recording" />}
+                {panelMode ?? "connecting\u2026"}
+              </span>
+            </nav>
+            <div className="panel-body">
+              {activeView === "live" ? (
+                <LiveFeed
+                  key={activeCamera.id}
+                  active={!selectedRecording}
+                  baseUrl={baseUrl}
+                  cameraName={activeCamera.name}
+                  streamTimeout={streamTimeout}
+                />
+              ) : (
+                <RecordingList
+                  key={`rec-${activeCamera.id}`}
+                  onSelect={handleSelectRecording}
+                  baseUrl={baseUrl}
+                />
+              )}
+            </div>
           </div>
         )}
         {selectedRecording && (
@@ -204,11 +228,14 @@ function App() {
               </div>
               <div className="modal-body">
                 <video
+                  key={selectedRecording.id}
                   ref={videoRef}
                   src={recordingVideoUrl(baseUrl, selectedRecording.id)}
                   controls
                   autoPlay
                   className="modal-video"
+                  onCanPlay={() => setVideoReady(true)}
+                  onError={() => setVideoReady(true)}
                 />
                 {detectionResult && detectionResult.frames.length > 0 && (
                   <div className="detections-panel">
@@ -233,6 +260,10 @@ function App() {
                               src={detectionFrameUrl(baseUrl, selectedRecording.id, frame.thumbnail)}
                               alt={`Detection at ${frame.timestamp_sec}s`}
                               className="detection-frame-img"
+                              // The strip scrolls horizontally, so most of these
+                              // are off screen on open.
+                              loading="lazy"
+                              decoding="async"
                             />
                             <div className="detection-frame-label">
                               <span className="detection-frame-time">{frame.timestamp_sec}s</span>

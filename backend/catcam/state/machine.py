@@ -19,6 +19,7 @@ from catcam.monitoring.resources import (
 from catcam.recordings import repository as db
 from catcam.recordings import storage
 from catcam.recordings.analyzer import RecordingAnalyzer
+from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME, write_small_thumbnail
 from catcam.state.notifications import send_ntfy_message
 from catcam.state.types import CameraState
 
@@ -316,6 +317,13 @@ class CameraStateMachine:
 
         if thumbnail_frame:
             (rec_dir / "thumbnail.jpg").write_bytes(thumbnail_frame)
+            # The list is served the downscaled copy, so write one now rather
+            # than shipping a full-resolution frame until analysis promotes.
+            # Best-effort: the route falls back to thumbnail.jpg without it.
+            try:
+                write_small_thumbnail(thumbnail_frame, rec_dir / SMALL_THUMBNAIL_NAME)
+            except Exception:
+                logger.exception("Could not write a small thumbnail for %s", timestamp)
 
         self._notify(f"{trigger} at {timestamp.replace('_', ' ')}")
 

@@ -63,12 +63,76 @@ def test_recording_endpoint_rejects_range_beyond_end_of_file(tmp_path, monkeypat
     assert response.headers["content-range"] == "bytes */10"
 
 
-def test_thumbnail_response_asks_browsers_to_revalidate(tmp_path, monkeypatch):
-    """Thumbnails are overwritten after analysis, so a cached copy goes stale."""
+def test_thumbnail_response_is_cacheable_forever(tmp_path, monkeypatch):
+    """The URL carries a ?v= key that flips when analysis promotes a new frame,
+    so the bytes behind any one URL never change and revalidating them is a
+    wasted round trip per thumbnail per page load."""
     client = recording_client(tmp_path, monkeypatch)
     (tmp_path / "event" / "thumbnail.jpg").write_bytes(b"jpeg-bytes")
 
     response = client.get("/recordings/event/thumbnail")
 
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_thumbnail_prefers_the_small_derivative(tmp_path, monkeypatch):
+    """The list paints an 80px box; serving the full frame ships ~500x the pixels."""
+    client = recording_client(tmp_path, monkeypatch)
+    (tmp_path / "event" / "thumbnail.jpg").write_bytes(b"full-size-bytes")
+    (tmp_path / "event" / "thumbnail_sm.jpg").write_bytes(b"small")
+
+    response = client.get("/recordings/event/thumbnail")
+
+    assert response.status_code == 200
+    assert response.content == b"small"
+
+
+def test_thumbnail_falls_back_to_the_full_frame(tmp_path, monkeypatch):
+    """Recordings written before the derivative existed still have to render."""
+    client = recording_client(tmp_path, monkeypatch)
+    (tmp_path / "event" / "thumbnail.jpg").write_bytes(b"full-size-bytes")
+
+    response = client.get("/recordings/event/thumbnail")
+
+    assert response.status_code == 200
+    assert response.content == b"full-size-bytes"
+
+
+def test_thumbnail_is_404_when_neither_size_exists(tmp_path, monkeypatch):
+    client = recording_client(tmp_path, monkeypatch)
+
+    response = client.get("/recordings/event/thumbnail")
+
+    assert response.status_code == 404
+
+
+def test_detection_frames_are_cacheable_forever(tmp_path, monkeypatch):
+    """frames/*.jpg are named for their frame index and never rewritten."""
+    client = recording_client(tmp_path, monkeypatch)
+    frames_dir = tmp_path / "event" / "frames"
+    frames_dir.mkdir()
+    (frames_dir / "00042.jpg").write_bytes(b"frame-bytes")
+
+    response = client.get("/recordings/event/frames/00042.jpg")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_range_spanning_many_chunks_is_byte_exact(tmp_path, monkeypatch):
+    """The range body is chunked; a payload several chunks long must round trip."""
+    from catcam.api import range_response
+
+    payload = bytes(range(256)) * 4096  # 1 MiB, multiple chunks at any sane size
+    recording_dir = tmp_path / "big"
+    recording_dir.mkdir()
+    (recording_dir / "video.mp4").write_bytes(payload)
+    client = recording_client(tmp_path, monkeypatch)
+
+    assert range_response.CHUNK_SIZE > 64 * 1024
+
+    response = client.get("/recordings/big", headers={"Range": "bytes=0-"})
+
+    assert response.status_code == 206
+    assert response.content == payload

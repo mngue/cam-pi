@@ -8,9 +8,17 @@ from fastapi.responses import FileResponse, JSONResponse
 from catcam.api.range_response import range_file_response
 from catcam.recordings import repository as db
 from catcam.recordings.storage import safe_recording_dir
+from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME
 from catcam.state import get_state_machine
 
 router = APIRouter()
+
+#: Thumbnails and detection frames are immutable at a given URL. The thumbnail
+#: URL carries a ?v= key that flips exactly once, when analysis promotes a
+#: better frame (see recordingThumbnailUrl in frontend/src/api/mediaUrls.ts), and
+#: frames/*.jpg are named for their frame index and never rewritten. Without
+#: this the list pays a revalidation round trip per thumbnail on every load.
+IMMUTABLE_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 
 @router.get("/recordings")
@@ -48,15 +56,18 @@ def get_thumbnail(recording_id: str):
     rec_dir = safe_recording_dir(sm.recordings_dir, recording_id)
     if rec_dir is None:
         return JSONResponse(status_code=404, content={"error": "Recording not found"})
-    filepath = rec_dir / "thumbnail.jpg"
+    # The list paints these into an 80px box, so serve the downscaled copy when
+    # there is one. Recordings written before it existed fall back to the full
+    # frame; scripts/shrink_thumbnails.py backfills them.
+    filepath = rec_dir / SMALL_THUMBNAIL_NAME
+    if not filepath.exists():
+        filepath = rec_dir / "thumbnail.jpg"
     if not filepath.exists():
         return JSONResponse(status_code=404, content={"error": "Thumbnail not found"})
-    # Analysis overwrites this file a few seconds after the recording appears,
-    # so browsers must revalidate rather than pin the trigger frame.
     return FileResponse(
         filepath,
         media_type="image/jpeg",
-        headers={"Cache-Control": "no-cache"},
+        headers=IMMUTABLE_CACHE,
     )
 
 
@@ -82,7 +93,7 @@ def get_detection_frame(recording_id: str, filename: str):
     frame_path = rec_dir / "frames" / safe_name
     if not frame_path.exists():
         return JSONResponse(status_code=404, content={"error": "Frame not found"})
-    return FileResponse(frame_path, media_type="image/jpeg")
+    return FileResponse(frame_path, media_type="image/jpeg", headers=IMMUTABLE_CACHE)
 
 
 @router.get("/recordings/{recording_id}")

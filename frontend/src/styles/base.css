@@ -11,23 +11,9 @@
 body {
   font-family: var(--font);
   font-size: var(--font-size);
-  background:
-    linear-gradient(135deg, rgba(51, 209, 122, 0.07), transparent 34rem),
-    linear-gradient(180deg, #121614 0%, var(--bg) 42%, #090b0a 100%);
+  background: var(--bg);
   color: var(--text);
   min-height: 100vh;
-}
-
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
-  background-size: 36px 36px;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 70%);
 }
 
 button,
@@ -55,34 +41,27 @@ textarea:focus-visible,
   position: relative;
 }
 
-.main-feed {
+/* One card holds the tab row and whichever view is active, so the tabs
+   read as part of the panel rather than controls floating above it.
+   overflow: hidden keeps the tab rule flush with the rounded corners. */
+.panel {
   width: 100%;
   min-width: 0;
   background: var(--card-bg);
   border: var(--card-border);
   border-radius: var(--card-radius);
   box-shadow: var(--card-shadow);
-  padding: var(--card-pad);
-  backdrop-filter: blur(14px);
+  overflow: hidden;
 }
 
-.main-recordings {
-  width: 100%;
-  background: var(--card-bg);
-  border: var(--card-border);
-  border-radius: var(--card-radius);
-  box-shadow: var(--card-shadow);
-  backdrop-filter: blur(14px);
+.panel-body {
+  padding: var(--card-pad);
 }
 
 @media (max-width: 768px) {
-  .main-recordings {
-    max-height: none;
-    overflow-y: visible;
-  }
-
   header {
     align-items: flex-start;
+    flex-wrap: wrap;
     gap: 0.75rem;
   }
 
@@ -91,10 +70,6 @@ textarea:focus-visible,
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  header {
-    flex-wrap: wrap;
   }
 
   .camera-tabs {
@@ -108,17 +83,6 @@ textarea:focus-visible,
   .camera-tab {
     flex: 0 0 auto;
     white-space: nowrap;
-  }
-
-  .feed-header {
-    align-items: center;
-    flex-direction: row;
-    gap: 0.5rem;
-  }
-
-  .status-indicator {
-    margin-left: auto;
-    flex-shrink: 0;
   }
 
   .recordings-header {
@@ -142,13 +106,7 @@ textarea:focus-visible,
 }
 
 @media (max-width: 380px) {
-  .feed-title {
-    gap: 0.35rem;
-  }
-
-  .feed-title-kicker,
   .status-indicator,
-  .recordings-header h2,
   .edit-button {
     font-size: 0.78rem;
   }

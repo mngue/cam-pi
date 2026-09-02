@@ -253,12 +253,12 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
 
   const renderHeader = (actions?: ReactNode) => (
     <div className="recordings-header">
-      <h2>
-        Recordings {filterButton}
+      <div className="recordings-header-lead">
+        {filterButton}
         {refreshing && (
-          <span className="recordings-refreshing"> updating…</span>
+          <span className="recordings-refreshing">updating…</span>
         )}
-      </h2>
+      </div>
       <div className="recordings-header-actions">
         {actions}
       </div>
@@ -423,6 +423,15 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
                   className="recording-thumbnail"
                   src={recordingThumbnailUrl(baseUrl, rec.id, rec.analyzed)}
                   alt=""
+                  // The list pages in 20 at a time and grows as you scroll;
+                  // without this every thumbnail of every page is fetched the
+                  // moment it is added to the DOM, on screen or not. The
+                  // intrinsic size matches .recording-thumbnail so lazy rows
+                  // still reserve their space and nothing reflows on load.
+                  loading="lazy"
+                  decoding="async"
+                  width={80}
+                  height={60}
                 />
               ) : (
                 <span className="recording-icon">📹</span>

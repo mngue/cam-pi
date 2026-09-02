@@ -7,6 +7,14 @@ from pathlib import Path
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
 
+#: Range bodies go out through a sync generator wrapped in
+#: iterate_in_threadpool, so every chunk costs a threadpool hop. Starlette's
+#: 64 KiB default means ~350 hops for a 22 MB clip on a Pi that is also encoding
+#: H.264 and sampling for motion. 256 KiB cuts that by four with no downside:
+#: the reads are sequential and the socket buffers absorb the larger writes.
+CHUNK_SIZE = 256 * 1024
+
+
 class RangeNotSatisfiable(ValueError):
     pass
 
@@ -45,7 +53,7 @@ def _read_file_range(path: Path, start: int, end: int) -> Iterator[bytes]:
     with path.open("rb") as file:
         file.seek(start)
         while remaining:
-            chunk = file.read(min(FileResponse.chunk_size, remaining))
+            chunk = file.read(min(CHUNK_SIZE, remaining))
             if not chunk:
                 break
             remaining -= len(chunk)
