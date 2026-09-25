@@ -1,11 +1,19 @@
-import { useRef } from "react";
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getDailyResourceReport, getResourceSummary } from "../api/cameraApi";
 import { queryKeys } from "../api/queryKeys";
 import { useStatus } from "../hooks/useStatus";
 import { useSettings } from "../hooks/useSettings";
-import { useModalDialog } from "../hooks/useModalDialog";
 import type { HealthError, ResourceWindowSummary, Status } from "../types";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 interface Props {
   baseUrl: string;
@@ -84,31 +92,81 @@ function StatCard({
   detail?: string;
 }) {
   return (
-    <div className="health-stat-card">
-      <span>{label}</span>
-      <strong>{value}</strong>
-      {detail && <small>{detail}</small>}
-    </div>
+    <Card size="sm" className="gap-1">
+      <CardContent className="gap-1">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="text-xl font-semibold tabular-nums">{value}</p>
+        {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
+      </CardContent>
+    </Card>
   );
 }
 
 function HealthDetail({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <span>{label}</span>
-      <strong>{value}</strong>
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="truncate text-sm font-medium" title={value}>
+        {value}
+      </dd>
     </div>
+  );
+}
+
+function DetailGrid({ children }: { children: ReactNode }) {
+  return <dl className="grid grid-cols-2 gap-x-4 gap-y-3">{children}</dl>;
+}
+
+function Empty({ children, error }: { children: ReactNode; error?: boolean }) {
+  return (
+    <p className={error ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+      {children}
+    </p>
+  );
+}
+
+function Digest({ children }: { children: ReactNode }) {
+  return (
+    <pre className="mt-3 max-h-60 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+      {children}
+    </pre>
+  );
+}
+
+function Section({
+  title,
+  aside,
+  wide,
+  children,
+}: {
+  title: string;
+  aside?: ReactNode;
+  wide?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Card size="sm" className={wide ? "md:col-span-2" : undefined}>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle className="text-sm">{title}</CardTitle>
+        {aside && <span className="text-xs text-muted-foreground">{aside}</span>}
+      </CardHeader>
+      <CardContent className="block">{children}</CardContent>
+    </Card>
   );
 }
 
 function ErrorItem({ error }: { error: HealthError }) {
   return (
-    <li className="health-error">
-      <div>
-        <strong>{error.level || "Unknown"}</strong>
-        <span>{formatTimestamp(error.timestamp)}</span>
+    <li className="space-y-1 rounded-md border p-3">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <Badge variant={error.level?.toUpperCase() === "ERROR" ? "destructive" : "secondary"}>
+          {error.level || "Unknown"}
+        </Badge>
+        <span className="text-muted-foreground">
+          {formatTimestamp(error.timestamp)}
+        </span>
       </div>
-      <p>{error.message || "Unavailable"}</p>
+      <p className="text-sm break-words">{error.message || "Unavailable"}</p>
     </li>
   );
 }
@@ -116,14 +174,12 @@ function ErrorItem({ error }: { error: HealthError }) {
 function ResourceBaseline({ window }: { window: ResourceWindowSummary | undefined }) {
   if (!window) {
     return (
-      <div className="health-empty">
-        No resource samples have been collected yet
-      </div>
+      <Empty>No resource samples have been collected yet</Empty>
     );
   }
 
   return (
-    <div className="health-detail-grid">
+    <DetailGrid>
       <HealthDetail
         label="Samples"
         value={`${window.sample_count} over ${window.label}`}
@@ -153,13 +209,11 @@ function ResourceBaseline({ window }: { window: ResourceWindowSummary | undefine
         value={`${window.load_1m.avg?.toFixed(2) ?? "Unknown"} / ${window.load_1m.max?.toFixed(2) ?? "Unknown"}`}
       />
       <HealthDetail label="Modes" value={formatModeCounts(window.mode_counts)} />
-    </div>
+    </DetailGrid>
   );
 }
 
 function HealthModal({ baseUrl, onClose }: Props) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useModalDialog(true, dialogRef, onClose);
   const statusQuery = useStatus(baseUrl, 5000, true);
   const settingsQuery = useSettings(baseUrl);
   const resourceSummaryQuery = useQuery({
@@ -180,37 +234,20 @@ function HealthModal({ baseUrl, onClose }: Props) {
   const dailyReport = dailyReportQuery.data;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        ref={dialogRef}
-        className="modal health-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="health-modal-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <div className="modal-title-group">
-            <h3 id="health-modal-title">Camera Health</h3>
-            <span>Updated {formatUpdatedAt(statusQuery.dataUpdatedAt)}</span>
-          </div>
-          <button
-            data-autofocus
-            onClick={onClose}
-            aria-label="Close camera health"
-          >
-            &#x2715;
-          </button>
-        </div>
-        <div className="health-body">
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[85vh] flex-col gap-0 p-0 sm:max-w-3xl">
+        <DialogHeader className="border-b px-6 py-4">
+          <DialogTitle>Camera Health</DialogTitle>
+          <DialogDescription>
+            Updated {formatUpdatedAt(statusQuery.dataUpdatedAt)}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
           {statusQuery.isError ? (
-            <div className="health-empty health-error-state">
-              Failed to load camera health
-            </div>
+            <Empty error>Failed to load camera health</Empty>
           ) : (
             <>
-              <div className="health-stat-grid">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                 <StatCard
                   label="Memory"
                   value={formatPercent(health?.memory_percent)}
@@ -219,10 +256,7 @@ function HealthModal({ baseUrl, onClose }: Props) {
                 <StatCard
                   label="CPU"
                   value={formatPercent(health?.cpu_percent)}
-                  detail={formatCpuCores(
-                    health?.cpu_count,
-                    health?.cpu_physical_count,
-                  )}
+                  detail={formatCpuCores(health?.cpu_count, health?.cpu_physical_count)}
                 />
                 <StatCard label="Temp" value={formatTemp(health?.cpu_temp_c)} />
                 <StatCard
@@ -232,67 +266,33 @@ function HealthModal({ baseUrl, onClose }: Props) {
                 />
               </div>
 
-              <div className="health-sections">
-                <section className="health-section">
-                  <div className="health-section-header">
-                    <h4>Camera</h4>
-                    <span className="health-mode">
-                      {status?.mode ?? "Unknown"}
-                    </span>
-                  </div>
-                  <div className="health-detail-grid">
-                    <HealthDetail
-                      label="Mode"
-                      value={status?.mode ?? "Unknown"}
-                    />
+              <div className="grid gap-4 md:grid-cols-2">
+                <Section
+                  title="Camera"
+                  aside={<Badge variant="outline">{status?.mode ?? "Unknown"}</Badge>}
+                >
+                  <DetailGrid>
+                    <HealthDetail label="Mode" value={status?.mode ?? "Unknown"} />
                     <HealthDetail
                       label="Viewers"
-                      value={
-                        status?.viewer_count == null
-                          ? "Unknown"
-                          : String(status.viewer_count)
-                      }
+                      value={status?.viewer_count == null ? "Unknown" : String(status.viewer_count)}
                     />
-                    <HealthDetail
-                      label="Audio"
-                      value={formatBool(health?.audio_available)}
-                    />
-                    <HealthDetail
-                      label="Pi Model"
-                      value={health?.pi_model ?? "Unknown"}
-                    />
-                    <HealthDetail
-                      label="CPU Model"
-                      value={health?.cpu_model ?? "Unknown"}
-                    />
-                    <HealthDetail
-                      label="CPU Frequency"
-                      value={formatMhz(health?.cpu_freq_mhz)}
-                    />
-                    <HealthDetail
-                      label="Process Memory"
-                      value={formatMb(health?.process_memory_mb)}
-                    />
-                    <HealthDetail
-                      label="Uptime"
-                      value={formatUptime(health?.backend_uptime_seconds)}
-                    />
+                    <HealthDetail label="Audio" value={formatBool(health?.audio_available)} />
+                    <HealthDetail label="Pi Model" value={health?.pi_model ?? "Unknown"} />
+                    <HealthDetail label="CPU Model" value={health?.cpu_model ?? "Unknown"} />
+                    <HealthDetail label="CPU Frequency" value={formatMhz(health?.cpu_freq_mhz)} />
+                    <HealthDetail label="Process Memory" value={formatMb(health?.process_memory_mb)} />
+                    <HealthDetail label="Uptime" value={formatUptime(health?.backend_uptime_seconds)} />
                     <HealthDetail
                       label="Last Recording"
                       value={formatTimestamp(health?.last_recording_time)}
                     />
-                  </div>
-                </section>
+                  </DetailGrid>
+                </Section>
 
-                <section className="health-section">
-                  <div className="health-section-header">
-                    <h4>Storage Policy</h4>
-                  </div>
-                  <div className="health-detail-grid">
-                    <HealthDetail
-                      label="Free Space"
-                      value={formatGb(health?.disk_free_gb)}
-                    />
+                <Section title="Storage Policy">
+                  <DetailGrid>
+                    <HealthDetail label="Free Space" value={formatGb(health?.disk_free_gb)} />
                     <HealthDetail
                       label="Retention"
                       value={
@@ -301,20 +301,17 @@ function HealthModal({ baseUrl, onClose }: Props) {
                           : `${settingsQuery.data.retention_days} days`
                       }
                     />
-                  </div>
-                  <p className="health-policy-note">
+                  </DetailGrid>
+                  <p className="mt-3 text-xs text-muted-foreground">
                     Recordings older than the retention window are removed.
                     If free space falls below 1 GB, Cat Cam deletes the oldest
                     recordings first until enough space is available.
                   </p>
-                </section>
+                </Section>
 
-                <section className="health-section">
-                  <div className="health-section-header">
-                    <h4>Recent Errors</h4>
-                  </div>
+                <Section title="Recent Errors" wide>
                   {recentErrors.length > 0 ? (
-                    <ul className="health-error-list">
+                    <ul className="space-y-2">
                       {recentErrors.map((error, index) => (
                         <ErrorItem
                           key={`${error.timestamp}-${error.level}-${index}`}
@@ -323,66 +320,54 @@ function HealthModal({ baseUrl, onClose }: Props) {
                       ))}
                     </ul>
                   ) : (
-                    <div className="health-empty">
-                      No recent warnings or errors
-                    </div>
+                    <Empty>No recent warnings or errors</Empty>
                   )}
-                </section>
+                </Section>
 
-                <section className="health-section health-section-wide">
-                  <div className="health-section-header">
-                    <h4>Resource Baseline</h4>
-                    <span>
-                      {resourceSummary?.sample_count == null
-                        ? "No samples"
-                        : `${resourceSummary.sample_count} samples`}
-                    </span>
-                  </div>
+                <Section
+                  title="Resource Baseline"
+                  wide
+                  aside={
+                    resourceSummary?.sample_count == null
+                      ? "No samples"
+                      : `${resourceSummary.sample_count} samples`
+                  }
+                >
                   {resourceSummaryQuery.isError ? (
-                    <div className="health-empty health-error-state">
-                      Failed to load resource baseline
-                    </div>
+                    <Empty error>Failed to load resource baseline</Empty>
                   ) : (
                     <>
                       <ResourceBaseline window={resourceWindow} />
                       {resourceSummary?.assistant_digest && (
-                        <pre className="resource-digest">
-                          {resourceSummary.assistant_digest}
-                        </pre>
+                        <Digest>{resourceSummary.assistant_digest}</Digest>
                       )}
                     </>
                   )}
-                </section>
+                </Section>
 
-                <section className="health-section health-section-wide">
-                  <div className="health-section-header">
-                    <h4>Daily Report</h4>
-                    <span>
-                      {dailyReport
-                        ? `${dailyReport.sample_count}/${dailyReport.expected_samples} samples`
-                        : "No report"}
-                    </span>
-                  </div>
+                <Section
+                  title="Daily Report"
+                  wide
+                  aside={
+                    dailyReport
+                      ? `${dailyReport.sample_count}/${dailyReport.expected_samples} samples`
+                      : "No report"
+                  }
+                >
                   {dailyReportQuery.isError ? (
-                    <div className="health-empty health-error-state">
-                      Failed to load daily report
-                    </div>
+                    <Empty error>Failed to load daily report</Empty>
                   ) : dailyReport ? (
-                    <pre className="resource-digest">
-                      {dailyReport.assistant_digest}
-                    </pre>
+                    <Digest>{dailyReport.assistant_digest}</Digest>
                   ) : (
-                    <div className="health-empty">
-                      No daily report samples have been collected yet
-                    </div>
+                    <Empty>No daily report samples have been collected yet</Empty>
                   )}
-                </section>
+                </Section>
               </div>
             </>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
