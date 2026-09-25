@@ -1,14 +1,104 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
-import { useModalDialog } from "../hooks/useModalDialog";
 import type { BackendSettings } from "../types";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 
 interface Props {
   baseUrl?: string;
   onClose: () => void;
   streamTimeout: number;
   onStreamTimeoutChange: (val: number) => void;
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-4">
+      <h4 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+        {title}
+      </h4>
+      {children}
+    </section>
+  );
+}
+
+function SliderRow({
+  label,
+  display,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  display: string | number;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between text-sm">
+        <span>{label}</span>
+        <span className="text-muted-foreground tabular-nums">{display}</span>
+      </div>
+      <Slider
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={[value]}
+        onValueChange={([next]) => onChange(next)}
+      />
+    </div>
+  );
+}
+
+function SwitchRow({
+  id,
+  label,
+  checked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between">
+      <Label htmlFor={id}>{label}</Label>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+    </div>
+  );
+}
+
+function InputRow({
+  id,
+  label,
+  ...props
+}: { id: string; label: string } & ComponentProps<typeof Input>) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} {...props} />
+    </div>
+  );
 }
 
 function SettingsModal({
@@ -22,11 +112,9 @@ function SettingsModal({
   const [localStreamTimeout, setLocalStreamTimeout] = useState(streamTimeout);
   const [error, setError] = useState<string | null>(null);
   const loadedSettingsRef = useRef<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const settingsQuery = useSettings(baseUrl);
   const updateSettingsMutation = useUpdateSettings(baseUrl);
   const saving = updateSettingsMutation.isPending;
-  useModalDialog(true, dialogRef, onClose);
 
   useEffect(() => {
     if (
@@ -88,251 +176,159 @@ function SettingsModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        ref={dialogRef}
-        className="modal settings-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-modal-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        className="flex max-h-[85vh] flex-col gap-0 p-0 sm:max-w-md"
+        aria-describedby={undefined}
       >
-        <div className="modal-header">
-          <h3 id="settings-modal-title">Settings</h3>
-          <button
-            data-autofocus
-            onClick={onClose}
-            aria-label="Close settings"
-          >&#x2715;</button>
-        </div>
-        <div className="settings-body">
-          {!settings ? (
-            <p style={{ color: "#888", padding: "1rem" }}>
-              {error ?? "Loading..."}
-            </p>
-          ) : (
-            <>
-              {/* Motion Detection */}
-              <div className="settings-section">
-                <h4>Motion Detection</h4>
-                <label className="settings-toggle">
-                  <span>Enabled</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.motion_detection_enabled}
-                    onChange={(e) =>
-                      update("motion_detection_enabled", e.target.checked)
-                    }
-                  />
-                </label>
-                <div className="settings-range">
-                  <span>
-                    <span>Sensitivity threshold</span>
-                    <span>{settings.motion_threshold.toFixed(1)}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={1}
-                    max={100}
-                    step={0.5}
-                    value={settings.motion_threshold}
-                    onChange={(e) =>
-                      update("motion_threshold", parseFloat(e.target.value))
-                    }
-                  />
-                </div>
-                <div className="settings-range">
-                  <span>
-                    <span>Min area %</span>
-                    <span>{settings.motion_min_area.toFixed(1)}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={10}
-                    step={0.1}
-                    value={settings.motion_min_area}
-                    onChange={(e) =>
-                      update("motion_min_area", parseFloat(e.target.value))
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* Camera */}
-              <div className="settings-section">
-                <h4>Camera</h4>
-                <div className="settings-range">
-                  <span>
-                    <span>Exposure (EV)</span>
-                    <span>{settings.exposure_value.toFixed(1)}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={-8}
-                    max={8}
-                    step={0.5}
-                    value={settings.exposure_value}
-                    onChange={(e) =>
-                      update("exposure_value", parseFloat(e.target.value))
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* Recording */}
-              <div className="settings-section">
-                <h4>Recording</h4>
-                <div className="settings-range">
-                  <span>
-                    <span>Duration (seconds)</span>
-                    <span>{settings.recording_duration}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={5}
-                    max={120}
-                    step={5}
-                    value={settings.recording_duration}
-                    onChange={(e) =>
-                      update("recording_duration", parseInt(e.target.value))
-                    }
-                  />
-                </div>
-                <div className="settings-range">
-                  <span>
-                    <span>Pre-record (seconds)</span>
-                    <span>{settings.pre_record_seconds}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={15}
-                    step={1}
-                    value={settings.pre_record_seconds}
-                    onChange={(e) =>
-                      update("pre_record_seconds", parseInt(e.target.value))
-                    }
-                  />
-                </div>
-                <div className="settings-range">
-                  <span>
-                    <span>Retention (days)</span>
-                    <span>{settings.retention_days}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={1}
-                    max={365}
-                    step={1}
-                    value={settings.retention_days}
-                    onChange={(e) =>
-                      update("retention_days", parseInt(e.target.value))
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* Notifications */}
-              <div className="settings-section">
-                <h4>Notifications</h4>
-                <label className="settings-toggle">
-                  <span>Enabled</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.notifications_enabled}
-                    onChange={(e) =>
-                      update("notifications_enabled", e.target.checked)
-                    }
-                  />
-                </label>
-                <div className="settings-input">
-                  <span>ntfy topic</span>
-                  <input
-                    type="text"
-                    value={settings.ntfy_topic}
-                    onChange={(e) => update("ntfy_topic", e.target.value)}
-                  />
-                </div>
-                <div className="settings-range">
-                  <span>
-                    <span>Cooldown (seconds)</span>
-                    <span>{settings.notification_cooldown}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={30}
-                    max={3600}
-                    step={30}
-                    value={settings.notification_cooldown}
-                    onChange={(e) =>
-                      update("notification_cooldown", parseInt(e.target.value))
-                    }
-                  />
-                </div>
-                <label className="settings-toggle">
-                  <span>Daily resource report</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.daily_resource_report_enabled}
-                    onChange={(e) =>
-                      update("daily_resource_report_enabled", e.target.checked)
-                    }
-                  />
-                </label>
-                <div className="settings-input">
-                  <span>Daily report time</span>
-                  <input
-                    type="time"
-                    value={settings.daily_resource_report_time}
-                    onChange={(e) =>
-                      update("daily_resource_report_time", e.target.value)
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* Streaming */}
-              <div className="settings-section">
-                <h4>Streaming</h4>
-                <div className="settings-range">
-                  <span>
-                    <span>Auto-pause timeout (seconds)</span>
-                    <span>{localStreamTimeout}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={30}
-                    max={300}
-                    step={10}
-                    value={localStreamTimeout}
-                    onChange={(e) =>
-                      setLocalStreamTimeout(parseInt(e.target.value))
-                    }
-                  />
-                </div>
-              </div>
-
-              {error && <div className="settings-error">{error}</div>}
-
-              <div className="settings-actions">
-                <button className="settings-cancel" onClick={onClose}>
-                  Cancel
-                </button>
-                <button
-                  className="settings-save"
-                  onClick={handleSave}
-                  disabled={saving}
-                >
-                  {saving ? "Saving..." : "Save"}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+        <DialogHeader className="border-b px-6 py-4">
+          <DialogTitle>Settings</DialogTitle>
+        </DialogHeader>
+        {!settings ? (
+          <p className="px-6 py-8 text-sm text-muted-foreground">
+            {error ?? "Loading..."}
+          </p>
+        ) : (
+          <>
+            <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+              <Section title="Motion Detection">
+                <SwitchRow
+                  id="motion-enabled"
+                  label="Enabled"
+                  checked={settings.motion_detection_enabled}
+                  onChange={(v) => update("motion_detection_enabled", v)}
+                />
+                <SliderRow
+                  label="Sensitivity threshold"
+                  display={settings.motion_threshold.toFixed(1)}
+                  value={settings.motion_threshold}
+                  min={1}
+                  max={100}
+                  step={0.5}
+                  onChange={(v) => update("motion_threshold", v)}
+                />
+                <SliderRow
+                  label="Min area %"
+                  display={settings.motion_min_area.toFixed(1)}
+                  value={settings.motion_min_area}
+                  min={0.1}
+                  max={10}
+                  step={0.1}
+                  onChange={(v) => update("motion_min_area", v)}
+                />
+              </Section>
+              <Separator />
+              <Section title="Camera">
+                <SliderRow
+                  label="Exposure (EV)"
+                  display={settings.exposure_value.toFixed(1)}
+                  value={settings.exposure_value}
+                  min={-8}
+                  max={8}
+                  step={0.5}
+                  onChange={(v) => update("exposure_value", v)}
+                />
+              </Section>
+              <Separator />
+              <Section title="Recording">
+                <SliderRow
+                  label="Duration (seconds)"
+                  display={settings.recording_duration}
+                  value={settings.recording_duration}
+                  min={5}
+                  max={120}
+                  step={5}
+                  onChange={(v) => update("recording_duration", v)}
+                />
+                <SliderRow
+                  label="Pre-record (seconds)"
+                  display={settings.pre_record_seconds}
+                  value={settings.pre_record_seconds}
+                  min={0}
+                  max={15}
+                  step={1}
+                  onChange={(v) => update("pre_record_seconds", v)}
+                />
+                <SliderRow
+                  label="Retention (days)"
+                  display={settings.retention_days}
+                  value={settings.retention_days}
+                  min={1}
+                  max={365}
+                  step={1}
+                  onChange={(v) => update("retention_days", v)}
+                />
+              </Section>
+              <Separator />
+              <Section title="Notifications">
+                <SwitchRow
+                  id="notifications-enabled"
+                  label="Enabled"
+                  checked={settings.notifications_enabled}
+                  onChange={(v) => update("notifications_enabled", v)}
+                />
+                <InputRow
+                  id="ntfy-topic"
+                  label="ntfy topic"
+                  type="text"
+                  value={settings.ntfy_topic}
+                  onChange={(e) => update("ntfy_topic", e.target.value)}
+                />
+                <SliderRow
+                  label="Cooldown (seconds)"
+                  display={settings.notification_cooldown}
+                  value={settings.notification_cooldown}
+                  min={30}
+                  max={3600}
+                  step={30}
+                  onChange={(v) => update("notification_cooldown", v)}
+                />
+                <SwitchRow
+                  id="daily-report-enabled"
+                  label="Daily resource report"
+                  checked={settings.daily_resource_report_enabled}
+                  onChange={(v) => update("daily_resource_report_enabled", v)}
+                />
+                <InputRow
+                  id="daily-report-time"
+                  label="Daily report time"
+                  type="time"
+                  value={settings.daily_resource_report_time}
+                  onChange={(e) =>
+                    update("daily_resource_report_time", e.target.value)
+                  }
+                />
+              </Section>
+              <Separator />
+              <Section title="Streaming">
+                <SliderRow
+                  label="Auto-pause timeout (seconds)"
+                  display={localStreamTimeout}
+                  value={localStreamTimeout}
+                  min={30}
+                  max={300}
+                  step={10}
+                  onChange={setLocalStreamTimeout}
+                />
+              </Section>
+            </div>
+            <DialogFooter className="border-t px-6 py-4">
+              {error && (
+                <p className="mr-auto self-center text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+              <Button variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button onClick={handleSave} disabled={saving}>
+                {saving ? "Saving..." : "Save"}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
