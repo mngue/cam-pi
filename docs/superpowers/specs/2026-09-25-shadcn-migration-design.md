@@ -17,10 +17,12 @@ the API layer, query keys, and media URL logic are untouched.
 | Scope | Full migration; every file in `src/styles/` is deleted by the end |
 | Look | Stock shadcn dark, neutral base. Green/amber/red survive only as status tokens |
 | Date picker | Replace `DateRangePicker` with shadcn `Calendar mode="range"` (react-day-picker v9); hover range-preview is dropped |
+| React | Bump to React 19: current shadcn components pass `ref` as a plain prop and silently drop it under React 18 (Calendar keyboard focus breaks). The codebase has no React 19 blockers |
 | Rollout | One branch, one commit per component; each commit deletes the CSS it obsoletes |
 
 ## Foundation
 
+- Bump `react`, `react-dom`, `@types/react`, `@types/react-dom` to 19.
 - Add `tailwindcss` and `@tailwindcss/vite`; register the plugin in `vite.config.ts`.
 - Add `@/*` -> `./src/*` to `tsconfig.json` `paths` (no `baseUrl`; TypeScript 7 dropped it)
   and a matching `resolve.alias` in `vite.config.ts`.
@@ -139,7 +141,7 @@ recording and disabled as today. The paused state is a centered default `Button`
 ## Out of scope
 
 - Light mode, theme toggle.
-- Any change to hooks, `api/`, `types.ts`, backend, or caching behavior.
+- Any change to hooks (other than deleting `useTheme` / `useModalDialog`), `api/`, `types.ts`, backend, or caching behavior.
 - New frontend test infrastructure.
 
 ## Rollout (commit order)
