@@ -11,7 +11,7 @@ const FOCUSABLE_SELECTOR = [
 
 export function useModalDialog(
   active: boolean,
-  dialogRef: RefObject<HTMLElement>,
+  dialogRef: RefObject<HTMLElement | null>,
   onClose: () => void,
 ) {
   const onCloseRef = useRef(onClose);

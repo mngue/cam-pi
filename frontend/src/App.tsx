@@ -7,7 +7,6 @@ import { detectionFrameUrl, recordingVideoUrl } from "./api/mediaUrls";
 import { useCameraRegistry } from "./hooks/useCameraRegistry";
 import { useStatus } from "./hooks/useStatus";
 import { useRecordingDetections } from "./hooks/useRecordingDetections";
-import { useTheme } from "./hooks/useTheme";
 import { useModalDialog } from "./hooks/useModalDialog";
 import { Camera, DetectionFrame, Recording } from "./types";
 
@@ -30,7 +29,6 @@ function App() {
   const previewDialogRef = useRef<HTMLDivElement>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showHealth, setShowHealth] = useState(false);
-  useTheme();
   const [streamTimeout, setStreamTimeout] = useState(() => {
     const stored = localStorage.getItem("stream_timeout");
     return stored ? parseInt(stored, 10) : 60;
