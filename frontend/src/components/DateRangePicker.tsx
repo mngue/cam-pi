@@ -1,26 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
+import type { DateRange } from "react-day-picker";
+import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
 
 interface Props {
   from: string;
   to: string;
   onChange: (from: string, to: string) => void;
 }
-
-const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-const MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
 
 function pad(n: number): string {
   return n.toString().padStart(2, "0");
@@ -90,186 +77,54 @@ function toExternal(
   };
 }
 
+function formatRange(start: Date | null, end: Date | null): string {
+  if (!start && !end) return "Select a start date";
+  const fmt = (d: Date) =>
+    d.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  if (start && end) {
+    if (sameDay(start, end)) return fmt(start);
+    const total = diffDays(start, end) + 1;
+    return `${fmt(start)} — ${fmt(end)} (${total} day${total === 1 ? "" : "s"})`;
+  }
+  if (start) return `${fmt(start)} — select end date`;
+  return fmt(end!);
+}
+
 function DateRangePicker({ from, to, onChange }: Props) {
   const { start, end } = useMemo(() => fromExternal(from, to), [from, to]);
+  const selected: DateRange | undefined =
+    start || end
+      ? { from: start ?? undefined, to: end ?? undefined }
+      : undefined;
 
-  const today = useMemo(() => {
-    const n = new Date();
-    return new Date(n.getFullYear(), n.getMonth(), n.getDate());
-  }, []);
-
-  const [viewMonth, setViewMonth] = useState<Date>(() => {
-    const anchor = start ?? end ?? today;
-    return new Date(anchor.getFullYear(), anchor.getMonth(), 1);
-  });
-  const [hover, setHover] = useState<Date | null>(null);
-
-  useEffect(() => {
-    const anchor = start ?? end;
-    if (!anchor) return;
-    setViewMonth((prev) =>
-      prev.getFullYear() === anchor.getFullYear() &&
-      prev.getMonth() === anchor.getMonth()
-        ? prev
-        : new Date(anchor.getFullYear(), anchor.getMonth(), 1),
-    );
-  }, [from, to]);
-
-  const monthLabel = `${MONTHS[viewMonth.getMonth()]} ${viewMonth.getFullYear()}`;
-
-  const days = useMemo(() => {
-    const cells: (Date | null)[] = [];
-    const monthStart = new Date(
-      viewMonth.getFullYear(),
-      viewMonth.getMonth(),
-      1,
-    );
-    const monthEnd = new Date(
-      viewMonth.getFullYear(),
-      viewMonth.getMonth() + 1,
-      0,
-    );
-    for (let i = 0; i < monthStart.getDay(); i++) cells.push(null);
-    for (let d = 1; d <= monthEnd.getDate(); d++) {
-      cells.push(new Date(viewMonth.getFullYear(), viewMonth.getMonth(), d));
-    }
-    while (cells.length % 7 !== 0) cells.push(null);
-    return cells;
-  }, [viewMonth]);
-
-  const navMonth = (delta: number) => {
-    setViewMonth(
-      new Date(viewMonth.getFullYear(), viewMonth.getMonth() + delta, 1),
-    );
-  };
-
-  const pickingEnd = !!start && !end;
-
-  const handleClick = (day: Date) => {
-    if (!pickingEnd) {
-      const next = toExternal(day, null);
-      onChange(next.from, next.to);
-      setHover(null);
-      return;
-    }
-    if (start && day.getTime() >= start.getTime()) {
-      const next = toExternal(start, day);
-      onChange(next.from, next.to);
-    } else {
-      const next = toExternal(day, null);
-      onChange(next.from, next.to);
-    }
-    setHover(null);
-  };
-
-  const handleClear = () => {
-    onChange("", "");
-    setHover(null);
-  };
-
-  const previewEnd =
-    pickingEnd && hover && start && hover.getTime() >= start.getTime()
-      ? hover
-      : end;
-  const previewStart = start;
-
-  const formatRange = () => {
-    if (!previewStart && !previewEnd) return "Select a start date";
-    const fmt = (d: Date) =>
-      d.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      });
-    if (previewStart && previewEnd) {
-      if (sameDay(previewStart, previewEnd)) return fmt(previewStart);
-      const total = diffDays(previewStart, previewEnd) + 1;
-      return `${fmt(previewStart)} — ${fmt(previewEnd)} (${total} day${total === 1 ? "" : "s"})`;
-    }
-    if (previewStart) return `${fmt(previewStart)} — select end date`;
-    return fmt(previewEnd!);
+  // react-day-picker makes the first click a one-day range (from === to), so
+  // a single click filters to that day and a second click extends it.
+  const handleSelect = (range: DateRange | undefined) => {
+    const next = toExternal(range?.from ?? null, range?.to ?? null);
+    onChange(next.from, next.to);
   };
 
   return (
-    <div className="daterange">
-      <div className="daterange-summary">
-        <span className="daterange-summary-text">{formatRange()}</span>
+    <div className="space-y-2">
+      <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">{formatRange(start, end)}</span>
         {(start || end) && (
-          <button
-            type="button"
-            className="daterange-clear"
-            onClick={handleClear}
-          >
+          <Button variant="ghost" size="sm" onClick={() => onChange("", "")}>
             Clear
-          </button>
+          </Button>
         )}
       </div>
-      <div className="daterange-header">
-        <button
-          type="button"
-          className="daterange-nav"
-          onClick={() => navMonth(-1)}
-          aria-label="Previous month"
-        >
-          ‹
-        </button>
-        <div className="daterange-title">{monthLabel}</div>
-        <button
-          type="button"
-          className="daterange-nav"
-          onClick={() => navMonth(1)}
-          aria-label="Next month"
-        >
-          ›
-        </button>
-      </div>
-      <div className="daterange-weekdays">
-        {WEEKDAYS.map((w) => (
-          <div key={w} className="daterange-weekday">
-            {w}
-          </div>
-        ))}
-      </div>
-      <div className="daterange-grid" onMouseLeave={() => setHover(null)}>
-        {days.map((d, i) => {
-          if (!d)
-            return <span key={i} className="daterange-day empty" aria-hidden />;
-          const isStart = sameDay(d, previewStart);
-          const isEnd = sameDay(d, previewEnd);
-          const inRange =
-            !!previewStart &&
-            !!previewEnd &&
-            d.getTime() > previewStart.getTime() &&
-            d.getTime() < previewEnd.getTime();
-          const isToday = sameDay(d, today);
-          const isSingle =
-            !!previewStart &&
-            !!previewEnd &&
-            sameDay(previewStart, previewEnd) &&
-            isStart;
-          const cls = [
-            "daterange-day",
-            isStart ? "is-start" : "",
-            isEnd ? "is-end" : "",
-            inRange ? "is-in-range" : "",
-            isToday ? "is-today" : "",
-            isSingle ? "is-single" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          return (
-            <button
-              key={i}
-              type="button"
-              className={cls}
-              onClick={() => handleClick(d)}
-              onMouseEnter={() => pickingEnd && setHover(d)}
-            >
-              <span className="daterange-day-num">{d.getDate()}</span>
-            </button>
-          );
-        })}
-      </div>
+      <Calendar
+        mode="range"
+        selected={selected}
+        onSelect={handleSelect}
+        defaultMonth={start ?? end ?? undefined}
+        className="w-fit rounded-md border"
+      />
     </div>
   );
 }

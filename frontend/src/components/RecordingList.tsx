@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { ListFilter, Play, Video } from "lucide-react";
 import { recordingThumbnailUrl } from "../api/mediaUrls";
 import {
   flattenRecordings,
@@ -8,6 +9,13 @@ import {
 } from "../hooks/useRecordings";
 import { Recording } from "../types";
 import DateRangePicker from "./DateRangePicker";
+import { SubjectBadge } from "./SubjectBadge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
 
 interface Props {
   onSelect: (recording: Recording) => void;
@@ -46,6 +54,22 @@ function formatTimestamp(timestamp: string): string {
 function toDatetimeLocal(date: Date): string {
   const pad = (n: number) => n.toString().padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function RowSkeletons({ count = 3 }: { count?: number }) {
+  return (
+    <div className="space-y-2">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 p-2">
+          <Skeleton className="h-[60px] w-20 rounded-md" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-3 w-24" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function RecordingList({ onSelect, baseUrl = "" }: Props) {
@@ -239,78 +263,77 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const filterButton = (
-    <button
-      className={`filter-button ${hasActiveFilter ? "active" : ""}`}
+    <Button
+      variant="outline"
+      size="icon"
+      className="relative"
       onClick={showFilterDrawer ? () => setShowFilterDrawer(false) : openDrawer}
       title="Filter recordings"
       aria-label={showFilterDrawer ? "Close recording filters" : "Filter recordings"}
       aria-expanded={showFilterDrawer}
     >
-      <span className="filter-icon">&#x25BD;</span>
-      {hasActiveFilter && <span className="filter-dot" />}
-    </button>
+      <ListFilter />
+      {hasActiveFilter && (
+        <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" />
+      )}
+    </Button>
   );
 
   const renderHeader = (actions?: ReactNode) => (
-    <div className="recordings-header">
-      <div className="recordings-header-lead">
+    <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
         {filterButton}
         {refreshing && (
-          <span className="recordings-refreshing">updating…</span>
+          <span className="text-xs text-muted-foreground">updating…</span>
         )}
       </div>
-      <div className="recordings-header-actions">
-        {actions}
-      </div>
+      <div className="flex items-center gap-2">{actions}</div>
     </div>
   );
 
+  const sectionTitle =
+    "mb-2 text-xs font-medium tracking-wider text-muted-foreground uppercase";
+
+  // No CollapsibleTrigger: the filter button keeps openDrawer, which copies
+  // the applied filter into the drafts before opening.
   const filterDrawer = (
-    <div className={`filter-drawer-wrapper${showFilterDrawer ? " open" : ""}`}>
-      <div className="filter-drawer">
-        <div className="filter-drawer-body">
-          <div className="filter-section">
-            <h4>Subject</h4>
-            <div className="subject-filter">
-              <button
-                className={`subject-filter-btn ${subjectFilter === "all" ? "active" : ""}`}
-                onClick={() => setSubjectFilter("all")}
-              >
-                All
-              </button>
-              <button
-                className={`subject-filter-btn ${subjectFilter === "human" ? "active" : ""}`}
-                onClick={() => setSubjectFilter("human")}
-              >
-                👤 Humans
-              </button>
-              <button
-                className={`subject-filter-btn ${subjectFilter === "cat" ? "active" : ""}`}
-                onClick={() => setSubjectFilter("cat")}
-              >
-                🐱 Cats
-              </button>
-            </div>
+    <Collapsible open={showFilterDrawer} onOpenChange={setShowFilterDrawer}>
+      <CollapsibleContent>
+        <div className="mb-4 space-y-4 rounded-lg border p-4">
+          <div>
+            <h4 className={sectionTitle}>Subject</h4>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              value={subjectFilter}
+              onValueChange={(value) =>
+                value && setSubjectFilter(value as "all" | "human" | "cat")
+              }
+            >
+              <ToggleGroupItem value="all">All</ToggleGroupItem>
+              <ToggleGroupItem value="human">Humans</ToggleGroupItem>
+              <ToggleGroupItem value="cat">Cats</ToggleGroupItem>
+            </ToggleGroup>
           </div>
-          <div className="filter-section">
-            <h4>Date presets</h4>
-            <div className="filter-presets">
-              <button className="filter-preset" onClick={presetToday}>
+          <div>
+            <h4 className={sectionTitle}>Date presets</h4>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={presetToday}>
                 Today
-              </button>
-              <button className="filter-preset" onClick={presetYesterday}>
+              </Button>
+              <Button variant="outline" size="sm" onClick={presetYesterday}>
                 Yesterday
-              </button>
-              <button className="filter-preset" onClick={presetLast7Days}>
+              </Button>
+              <Button variant="outline" size="sm" onClick={presetLast7Days}>
                 Last 7d
-              </button>
-              <button className="filter-preset" onClick={presetLast30Days}>
+              </Button>
+              <Button variant="outline" size="sm" onClick={presetLast30Days}>
                 Last 30d
-              </button>
+              </Button>
             </div>
           </div>
-          <div className="filter-section">
-            <h4>Custom range</h4>
+          <div>
+            <h4 className={sectionTitle}>Custom range</h4>
             <DateRangePicker
               from={draftFrom}
               to={draftTo}
@@ -319,31 +342,33 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
                 setDraftTo(t);
               }}
             />
-            <div className="filter-drawer-actions">
-              <button
-                className="filter-modal-save"
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                size="sm"
                 onClick={saveCustomRange}
                 disabled={draftFrom === filterFrom && draftTo === filterTo}
               >
                 Apply range
-              </button>
+              </Button>
+              {hasDateFilter && (
+                <Button variant="ghost" size="sm" onClick={clearDateFilter}>
+                  Clear date filter
+                </Button>
+              )}
             </div>
           </div>
-          {hasDateFilter && (
-            <button className="filter-clear" onClick={clearDateFilter}>
-              Clear date filter
-            </button>
-          )}
         </div>
-      </div>
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
+
+  const emptyText = "py-10 text-center text-sm text-muted-foreground";
 
   if (loading) {
     return (
-      <div className="recordings">
+      <div>
         {renderHeader()}
-        <div className="recordings-loading">Loading recordings...</div>
+        <RowSkeletons />
       </div>
     );
   }
@@ -351,82 +376,86 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   if (recordings.length === 0 && !loading) {
     if (hasActiveFilter) {
       return (
-        <div className="recordings">
+        <div>
           {renderHeader()}
           {filterDrawer}
-          <div className="recordings-empty">
-            No recordings match this filter.
-          </div>
+          <p className={emptyText}>No recordings match this filter.</p>
         </div>
       );
     }
     return (
-      <div className="recordings">
+      <div>
         {renderHeader()}
-        <div className="recordings-empty">
+        <p className={emptyText}>
           No recordings yet. Motion-triggered recordings will appear here.
-        </div>
+        </p>
       </div>
     );
   }
 
   return (
-    <div className="recordings">
+    <div>
       {renderHeader(
         <>
           {editing && selected.size > 0 && (
-            <button
-              className="delete-button"
+            <Button
+              variant="destructive"
+              size="sm"
               onClick={deleteSelected}
               disabled={deleting}
             >
               {deleting ? "Deleting..." : `Delete (${selected.size})`}
-            </button>
+            </Button>
           )}
-          <button
-            className={`edit-button ${editing ? "active" : ""}`}
+          <Button
+            variant={editing ? "secondary" : "outline"}
+            size="sm"
             onClick={toggleEditing}
           >
             {editing ? "Done" : "Edit"}
-          </button>
+          </Button>
         </>,
       )}
       {filterDrawer}
       {editing && recordings.length > 1 && (
-        <button className="select-all-button" onClick={selectAll}>
+        <Button variant="ghost" size="sm" className="mb-2" onClick={selectAll}>
           {recordings.every((r) => selected.has(r.id))
             ? "Deselect all"
             : "Select all"}
-        </button>
+        </Button>
       )}
-      <ul className="recording-list">
+      <ul className="space-y-1">
         {recordings.map((rec) => (
           <li
             key={rec.id}
-            className={`recording-item ${editing && selected.has(rec.id) ? "selected" : ""}`}
+            className={cn(
+              "flex items-center gap-2 rounded-lg border border-transparent",
+              editing &&
+                selected.has(rec.id) &&
+                "border-destructive/60 bg-destructive/10",
+            )}
           >
             {editing && (
-              <label
-                className="recording-checkbox"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.has(rec.id)}
-                  onChange={() => toggleSelect(rec.id)}
-                />
-              </label>
+              <Checkbox
+                className="ml-2"
+                checked={selected.has(rec.id)}
+                onCheckedChange={() => toggleSelect(rec.id)}
+                aria-label={`Select recording ${formatTimestamp(rec.timestamp)}`}
+              />
             )}
-            <button onClick={() => onSelect(rec)} className="recording-button">
+            <button
+              onClick={() => onSelect(rec)}
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
               {rec.has_thumbnail ? (
                 <img
-                  className="recording-thumbnail"
+                  className="h-[60px] w-20 shrink-0 rounded-md border object-cover"
                   src={recordingThumbnailUrl(baseUrl, rec.id, rec.analyzed)}
                   alt=""
                   // The list pages in 20 at a time and grows as you scroll;
                   // without this every thumbnail of every page is fetched the
                   // moment it is added to the DOM, on screen or not. The
-                  // intrinsic size matches .recording-thumbnail so lazy rows
+                  // intrinsic size matches the h-[60px] w-20 box so lazy rows
                   // still reserve their space and nothing reflows on load.
                   loading="lazy"
                   decoding="async"
@@ -434,38 +463,30 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
                   height={60}
                 />
               ) : (
-                <span className="recording-icon">📹</span>
+                <span className="flex h-[60px] w-20 shrink-0 items-center justify-center rounded-md border bg-muted">
+                  <Video className="size-5 text-muted-foreground" />
+                </span>
               )}
-              <span className="recording-info">
-                <span className="recording-time">
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="text-sm font-medium">
                   {formatTimestamp(rec.timestamp)}
                 </span>
-                <span className="recording-meta">
+                <span className="text-xs text-muted-foreground">
                   {formatTimeAgo(rec.timestamp)} · {formatSize(rec.size)}
                 </span>
                 {(rec.has_human || rec.has_cat) && (
-                  <span className="recording-badges">
-                    {rec.has_human && (
-                      <span className="badge badge-human">
-                        <img src="/human.jpeg" alt="" className="badge-icon" />
-                        Human
-                      </span>
-                    )}
-                    {rec.has_cat && (
-                      <span className="badge badge-cat">
-                        <img src="/cat.jpeg" alt="" className="badge-icon" />
-                        Cat
-                      </span>
-                    )}
+                  <span className="flex gap-1">
+                    {rec.has_human && <SubjectBadge subject="human" />}
+                    {rec.has_cat && <SubjectBadge subject="cat" />}
                   </span>
                 )}
               </span>
-              <span className="recording-play">▶</span>
+              <Play className="size-4 shrink-0 text-muted-foreground" />
             </button>
           </li>
         ))}
       </ul>
-      {loadingMore && <div className="recordings-loading">Loading more...</div>}
+      {loadingMore && <RowSkeletons count={2} />}
       <div ref={sentinelRef} style={{ height: 1 }} />
     </div>
   );

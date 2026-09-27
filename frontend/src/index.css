@@ -3,8 +3,6 @@
 @import "./styles/base.css";
 @import "./styles/header.css";
 @import "./styles/live-feed.css";
-@import "./styles/recordings.css";
-@import "./styles/filters.css";
 @import "./styles/controls.css";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
