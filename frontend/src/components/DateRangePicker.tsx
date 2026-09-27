@@ -109,7 +109,7 @@ function DateRangePicker({ from, to, onChange }: Props) {
   };
 
   return (
-    <div className="space-y-2">
+    <div className="w-fit space-y-2">
       <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
         <span className="text-muted-foreground">{formatRange(start, end)}</span>
         {(start || end) && (
