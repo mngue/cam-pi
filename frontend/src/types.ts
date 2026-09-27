@@ -93,6 +93,8 @@ export interface Status {
   viewer_count: number;
   recording_count: number;
   health?: HealthStatus;
+  // null while the model is loading or when it could not be loaded
+  inference_backend?: "edgetpu" | "cpu" | "disabled" | null;
 }
 
 export interface Recording {

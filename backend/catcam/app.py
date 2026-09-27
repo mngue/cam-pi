@@ -11,6 +11,8 @@ from catcam.api.routes import cameras, recordings, resources, settings, status, 
 from catcam.api.static import mount_static_frontend
 from catcam.camera import get_camera
 from catcam.config.camera_registry import check_camera_health
+from catcam.config.settings import get_settings
+from catcam.monitoring.detection import warm_detector
 from catcam.monitoring.health import recent_error_handler
 from catcam.recordings import repository
 from catcam.state import get_state_machine
@@ -33,6 +35,8 @@ if recent_error_handler not in root_logger.handlers:
 async def lifespan(app: FastAPI):
     get_camera()
     get_state_machine()
+    if get_settings().inference_enabled:
+        warm_detector()
     await check_camera_health()
     yield
     get_state_machine().stop()

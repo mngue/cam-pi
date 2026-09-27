@@ -76,6 +76,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 - **catcam/api/middleware.py**: IP allowlist in front of every route (see Access control)
 - **catcam/camera/**: Picamera2 singleton wrapper, camera hardware setup, JPEG capture/MJPEG streaming, circular H.264 video pre-roll, rolling PCM audio pre-roll via `arecord`, and FFmpeg MP4 muxing
 - **catcam/monitoring/motion.py**: OpenCV frame differencing (downscale to 320x240, Gaussian blur, threshold at 25.0 pixel diff / 0.5% area)
+- **catcam/monitoring/detection.py**: YOLO11n person/cat detector behind two backends that share one `_postprocess`. `get_detector()` tries `_EdgeTpuBackend` (Coral USB Accelerator, 320 int8 TFLite through `ai-edge-litert` + `libedgetpu.so.1`) and falls back to `_OnnxBackend` (640 float ONNX on the CPU) on any failure, logging why. There is no setting for this; plugging in the Coral and restarting is the switch. `warm_detector()` loads it in the background at startup so `/status` can report `inference_backend`
 - **catcam/state/machine.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, and disk space management (auto-deletes oldest recordings when <1GB free)
 - **catcam/recordings/analyzer.py**: Post-recording analysis — samples frames from the finished clip, runs the subject detector, persists detections, promotes the thumbnail, and refreshes the stored size
 - **catcam/recordings/repository.py**: SQLite recording index used for listing/filtering recordings and metadata
@@ -111,7 +112,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 | ------------------ | ------ | -------------------------------------- |
 | `/stream`          | GET    | MJPEG stream                           |
 | `/stream/stop`     | POST   | Notify viewer disconnected             |
-| `/status`          | GET    | Current mode + viewer/recording counts |
+| `/status`          | GET    | Mode, viewer/recording counts, health, inference backend |
 | `/recordings`      | GET    | List recordings with metadata          |
 | `/recordings/{id}` | GET    | Stream MP4 file                        |
 | `/recordings`      | DELETE | Delete recordings by ID list           |
@@ -175,6 +176,8 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 - Access control: `IPAllowlistMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. Tailscale ranges plus loopback; extend with `CATCAM_ALLOWED_NETWORKS`. Not stored in `config.json` — there is nothing per-node to configure. See Access control
 - Camera registry: lives in `config.json`'s `cameras` block; node URLs must use tailnet addresses so hub-to-node health checks pass the allowlist
 - Legacy `settings.json` and `cameras.json` are folded into `config.json` on first start and renamed `*.migrated`. The migration runs only when `config.json` is absent, and a module-level lock serializes it against concurrent loads and saves so two startup threads cannot both run it. An `auth` block from a pre-allowlist `config.json` is carried through untouched by the unknown-key passthrough, but nothing reads it — delete it by hand if you want the stale password gone
+- Inference: `inference_enabled` (default on) gates the post-recording analyzer entirely — when off, no analyzer thread starts, the trigger frame stays as the thumbnail and `analyzed` stays false
+- Coral Edge TPU: `make install-coral` installs feranick's `libedgetpu1-std` build for the running Debian release (Google's apt repo stops at bullseye), adds the user to `plugdev`, and syncs the optional `coral` uv group. After that, every `make` sync keeps the group (`CORAL_GROUP` in the `Makefile`), because a plain `uv sync` would uninstall it. `ai-edge-litert` resolves against the numpy 1.26 pin by building `ml-dtypes` 0.4.1 from source once (~2 min on a Pi 4). The model `backend/models/yolo11n_full_integer_quant_edgetpu.tflite` has no prebuilt download; build it with `scripts/export_edgetpu_model.sh` on an x86 machine with Docker and copy it over
 - Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
 - Recordings written before the faststart fix still have moov at the end; convert them in place with `uv run python scripts/faststart_recordings.py` (idempotent, `--dry-run` to preview)
 - Recordings written before the two-size thumbnails have no `thumbnail_sm.jpg` and fall back to serving the full frame; backfill them with `uv run python scripts/shrink_thumbnails.py` (idempotent, `--dry-run` to preview, `--force` to rewrite every copy)

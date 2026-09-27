@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from catcam.config.settings import get_settings
+from catcam.monitoring.detection import current_backend
 from catcam.state import get_state_machine
 
 router = APIRouter()
@@ -15,4 +17,7 @@ def get_status():
         "viewer_count": sm.viewer_count,
         "recording_count": len(sm.get_recordings()),
         "health": sm.get_health(),
+        # "edgetpu" | "cpu" | "disabled", or None while the model is still
+        # loading or could not be loaded.
+        "inference_backend": current_backend() if get_settings().inference_enabled else "disabled",
     }

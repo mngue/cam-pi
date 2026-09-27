@@ -1,7 +1,8 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
-import type { BackendSettings } from "../types";
+import { useStatus } from "../hooks/useStatus";
+import type { BackendSettings, Status } from "../types";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -101,6 +102,15 @@ function InputRow({
   );
 }
 
+const INFERENCE_BACKEND_LABELS: Record<
+  NonNullable<Status["inference_backend"]>,
+  string
+> = {
+  edgetpu: "Running on Coral Edge TPU",
+  cpu: "Running on CPU",
+  disabled: "Off",
+};
+
 function SettingsModal({
   baseUrl = "",
   onClose,
@@ -117,6 +127,7 @@ function SettingsModal({
   const [localStreamTimeout, setLocalStreamTimeout] = useState(streamTimeout);
   const [saveError, setSaveError] = useState<string | null>(null);
   const settingsQuery = useSettings(baseUrl);
+  const inferenceBackend = useStatus(baseUrl, 5000).data?.inference_backend;
   const updateSettingsMutation = useUpdateSettings(baseUrl);
   const saving = updateSettingsMutation.isPending;
   const settings =
@@ -220,6 +231,13 @@ function SettingsModal({
                   checked={settings.inference_enabled}
                   onChange={(v) => update("inference_enabled", v)}
                 />
+                {inferenceBackend !== undefined && (
+                  <p className="text-sm text-muted-foreground">
+                    {inferenceBackend
+                      ? INFERENCE_BACKEND_LABELS[inferenceBackend]
+                      : "Model not loaded"}
+                  </p>
+                )}
               </Section>
               <Separator />
               <Section title="Camera">

@@ -17,6 +17,11 @@ dependencies = [
 dev = [
     "pytest==8.3.5",
 ]
+# Coral Edge TPU runtime. Install with `make install-coral`, which also sets
+# up the libedgetpu system library; nodes without a Coral skip it.
+coral = [
+    "ai-edge-litert",
+]
 
 [tool.uv]
 package = false
