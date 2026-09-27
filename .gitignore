@@ -24,5 +24,6 @@ backend/recordings.db-*
 
 # Detection model files (downloaded separately via scripts/download_models.sh)
 backend/models/*.onnx
+backend/models/*.tflite
 backend/models/*.prototxt
 backend/models/*.caffemodel
