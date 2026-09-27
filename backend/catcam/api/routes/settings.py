@@ -12,8 +12,6 @@ router = APIRouter()
 
 @router.get("/settings")
 def read_settings():
-    if data.get("inference_enabled"):
-        warm_detector()
     return get_settings().to_dict()
 
 

@@ -129,3 +129,19 @@ def test_update_persists_inference_toggle(tmp_path, monkeypatch):
     assert settings.inference_enabled is False
     assert store.load()["settings"]["inference_enabled"] is False
     assert _load_settings().inference_enabled is False
+
+
+def test_get_settings_route_returns_settings(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+
+    from catcam.api.routes import settings as settings_route
+    from tests.helpers import loopback_client
+
+    isolated_config(monkeypatch, tmp_path)
+    app = FastAPI()
+    app.include_router(settings_route.router)
+
+    response = loopback_client(app).get("/settings")
+
+    assert response.status_code == 200
+    assert response.json()["inference_enabled"] is True
