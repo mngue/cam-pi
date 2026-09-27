@@ -7,9 +7,12 @@
 # this once on an x86 machine with Docker (or under QEMU emulation, slowly),
 # then copy the .tflite into backend/models/ on each Coral node.
 #
-# 320 input keeps the weights inside the Edge TPU's on-chip SRAM; at 640 they
-# spill to the host and most of the speedup is lost.
+# IMGSZ sets the square input size (default 640). 640 gives distant subjects
+# the same pixels as the CPU model; 320 is about 4x less compute but misses
+# small subjects. The weights are the same size either way.
 set -euo pipefail
+
+IMGSZ="${IMGSZ:-640}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODELS_DIR="$SCRIPT_DIR/../backend/models"
@@ -34,7 +37,7 @@ docker run --rm --platform linux/amd64 \
         apt-get install -y -qq edgetpu-compiler >/dev/null
         pip install -q ultralytics
         cd /tmp
-        yolo export model=yolo11n.pt format=edgetpu imgsz=320
+        yolo export model=yolo11n.pt format=edgetpu imgsz=$IMGSZ
         cp yolo11n_saved_model/$MODEL_NAME /out/
         chown $(id -u):$(id -g) /out/$MODEL_NAME
     "

@@ -32,8 +32,7 @@ SUBJECT_CLASSES = {"person", "cat"}
 
 MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
 MODEL_PATH = MODELS_DIR / "yolo11n.onnx"
-# 320 input fits the Edge TPU's on-chip SRAM; at 640 the weights spill to the
-# host and most of the speedup is lost.
+# Input size comes from the model file (scripts/export_edgetpu_model.sh, IMGSZ).
 EDGETPU_MODEL_PATH = MODELS_DIR / "yolo11n_full_integer_quant_edgetpu.tflite"
 EDGETPU_DELEGATE = "libedgetpu.so.1"
 
@@ -76,7 +75,7 @@ class _OnnxBackend:
 
 
 class _EdgeTpuBackend:
-    """YOLO11n full-integer TFLite on a Coral Edge TPU: 320 quantized NHWC input."""
+    """YOLO11n full-integer TFLite on a Coral Edge TPU: quantized NHWC input."""
 
     name = "edgetpu"
 
