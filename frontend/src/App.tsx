@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
@@ -28,7 +28,7 @@ const STATUS_DOT: Record<string, string> = {
 };
 
 function App() {
-  const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
+  const [activeCameraId, setActiveCameraId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<AppView>("live");
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(
     null,
@@ -57,15 +57,12 @@ function App() {
     fallbackCamera,
   ]);
 
-  useEffect(() => {
-    if (cameras.length === 0) return;
-    setActiveCamera((current) => {
-      if (current && cameras.some((camera) => camera.id === current.id)) {
-        return current;
-      }
-      return cameras[0];
-    });
-  }, [cameras]);
+  // Falls back to the first camera until one is picked, or when the picked
+  // one drops out of the registry.
+  const activeCamera: Camera | null =
+    cameras.find((camera) => camera.id === activeCameraId) ??
+    cameras[0] ??
+    null;
 
   const handleSelectRecording = (rec: Recording) => {
     setSelectedRecording({ ...rec, camera_id: activeCamera?.id });
@@ -111,7 +108,7 @@ function App() {
             onValueChange={(id) => {
               const cam = cameras.find((c) => c.id === id);
               if (!cam) return;
-              setActiveCamera(cam);
+              setActiveCameraId(cam.id);
               setSelectedRecording(null);
             }}
           >

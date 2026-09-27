@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
 import type { BackendSettings } from "../types";
@@ -113,28 +107,23 @@ function SettingsModal({
   streamTimeout,
   onStreamTimeoutChange,
 }: Props) {
-  const [settings, setSettings] = useState<BackendSettings | null>(null);
-  const [settingsDirty, setSettingsDirty] = useState(false);
+  // Unedited settings come straight from the query, so a background refetch
+  // shows up until the user starts editing. Edits live in a draft tagged
+  // with the node they belong to, so switching nodes drops them.
+  const [draft, setDraft] = useState<{
+    baseUrl: string;
+    settings: BackendSettings;
+  } | null>(null);
   const [localStreamTimeout, setLocalStreamTimeout] = useState(streamTimeout);
-  const [error, setError] = useState<string | null>(null);
-  const loadedSettingsRef = useRef<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const settingsQuery = useSettings(baseUrl);
   const updateSettingsMutation = useUpdateSettings(baseUrl);
   const saving = updateSettingsMutation.isPending;
-
-  useEffect(() => {
-    if (
-      settingsQuery.data &&
-      (loadedSettingsRef.current !== baseUrl || !settingsDirty)
-    ) {
-      loadedSettingsRef.current = baseUrl;
-      setSettings(settingsQuery.data);
-      setSettingsDirty(false);
-      setError(null);
-    } else if (settingsQuery.isError) {
-      setError("Failed to load settings");
-    }
-  }, [baseUrl, settingsDirty, settingsQuery.data, settingsQuery.isError]);
+  const settings =
+    draft?.baseUrl === baseUrl ? draft.settings : (settingsQuery.data ?? null);
+  const error =
+    saveError ??
+    (!settings && settingsQuery.isError ? "Failed to load settings" : null);
 
   const validationMessage = (payload: unknown) => {
     if (!payload || typeof payload !== "object") return "Validation error";
@@ -158,18 +147,18 @@ function SettingsModal({
 
   const handleSave = async () => {
     if (!settings) return;
-    setError(null);
+    setSaveError(null);
     try {
       await updateSettingsMutation.mutateAsync(settings);
-      setSettingsDirty(false);
+      setDraft(null);
       onStreamTimeoutChange(localStreamTimeout);
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.status === 422) {
-        setError(validationMessage(err.payload));
+        setSaveError(validationMessage(err.payload));
         return;
       }
-      setError("Failed to save settings");
+      setSaveError("Failed to save settings");
     }
   };
 
@@ -177,8 +166,8 @@ function SettingsModal({
     key: K,
     value: BackendSettings[K],
   ) => {
-    setSettingsDirty(true);
-    setSettings((prev) => (prev ? { ...prev, [key]: value } : prev));
+    if (!settings) return;
+    setDraft({ baseUrl, settings: { ...settings, [key]: value } });
   };
 
   return (

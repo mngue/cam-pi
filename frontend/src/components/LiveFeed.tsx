@@ -23,8 +23,10 @@ function LiveFeed({
 }: LiveFeedProps) {
   const STREAM_TIMEOUT_MS = (streamTimeout ?? 60) * 1000;
   const [streaming, setStreaming] = useState(true);
-  const [streamKey, setStreamKey] = useState(Date.now());
-  const [optimisticRecording, setOptimisticRecording] = useState(false);
+  const [streamKey, setStreamKey] = useState(() => Date.now());
+  // When a start-recording request was accepted. Until a status newer than
+  // that arrives, show the camera as recording rather than flicker back.
+  const [recordingRequestedAt, setRecordingRequestedAt] = useState(0);
   const [now, setNow] = useState(() => new Date());
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -32,6 +34,7 @@ function LiveFeed({
   const startRecordingMutation = useStartRecording(baseUrl);
   const refreshStatus = statusQuery.refetch;
   const baseStatus = statusQuery.data ?? null;
+  const optimisticRecording = statusQuery.dataUpdatedAt < recordingRequestedAt;
   const status: Status | null =
     optimisticRecording && baseStatus
       ? { ...baseStatus, mode: "recording" }
@@ -59,7 +62,7 @@ function LiveFeed({
     timeoutRef.current = setTimeout(() => {
       stopStream();
     }, STREAM_TIMEOUT_MS);
-  }, [clearStreamTimeout, stopStream]);
+  }, [STREAM_TIMEOUT_MS, clearStreamTimeout, stopStream]);
 
   // Auto-timeout: pause stream after 1 minute
   useEffect(() => {
@@ -69,27 +72,20 @@ function LiveFeed({
     return clearStreamTimeout;
   }, [streaming, active, startStreamTimeout, clearStreamTimeout]);
 
-  // Pause stream when not active (e.g. viewing a recording)
-  useEffect(() => {
-    if (!active) {
-      stopStream();
-    }
-  }, [active, stopStream]);
-
-  useEffect(() => {
-    if (statusQuery.data && statusQuery.data.mode !== "recording") {
-      setOptimisticRecording(false);
-    }
-  }, [statusQuery.data]);
+  // Pause stream when not active (e.g. viewing a recording), so it stays
+  // paused until resumed. The img is already gone once isLive is false.
+  if (!active && streaming) {
+    setStreaming(false);
+  }
 
   useEffect(() => {
     if (!streaming || !active) return;
-    setNow(new Date());
     const interval = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(interval);
   }, [streaming, active]);
 
   const handleResume = () => {
+    setNow(new Date());
     setStreamKey(Date.now());
     setStreaming(true);
   };
@@ -112,11 +108,11 @@ function LiveFeed({
   const handleStartRecording = async () => {
     try {
       await startRecordingMutation.mutateAsync();
-      setOptimisticRecording(true);
+      setRecordingRequestedAt(Date.now());
       await refreshStatus();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setOptimisticRecording(true);
+        setRecordingRequestedAt(Date.now());
         await refreshStatus();
         return;
       }

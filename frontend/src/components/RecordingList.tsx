@@ -135,11 +135,11 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     recordings.length > 0 && isFetching && !isLoading && !isFetchingNextPage;
   const deleting = deleteMutation.isPending || deleteRefreshing;
 
-  useEffect(() => {
-    if (recordingsData) {
-      setVisibleRecordings(fetchedRecordings);
-    }
-  }, [fetchedRecordings, recordingsData]);
+  // Remember the last fetched list so a filter change keeps showing it
+  // while the new query loads.
+  if (recordingsData && visibleRecordings !== fetchedRecordings) {
+    setVisibleRecordings(fetchedRecordings);
+  }
 
   useEffect(() => {
     const sentinel = sentinelRef.current;

@@ -23,6 +23,8 @@ make dev                  # Starts backend and frontend dev servers
 cd frontend && pnpm install    # Install deps
 cd frontend && pnpm run dev    # Dev server with HMR (proxies API to :8000)
 cd frontend && pnpm run build  # Production build to dist/
+cd frontend && pnpm run lint   # ESLint (make lint also runs the Prettier check)
+cd frontend && pnpm run format # Prettier, with Tailwind class sorting; skips shadcn's src/components/ui
 ```
 
 ### Backend (Python + FastAPI)
@@ -180,6 +182,6 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 ## Tech Stack
 
 - **Backend**: Python 3.13, FastAPI, picamera2, OpenCV (headless), numpy, psutil, FFmpeg/arecord on Raspberry Pi
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui (Radix base, Vega preset; primitives in `frontend/src/components/ui/`, added with `pnpm dlx shadcn@latest add <name>`), lucide-react icons
-- **Tooling**: uv for backend Python env, pnpm for frontend packages
+- **Frontend**: React 19, TypeScript 6.0 (pinned: typescript-eslint and editor tsserver need the JS API that the native TypeScript 7 no longer ships), Vite, Tailwind CSS v4, shadcn/ui (Radix base, Vega preset; primitives in `frontend/src/components/ui/`, added with `pnpm dlx shadcn@latest add <name>`), lucide-react icons
+- **Tooling**: uv for backend Python env, pnpm for frontend packages, ESLint (typescript-eslint, react-hooks) + Prettier for the frontend
 - **Deploy**: systemd on Raspberry Pi, Tailscale for remote access
