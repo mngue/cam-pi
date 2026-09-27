@@ -91,14 +91,17 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 - After a recording is written, `catcam/recordings/analyzer.py` samples 10 frames and promotes the most representative one over `thumbnail.jpg`, replacing the motion trigger frame. Ranking lives in `catcam/recordings/thumbnails.py`: highest cat/person prominence (confidence × √box area) wins, ties and detection-free clips fall back to sharpness (Laplacian variance). The existing trigger `thumbnail.jpg` competes as an extra candidate (scored on sharpness only; the detector is not re-run on it), so promotion can never make a thumbnail worse — when it wins, nothing is written. The winning bytes go to `thumbnail.jpg.tmp` in the same directory and are `os.replace()`d into place so a concurrent thumbnail request never sees a truncated JPEG. If analysis cannot run, the trigger frame stays.
 - The frontend appends `?v=0`/`?v=1` keyed on the recording's `analyzed` flag (`recordingThumbnailUrl` in `frontend/src/api/mediaUrls.ts`) so an already-open recording list picks up the promoted image instead of showing the trigger frame until a reload. Because that key changes the URL exactly once, the bytes behind any one URL never change, so the thumbnail and detection-frame routes send `Cache-Control: public, max-age=31536000, immutable` (`IMMUTABLE_CACHE` in `catcam/api/routes/recordings.py`). Do not put `no-cache` back without also removing the `?v=` key — together they cost a revalidation round trip per thumbnail per page load and buy nothing.
 - Thumbnails are served in two sizes. `thumbnail.jpg` is the full-resolution frame (~1920px wide) and stays that way because promotion ranks it on Laplacian variance, which is scale-dependent — downscaling it in place would silently change how the trigger frame competes for its own slot. `thumbnail_sm.jpg` is a 320px-wide q80 derivative written by `write_small_thumbnail()` at both sites that write a thumbnail (the motion trigger in `state/machine.py`, the promotion in `recordings/analyzer.py`), and is the only one the route serves — the list paints an 80px box, so the full frame is ~500x the pixels ever drawn. The route falls back to `thumbnail.jpg` when the small copy is missing, which is what keeps pre-existing recordings rendering. Both writes go through a `.tmp` file and `os.replace()`, and a promotion whose small write fails deletes the stale copy rather than leaving the list pinned to the frame that was just replaced.
-- The detection strip in the recording modal is deferred until the `<video>` fires `canplay` (or `onError`), so a few MB of annotated frames do not race the video's first bytes for the Pi's uplink. List thumbnails and strip frames are both `loading="lazy"`.
+- The detection strip in `RecordingModal.tsx` is deferred until the `<video>` fires `canplay` (or `onError`), so a few MB of annotated frames do not race the video's first bytes for the Pi's uplink. List thumbnails and strip frames are both `loading="lazy"`.
 
 ### Frontend components
 
-- **App.tsx**: Root layout + modal video player
+- **App.tsx**: Root layout, header, camera and Live/Recordings `Tabs`. Views render conditionally rather than through `TabsContent` so an inactive `LiveFeed` unmounts and closes its MJPEG connection
+- **RecordingModal.tsx**: Recording playback `Dialog` with the detection strip and a nested frame-preview `Dialog` (Escape closes the preview first)
 - **LiveFeed.tsx**: MJPEG `<img>` tag pointing at `/stream`, polls `/status` every 5s, 60s auto-timeout, notifies `/stream/stop` on pause
 - **RecordingList.tsx**: Polls `/recordings` every 30s, multi-select with bulk delete
 - **SettingsModal.tsx**: Edits backend settings including pre-record seconds, recording duration, motion thresholds, notifications, and exposure
+- **DateRangePicker.tsx**: Wraps shadcn `Calendar mode="range"`; keeps the `from`/`to` string contract where `to` is the exclusive 00:00 bound of the day after the selected end. `RecordingList` lazy-loads it so react-day-picker and date-fns stay out of the initial bundle
+- Styling: Tailwind utilities only, stock shadcn neutral dark (`<html class="dark">`, no theme toggle). The only custom tokens are `--status-live` / `--status-monitoring` / `--status-recording` in `src/index.css`
 
 ### API endpoints
 
@@ -177,6 +180,6 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 ## Tech Stack
 
 - **Backend**: Python 3.13, FastAPI, picamera2, OpenCV (headless), numpy, psutil, FFmpeg/arecord on Raspberry Pi
-- **Frontend**: React 18, TypeScript, Vite
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui (Radix base, Vega preset; primitives in `frontend/src/components/ui/`, added with `pnpm dlx shadcn@latest add <name>`), lucide-react icons
 - **Tooling**: uv for backend Python env, pnpm for frontend packages
 - **Deploy**: systemd on Raspberry Pi, Tailscale for remote access
