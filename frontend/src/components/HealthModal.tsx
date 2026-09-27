@@ -106,9 +106,7 @@ function HealthDetail({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-sm font-medium break-words">
-        {value}
-      </dd>
+      <dd className="text-sm font-medium break-words">{value}</dd>
     </div>
   );
 }
@@ -119,7 +117,11 @@ function DetailGrid({ children }: { children: ReactNode }) {
 
 function Empty({ children, error }: { children: ReactNode; error?: boolean }) {
   return (
-    <p className={error ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+    <p
+      className={
+        error ? "text-sm text-destructive" : "text-sm text-muted-foreground"
+      }
+    >
       {children}
     </p>
   );
@@ -148,7 +150,9 @@ function Section({
     <Card size="sm" className={wide ? "md:col-span-2" : undefined}>
       <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle className="text-sm">{title}</CardTitle>
-        {aside && <span className="text-xs text-muted-foreground">{aside}</span>}
+        {aside && (
+          <span className="text-xs text-muted-foreground">{aside}</span>
+        )}
       </CardHeader>
       <CardContent className="block">{children}</CardContent>
     </Card>
@@ -159,7 +163,11 @@ function ErrorItem({ error }: { error: HealthError }) {
   return (
     <li className="space-y-1 rounded-md border p-3">
       <div className="flex items-center justify-between gap-2 text-xs">
-        <Badge variant={error.level?.toUpperCase() === "ERROR" ? "destructive" : "secondary"}>
+        <Badge
+          variant={
+            error.level?.toUpperCase() === "ERROR" ? "destructive" : "secondary"
+          }
+        >
           {error.level || "Unknown"}
         </Badge>
         <span className="text-muted-foreground">
@@ -171,11 +179,13 @@ function ErrorItem({ error }: { error: HealthError }) {
   );
 }
 
-function ResourceBaseline({ window }: { window: ResourceWindowSummary | undefined }) {
+function ResourceBaseline({
+  window,
+}: {
+  window: ResourceWindowSummary | undefined;
+}) {
   if (!window) {
-    return (
-      <Empty>No resource samples have been collected yet</Empty>
-    );
+    return <Empty>No resource samples have been collected yet</Empty>;
   }
 
   return (
@@ -208,7 +218,10 @@ function ResourceBaseline({ window }: { window: ResourceWindowSummary | undefine
         label="Load Avg / Peak"
         value={`${window.load_1m.avg?.toFixed(2) ?? "Unknown"} / ${window.load_1m.max?.toFixed(2) ?? "Unknown"}`}
       />
-      <HealthDetail label="Modes" value={formatModeCounts(window.mode_counts)} />
+      <HealthDetail
+        label="Modes"
+        value={formatModeCounts(window.mode_counts)}
+      />
     </DetailGrid>
   );
 }
@@ -230,7 +243,8 @@ function HealthModal({ baseUrl, onClose }: Props) {
   const health = status?.health;
   const recentErrors = health?.recent_errors ?? [];
   const resourceSummary = resourceSummaryQuery.data;
-  const resourceWindow = resourceSummary?.windows[resourceSummary.windows.length - 1];
+  const resourceWindow =
+    resourceSummary?.windows[resourceSummary.windows.length - 1];
   const dailyReport = dailyReportQuery.data;
 
   return (
@@ -256,7 +270,10 @@ function HealthModal({ baseUrl, onClose }: Props) {
                 <StatCard
                   label="CPU"
                   value={formatPercent(health?.cpu_percent)}
-                  detail={formatCpuCores(health?.cpu_count, health?.cpu_physical_count)}
+                  detail={formatCpuCores(
+                    health?.cpu_count,
+                    health?.cpu_physical_count,
+                  )}
                 />
                 <StatCard label="Temp" value={formatTemp(health?.cpu_temp_c)} />
                 <StatCard
@@ -269,20 +286,47 @@ function HealthModal({ baseUrl, onClose }: Props) {
               <div className="grid gap-4 md:grid-cols-2">
                 <Section
                   title="Camera"
-                  aside={<Badge variant="outline">{status?.mode ?? "Unknown"}</Badge>}
+                  aside={
+                    <Badge variant="outline">{status?.mode ?? "Unknown"}</Badge>
+                  }
                 >
                   <DetailGrid>
-                    <HealthDetail label="Mode" value={status?.mode ?? "Unknown"} />
+                    <HealthDetail
+                      label="Mode"
+                      value={status?.mode ?? "Unknown"}
+                    />
                     <HealthDetail
                       label="Viewers"
-                      value={status?.viewer_count == null ? "Unknown" : String(status.viewer_count)}
+                      value={
+                        status?.viewer_count == null
+                          ? "Unknown"
+                          : String(status.viewer_count)
+                      }
                     />
-                    <HealthDetail label="Audio" value={formatBool(health?.audio_available)} />
-                    <HealthDetail label="Pi Model" value={health?.pi_model ?? "Unknown"} />
-                    <HealthDetail label="CPU Model" value={health?.cpu_model ?? "Unknown"} />
-                    <HealthDetail label="CPU Frequency" value={formatMhz(health?.cpu_freq_mhz)} />
-                    <HealthDetail label="Process Memory" value={formatMb(health?.process_memory_mb)} />
-                    <HealthDetail label="Uptime" value={formatUptime(health?.backend_uptime_seconds)} />
+                    <HealthDetail
+                      label="Audio"
+                      value={formatBool(health?.audio_available)}
+                    />
+                    <HealthDetail
+                      label="Pi Model"
+                      value={health?.pi_model ?? "Unknown"}
+                    />
+                    <HealthDetail
+                      label="CPU Model"
+                      value={health?.cpu_model ?? "Unknown"}
+                    />
+                    <HealthDetail
+                      label="CPU Frequency"
+                      value={formatMhz(health?.cpu_freq_mhz)}
+                    />
+                    <HealthDetail
+                      label="Process Memory"
+                      value={formatMb(health?.process_memory_mb)}
+                    />
+                    <HealthDetail
+                      label="Uptime"
+                      value={formatUptime(health?.backend_uptime_seconds)}
+                    />
                     <HealthDetail
                       label="Last Recording"
                       value={formatTimestamp(health?.last_recording_time)}
@@ -292,7 +336,10 @@ function HealthModal({ baseUrl, onClose }: Props) {
 
                 <Section title="Storage Policy">
                   <DetailGrid>
-                    <HealthDetail label="Free Space" value={formatGb(health?.disk_free_gb)} />
+                    <HealthDetail
+                      label="Free Space"
+                      value={formatGb(health?.disk_free_gb)}
+                    />
                     <HealthDetail
                       label="Retention"
                       value={
@@ -303,8 +350,8 @@ function HealthModal({ baseUrl, onClose }: Props) {
                     />
                   </DetailGrid>
                   <p className="mt-3 text-xs text-muted-foreground">
-                    Recordings older than the retention window are removed.
-                    If free space falls below 1 GB, Cat Cam deletes the oldest
+                    Recordings older than the retention window are removed. If
+                    free space falls below 1 GB, Cat Cam deletes the oldest
                     recordings first until enough space is available.
                   </p>
                 </Section>
@@ -359,7 +406,9 @@ function HealthModal({ baseUrl, onClose }: Props) {
                   ) : dailyReport ? (
                     <Digest>{dailyReport.assistant_digest}</Digest>
                   ) : (
-                    <Empty>No daily report samples have been collected yet</Empty>
+                    <Empty>
+                      No daily report samples have been collected yet
+                    </Empty>
                   )}
                 </Section>
               </div>

@@ -44,7 +44,12 @@ function RecordingModal({ recording, baseUrl, onClose }: Props) {
         <DialogHeader className="flex-row items-center gap-2 pr-8">
           <DialogTitle className="truncate">{recording.timestamp}</DialogTitle>
           <Button variant="ghost" size="icon-sm" asChild>
-            <a href={videoUrl} download title="Download" aria-label="Download recording">
+            <a
+              href={videoUrl}
+              download
+              title="Download"
+              aria-label="Download recording"
+            >
               <Download />
             </a>
           </Button>
@@ -66,7 +71,10 @@ function RecordingModal({ recording, baseUrl, onClose }: Props) {
               {frames.map((frame) => {
                 const classes = new Set(frame.detections.map((d) => d.class));
                 const tooltip = frame.detections
-                  .map((d) => `${d.class === "person" ? "Human" : "Cat"} ${Math.round(d.confidence * 100)}%`)
+                  .map(
+                    (d) =>
+                      `${d.class === "person" ? "Human" : "Cat"} ${Math.round(d.confidence * 100)}%`,
+                  )
                   .join("  ");
                 return (
                   <button
@@ -77,7 +85,11 @@ function RecordingModal({ recording, baseUrl, onClose }: Props) {
                     className="w-36 shrink-0 overflow-hidden rounded-md border text-left transition-colors outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <img
-                      src={detectionFrameUrl(baseUrl, recording.id, frame.thumbnail)}
+                      src={detectionFrameUrl(
+                        baseUrl,
+                        recording.id,
+                        frame.thumbnail,
+                      )}
                       alt={`Detection at ${frame.timestamp_sec}s`}
                       className="aspect-video w-full object-cover"
                       // The strip scrolls horizontally, so most of these
@@ -90,8 +102,12 @@ function RecordingModal({ recording, baseUrl, onClose }: Props) {
                         {frame.timestamp_sec}s
                       </span>
                       <span className="flex gap-1">
-                        {classes.has("person") && <SubjectBadge subject="human" iconOnly />}
-                        {classes.has("cat") && <SubjectBadge subject="cat" iconOnly />}
+                        {classes.has("person") && (
+                          <SubjectBadge subject="human" iconOnly />
+                        )}
+                        {classes.has("cat") && (
+                          <SubjectBadge subject="cat" iconOnly />
+                        )}
                       </span>
                     </div>
                   </button>
@@ -111,10 +127,16 @@ function RecordingModal({ recording, baseUrl, onClose }: Props) {
             aria-describedby={undefined}
             className="max-w-[95vw] bg-transparent p-0 ring-0 sm:max-w-[95vw]"
           >
-            <DialogTitle className="sr-only">Detection frame preview</DialogTitle>
+            <DialogTitle className="sr-only">
+              Detection frame preview
+            </DialogTitle>
             {previewFrame && (
               <img
-                src={detectionFrameUrl(baseUrl, recording.id, previewFrame.thumbnail)}
+                src={detectionFrameUrl(
+                  baseUrl,
+                  recording.id,
+                  previewFrame.thumbnail,
+                )}
                 alt={`Detection at ${previewFrame.timestamp_sec}s`}
                 className="max-h-[90vh] w-full rounded-md object-contain"
               />

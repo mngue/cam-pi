@@ -190,7 +190,9 @@ function LiveFeed({
             onClick={handleStartRecording}
             disabled={isRecording || recordingStarting}
             title={isRecording ? "Recording in progress" : "Start recording"}
-            aria-label={isRecording ? "Recording in progress" : "Start recording"}
+            aria-label={
+              isRecording ? "Recording in progress" : "Start recording"
+            }
           >
             <span className="size-2 rounded-full bg-current" />
             REC

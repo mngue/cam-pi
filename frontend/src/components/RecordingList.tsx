@@ -1,4 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { ListFilter, Play, Video } from "lucide-react";
 import { recordingThumbnailUrl } from "../api/mediaUrls";
@@ -273,7 +281,9 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       className="relative"
       onClick={showFilterDrawer ? () => setShowFilterDrawer(false) : openDrawer}
       title="Filter recordings"
-      aria-label={showFilterDrawer ? "Close recording filters" : "Filter recordings"}
+      aria-label={
+        showFilterDrawer ? "Close recording filters" : "Filter recordings"
+      }
       aria-expanded={showFilterDrawer}
     >
       <ListFilter />
@@ -339,7 +349,9 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           <div>
             <h4 className={sectionTitle}>Custom range</h4>
             {showFilterDrawer && (
-              <Suspense fallback={<Skeleton className="h-80 w-72 rounded-md" />}>
+              <Suspense
+                fallback={<Skeleton className="h-80 w-72 rounded-md" />}
+              >
                 <DateRangePicker
                   from={draftFrom}
                   to={draftTo}

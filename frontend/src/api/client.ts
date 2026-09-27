@@ -11,12 +11,7 @@ export class ApiError extends Error {
 }
 
 type JsonBody =
-  | Record<string, unknown>
-  | unknown[]
-  | string
-  | number
-  | boolean
-  | null;
+  Record<string, unknown> | unknown[] | string | number | boolean | null;
 
 interface RequestJsonOptions extends Omit<RequestInit, "body"> {
   body?: JsonBody;

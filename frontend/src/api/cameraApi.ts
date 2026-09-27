@@ -48,7 +48,10 @@ export function getResourceSummary(
   baseUrl: string,
   hours = 24,
 ): Promise<ResourceSummary> {
-  return requestJson<ResourceSummary>(baseUrl, `/resources/summary?hours=${hours}`);
+  return requestJson<ResourceSummary>(
+    baseUrl,
+    `/resources/summary?hours=${hours}`,
+  );
 }
 
 export function getDailyResourceReport(
@@ -56,7 +59,10 @@ export function getDailyResourceReport(
   date?: string,
 ): Promise<DailyResourceReport> {
   const query = date ? `?date=${encodeURIComponent(date)}` : "";
-  return requestJson<DailyResourceReport>(baseUrl, `/resources/daily-report${query}`);
+  return requestJson<DailyResourceReport>(
+    baseUrl,
+    `/resources/daily-report${query}`,
+  );
 }
 
 export function getRecordings(

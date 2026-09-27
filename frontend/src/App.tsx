@@ -30,7 +30,9 @@ const STATUS_DOT: Record<string, string> = {
 function App() {
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
   const [activeView, setActiveView] = useState<AppView>("live");
-  const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
+  const [selectedRecording, setSelectedRecording] = useState<Recording | null>(
+    null,
+  );
   const [showSettings, setShowSettings] = useState(false);
   const [showHealth, setShowHealth] = useState(false);
   const [streamTimeout, setStreamTimeout] = useState(() => {
@@ -41,7 +43,7 @@ function App() {
   const cameraRegistryQuery = useCameraRegistry(LOCAL_BASE);
   const fallbackCamera = useMemo<Camera>(
     () => ({ id: "local", name: "Camera", url: LOCAL_BASE }),
-    []
+    [],
   );
   const cameras = useMemo(() => {
     if (cameraRegistryQuery.isError && !cameraRegistryQuery.isLoading) {
@@ -86,7 +88,11 @@ function App() {
           </span>
         </div>
         <div className="ml-auto flex items-center gap-2 sm:order-last">
-          <Button variant="outline" size="sm" onClick={() => setShowHealth(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowHealth(true)}
+          >
             Stats
           </Button>
           <Button
@@ -137,7 +143,9 @@ function App() {
               </Tabs>
               <span className="flex items-center gap-2 text-xs text-muted-foreground capitalize">
                 {panelMode && (
-                  <span className={cn("size-2 rounded-full", STATUS_DOT[panelMode])} />
+                  <span
+                    className={cn("size-2 rounded-full", STATUS_DOT[panelMode])}
+                  />
                 )}
                 {panelMode ?? "connecting\u2026"}
               </span>
@@ -181,10 +189,7 @@ function App() {
           />
         )}
         {showHealth && (
-          <HealthModal
-            baseUrl={baseUrl}
-            onClose={() => setShowHealth(false)}
-          />
+          <HealthModal baseUrl={baseUrl} onClose={() => setShowHealth(false)} />
         )}
       </main>
     </div>
