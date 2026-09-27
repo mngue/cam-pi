@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ListFilter, Play, Video } from "lucide-react";
 import { recordingThumbnailUrl } from "../api/mediaUrls";
@@ -8,7 +8,6 @@ import {
   useRecordings,
 } from "../hooks/useRecordings";
 import { Recording } from "../types";
-import DateRangePicker from "./DateRangePicker";
 import { SubjectBadge } from "./SubjectBadge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,6 +15,11 @@ import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
+
+// The calendar pulls in react-day-picker and date-fns (~70 KB minified) and
+// only appears once the filter drawer is opened, so keep it out of the
+// initial bundle the Pi has to serve on every page load.
+const DateRangePicker = lazy(() => import("./DateRangePicker"));
 
 interface Props {
   onSelect: (recording: Recording) => void;
@@ -334,14 +338,18 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
           </div>
           <div>
             <h4 className={sectionTitle}>Custom range</h4>
-            <DateRangePicker
-              from={draftFrom}
-              to={draftTo}
-              onChange={(f, t) => {
-                setDraftFrom(f);
-                setDraftTo(t);
-              }}
-            />
+            {showFilterDrawer && (
+              <Suspense fallback={<Skeleton className="h-80 w-72 rounded-md" />}>
+                <DateRangePicker
+                  from={draftFrom}
+                  to={draftTo}
+                  onChange={(f, t) => {
+                    setDraftFrom(f);
+                    setDraftTo(t);
+                  }}
+                />
+              </Suspense>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
                 size="sm"
