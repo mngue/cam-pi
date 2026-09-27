@@ -3,6 +3,10 @@ import { ApiError } from "../api/client";
 import { snapshotUrl, streamUrl } from "../api/mediaUrls";
 import { useStartRecording, useStatus } from "../hooks/useStatus";
 import type { Status } from "../types";
+import { Camera, Pause, Play } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 interface LiveFeedProps {
   active?: boolean;
@@ -125,63 +129,72 @@ function LiveFeed({
   const recordingStarting = startRecordingMutation.isPending;
 
   return (
-    <div className="live-feed">
-      <div className="feed-container">
+    <div className="space-y-3">
+      <div className="relative overflow-hidden rounded-lg border bg-black">
         {error ? (
-          <div className="feed-error">{error}</div>
+          <div className="flex aspect-video items-center justify-center p-8 text-sm text-destructive">
+            {error}
+          </div>
         ) : isLive ? (
-          <div className="feed-live">
+          <div className="relative">
             <img
               ref={imgRef}
               src={streamUrl(baseUrl, streamKey)}
               alt="Live camera feed"
-              className="feed-image"
+              className="block w-full"
             />
-            <div className="feed-overlay">
-              <div className="feed-overlay-context">
-                <strong>{cameraName}</strong>
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 bg-linear-to-b from-black/60 to-transparent p-3 text-xs text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.9)]">
+              <div className="flex flex-col gap-0.5">
+                <strong className="text-sm font-semibold">{cameraName}</strong>
                 <span>{now.toLocaleString()}</span>
               </div>
-              <div className="feed-overlay-state">
-                {isRecording && <span className="feed-rec-indicator">REC</span>}
-              </div>
+              {isRecording && (
+                <Badge className="animate-pulse bg-status-recording text-white">
+                  REC
+                </Badge>
+              )}
             </div>
           </div>
         ) : (
-          <div className="feed-paused">
-            <button className="resume-button" onClick={handleResume}>
-              ▶ Resume Live Feed
-            </button>
+          <div className="flex aspect-video items-center justify-center">
+            <Button onClick={handleResume}>
+              <Play />
+              Resume Live Feed
+            </Button>
           </div>
         )}
       </div>
       {isLive && (
-        <div className="feed-toolbar">
-          <button
-            className="toolbar-button"
+        <div className="flex justify-center gap-2">
+          <Button
+            variant="outline"
+            size="icon"
             onClick={stopStream}
             title="Pause"
             aria-label="Pause live feed"
           >
-            ❚❚
-          </button>
-          <button
-            className="toolbar-button"
+            <Pause />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
             onClick={handleSnapshot}
             title="Save snapshot"
             aria-label="Save snapshot"
           >
-            📷
-          </button>
-          <button
-            className="toolbar-button record-button"
+            <Camera />
+          </Button>
+          <Button
+            variant={isRecording ? "destructive" : "outline"}
+            className={cn(!isRecording && "text-status-recording")}
             onClick={handleStartRecording}
             disabled={isRecording || recordingStarting}
             title={isRecording ? "Recording in progress" : "Start recording"}
             aria-label={isRecording ? "Recording in progress" : "Start recording"}
           >
+            <span className="size-2 rounded-full bg-current" />
             REC
-          </button>
+          </Button>
         </div>
       )}
     </div>
