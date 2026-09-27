@@ -7,6 +7,10 @@ import RecordingModal from "./components/RecordingModal";
 import { useCameraRegistry } from "./hooks/useCameraRegistry";
 import { useStatus } from "./hooks/useStatus";
 import { Camera, Recording } from "./types";
+import { Settings } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 // In dev mode the frontend runs on a different port than the backend.
 // Use the same hostname but point directly at the backend port so
@@ -16,6 +20,12 @@ const LOCAL_BASE = import.meta.env.DEV
   : "";
 
 type AppView = "live" | "recordings";
+
+const STATUS_DOT: Record<string, string> = {
+  streaming: "bg-status-live",
+  monitoring: "bg-status-monitoring",
+  recording: "bg-status-recording animate-pulse",
+};
 
 function App() {
   const [activeCamera, setActiveCamera] = useState<Camera | null>(null);
@@ -67,85 +77,88 @@ function App() {
   const panelMode = panelStatusQuery.data?.mode;
 
   return (
-    <div className="app">
-      <header>
-        <div className="brand-group">
-          <h1>Cat Cam</h1>
-          <span>{activeCamera?.name ?? "Camera node"}</span>
+    <div className="mx-auto min-h-screen max-w-[1200px] px-3 pb-8 sm:px-5">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b py-3">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h1 className="text-lg font-semibold">Cat Cam</h1>
+          <span className="truncate text-sm text-muted-foreground">
+            {activeCamera?.name ?? "Camera node"}
+          </span>
         </div>
-        {cameras.length > 1 && (
-          <nav className="camera-tabs">
-            {cameras.map((cam) => (
-              <button
-                key={cam.id}
-                className={`camera-tab ${activeCamera?.id === cam.id ? "active" : ""}`}
-                onClick={() => {
-                  setActiveCamera(cam);
-                  setSelectedRecording(null);
-                }}
-              >
-                {cam.name}
-              </button>
-            ))}
-          </nav>
-        )}
-        <div className="header-actions">
-          <button className="stats-button" onClick={() => setShowHealth(true)}>Stats</button>
-          <button
-            className="settings-gear"
+        <div className="ml-auto flex items-center gap-2 sm:order-last">
+          <Button variant="outline" size="sm" onClick={() => setShowHealth(true)}>
+            Stats
+          </Button>
+          <Button
+            variant="outline"
+            size="icon-sm"
             onClick={() => setShowSettings(true)}
             aria-label="Open settings"
-          >&#x2699;</button>
+          >
+            <Settings />
+          </Button>
         </div>
+        {cameras.length > 1 && (
+          <Tabs
+            className="w-full sm:w-auto"
+            value={activeCamera?.id ?? ""}
+            onValueChange={(id) => {
+              const cam = cameras.find((c) => c.id === id);
+              if (!cam) return;
+              setActiveCamera(cam);
+              setSelectedRecording(null);
+            }}
+          >
+            <TabsList>
+              {cameras.map((cam) => (
+                <TabsTrigger key={cam.id} value={cam.id}>
+                  {cam.name}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        )}
       </header>
-      <main>
+      <main className="pt-4">
         {activeCamera && (
-          <div className="panel">
-            <nav className="panel-tabs" aria-label="Camera views">
-              <button
-                className={`panel-tab ${activeView === "live" ? "active" : ""}`}
-                onClick={() => {
-                  setActiveView("live");
+          <div>
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <Tabs
+                value={activeView}
+                onValueChange={(v) => {
+                  setActiveView(v as AppView);
                   setSelectedRecording(null);
                 }}
-                aria-current={activeView === "live" ? "page" : undefined}
               >
-                Live
-              </button>
-              <button
-                className={`panel-tab ${activeView === "recordings" ? "active" : ""}`}
-                onClick={() => {
-                  setActiveView("recordings");
-                  setSelectedRecording(null);
-                }}
-                aria-current={activeView === "recordings" ? "page" : undefined}
-              >
-                Recordings
-              </button>
-              <span className="status-indicator">
-                {panelMode === "streaming" && <span className="dot live" />}
-                {panelMode === "monitoring" && <span className="dot monitoring" />}
-                {panelMode === "recording" && <span className="dot recording" />}
+                <TabsList aria-label="Camera views">
+                  <TabsTrigger value="live">Live</TabsTrigger>
+                  <TabsTrigger value="recordings">Recordings</TabsTrigger>
+                </TabsList>
+              </Tabs>
+              <span className="flex items-center gap-2 text-xs text-muted-foreground capitalize">
+                {panelMode && (
+                  <span className={cn("size-2 rounded-full", STATUS_DOT[panelMode])} />
+                )}
                 {panelMode ?? "connecting\u2026"}
               </span>
-            </nav>
-            <div className="panel-body">
-              {activeView === "live" ? (
-                <LiveFeed
-                  key={activeCamera.id}
-                  active={!selectedRecording}
-                  baseUrl={baseUrl}
-                  cameraName={activeCamera.name}
-                  streamTimeout={streamTimeout}
-                />
-              ) : (
-                <RecordingList
-                  key={`rec-${activeCamera.id}`}
-                  onSelect={handleSelectRecording}
-                  baseUrl={baseUrl}
-                />
-              )}
             </div>
+            {/* Rendered conditionally, not via TabsContent: an inactive
+                LiveFeed must unmount so its MJPEG connection closes. */}
+            {activeView === "live" ? (
+              <LiveFeed
+                key={activeCamera.id}
+                active={!selectedRecording}
+                baseUrl={baseUrl}
+                cameraName={activeCamera.name}
+                streamTimeout={streamTimeout}
+              />
+            ) : (
+              <RecordingList
+                key={`rec-${activeCamera.id}`}
+                onSelect={handleSelectRecording}
+                baseUrl={baseUrl}
+              />
+            )}
           </div>
         )}
         {selectedRecording && (
