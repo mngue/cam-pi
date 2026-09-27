@@ -6,7 +6,7 @@ VENV := $(BACKEND_DIR)/.venv
 UV_CACHE_DIR ?= $(BACKEND_DIR)/.uv-cache
 APT_PACKAGES := python3-picamera2 python3-libcamera
 
-.PHONY: help install install-backend install-backend-pi install-apt install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend svc-start svc-stop svc-restart logs clean-backend-venv
+.PHONY: help install install-backend install-backend-pi install-apt install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -23,6 +23,8 @@ help:
 	@echo "  make dev-backend         Start backend server in development mode"
 	@echo "  make dev-frontend        Start frontend server in development mode"
 	@echo "  make test                Run backend tests"
+	@echo "  make lint                Lint and format-check the frontend"
+	@echo "  make format              Format the frontend with Prettier"
 	@echo "  make svc-start           Install deps and start full app systemd service"
 	@echo "  make svc-stop            Stop and remove systemd service"
 	@echo "  make svc-restart         Stop and reinstall systemd service"
@@ -59,6 +61,12 @@ test: test-backend
 
 test-backend:
 	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) run pytest -v
+
+lint:
+	cd frontend && $(PNPM) run lint && $(PNPM) run format:check
+
+format:
+	cd frontend && $(PNPM) run format
 
 run:
 	./scripts/run.sh
