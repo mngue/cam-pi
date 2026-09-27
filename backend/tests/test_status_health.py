@@ -2,6 +2,8 @@ import importlib
 import sys
 import types
 
+import pytest
+
 from tests.helpers import client_at, loopback_client
 
 
@@ -95,6 +97,8 @@ def import_app_with_fakes(monkeypatch):
 def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
     main, _, status = import_app_with_fakes(monkeypatch)
     monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
+    monkeypatch.setattr(status, "get_settings", lambda: types.SimpleNamespace(inference_enabled=True))
+    monkeypatch.setattr(status, "current_backend", lambda: "cpu")
 
     client = loopback_client(main.app)
     response = client.get("/status")
@@ -122,7 +126,23 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
             "last_recording_time": "2026-06-10 08:14:00",
             "recent_errors": [],
         },
+        "inference_backend": "cpu",
     }
+
+
+@pytest.mark.parametrize(
+    ("enabled", "loaded", "expected"),
+    [(True, "edgetpu", "edgetpu"), (True, None, None), (False, "cpu", "disabled")],
+)
+def test_status_reports_inference_backend(monkeypatch, enabled, loaded, expected):
+    main, _, status = import_app_with_fakes(monkeypatch)
+    monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
+    monkeypatch.setattr(status, "get_settings", lambda: types.SimpleNamespace(inference_enabled=enabled))
+    monkeypatch.setattr(status, "current_backend", lambda: loaded)
+
+    response = loopback_client(main.app).get("/status")
+
+    assert response.json()["inference_backend"] == expected
 
 
 def test_resource_summary_endpoint_returns_digest(monkeypatch):

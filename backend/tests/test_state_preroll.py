@@ -76,6 +76,7 @@ class FakeSettings:
     ntfy_topic = ""
     notification_cooldown = 300
     retention_days = 30
+    inference_enabled = True
 
 
 @pytest.fixture
@@ -188,6 +189,54 @@ def test_record_uses_preroll_api_without_direct_camera_lifecycle(tmp_path, monke
     assert camera.record_video_calls == []
     assert camera.stop_calls == 0
     assert (rec_dir / "video.mp4").read_bytes() == b"video"
+    assert (rec_dir / "thumbnail.jpg").read_bytes() == b"thumb"
+
+
+class InferenceDisabledSettings(FakeSettings):
+    inference_enabled = False
+
+
+class InlineThread:
+    """Runs its target on start() so a test can assert on what was dispatched."""
+
+    def __init__(self, target, args=(), daemon=None):
+        self._target = target
+        self._args = args
+
+    def start(self):
+        self._target(*self._args)
+
+
+@pytest.mark.parametrize(
+    ("settings_cls", "expect_analysis"),
+    [(FakeSettings, True), (InferenceDisabledSettings, False)],
+)
+def test_record_dispatches_analysis_only_when_inference_is_enabled(
+    tmp_path,
+    monkeypatch,
+    state_module,
+    settings_cls,
+    expect_analysis,
+):
+    camera = FakeCamera()
+    analyzed = []
+    monkeypatch.setattr(state_module, "get_camera", lambda: camera)
+    monkeypatch.setattr(state_module, "get_settings", lambda: settings_cls())
+    monkeypatch.setattr(state_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_notify", lambda self, message: None)
+    monkeypatch.setattr(state_module.CameraStateMachine, "_free_disk_space", lambda self: None)
+    from catcam.recordings.analyzer import RecordingAnalyzer
+    monkeypatch.setattr(RecordingAnalyzer, "analyze", lambda self, rec_dir: analyzed.append(rec_dir))
+
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    monkeypatch.setattr(state_module.threading, "Thread", InlineThread)
+    sm._record(thumbnail_frame=b"thumb")
+
+    rec_dir = tmp_path / "2026-06-09_12-34-56"
+    assert analyzed == ([rec_dir] if expect_analysis else [])
     assert (rec_dir / "thumbnail.jpg").read_bytes() == b"thumb"
 
 

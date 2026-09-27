@@ -364,6 +364,10 @@ class CameraStateMachine:
         except Exception:
             logger.exception("Failed to insert recording %s into DB", timestamp)
 
+        if not get_settings().inference_enabled:
+            logger.debug("Inference disabled; skipping analysis of %s", timestamp)
+            return
+
         # Analysis runs in background after state transition completes
         analyzer = RecordingAnalyzer()
         threading.Thread(target=analyzer.analyze, args=(rec_dir,), daemon=True).start()

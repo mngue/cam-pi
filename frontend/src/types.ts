@@ -93,6 +93,8 @@ export interface Status {
   viewer_count: number;
   recording_count: number;
   health?: HealthStatus;
+  // null while the model is loading or when it could not be loaded
+  inference_backend?: "edgetpu" | "cpu" | "disabled" | null;
 }
 
 export interface Recording {
@@ -145,6 +147,7 @@ export interface BackendSettings {
   motion_threshold: number;
   motion_min_area: number;
   detection_confidence: number;
+  inference_enabled: boolean;
   recording_duration: number;
   pre_record_seconds: number;
   retention_days: number;

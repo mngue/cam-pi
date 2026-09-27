@@ -5,14 +5,21 @@ BACKEND_DIR := backend
 VENV := $(BACKEND_DIR)/.venv
 UV_CACHE_DIR ?= $(BACKEND_DIR)/.uv-cache
 APT_PACKAGES := python3-picamera2 python3-libcamera
+# Coral Edge TPU runtime (feranick's maintained libedgetpu builds; Google's apt
+# repo stops at bullseye). Once libedgetpu is installed, every backend sync
+# keeps the coral group, since uv sync removes packages it was not asked for.
+LIBEDGETPU_TAG := 16.0TF2.19.1-1
+LIBEDGETPU_DEB := libedgetpu1-std_16.0tf2.19.1-1.$(shell . /etc/os-release 2>/dev/null && echo $$VERSION_CODENAME)_arm64.deb
+CORAL_GROUP := $(if $(shell /sbin/ldconfig -p 2>/dev/null | grep libedgetpu.so.1),--group coral)
 
-.PHONY: help install install-backend install-backend-pi install-apt install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv
+.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
 	@echo "  make install-backend     Sync backend Python packages with uv"
 	@echo "  make install-backend-pi  Install Pi apt packages, then create uv venv with system site packages"
 	@echo "  make install-apt         Install Raspberry Pi apt packages for picamera2/libcamera"
+	@echo "  make install-coral       Install the Coral Edge TPU runtime (libedgetpu + ai-edge-litert)"
 	@echo "  make install-frontend    Install frontend packages with pnpm"
 	@echo "  make build               Build frontend assets served by the backend"
 	@echo "  make download-models     Download model files for subject detection"
@@ -34,12 +41,21 @@ help:
 install: install-backend install-frontend
 
 install-backend:
-	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) sync --dev
+	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) sync --dev $(CORAL_GROUP)
 
 install-backend-pi: install-apt
 	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) venv --python $(PYTHON) --system-site-packages
-	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) sync --dev
+	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) sync --dev $(CORAL_GROUP)
 	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) run python -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info())"
+
+install-coral:
+	@tmp=$$(mktemp -d) && \
+	curl -fsSL -o $$tmp/$(LIBEDGETPU_DEB) \
+		https://github.com/feranick/libedgetpu/releases/download/$(LIBEDGETPU_TAG)/$(LIBEDGETPU_DEB) && \
+	sudo apt install -y $$tmp/$(LIBEDGETPU_DEB); \
+	status=$$?; rm -rf $$tmp; exit $$status
+	sudo usermod -aG plugdev $$USER
+	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) sync --dev --group coral
 
 install-apt:
 	sudo apt update
