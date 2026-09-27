@@ -213,6 +213,15 @@ function SettingsModal({
                 />
               </Section>
               <Separator />
+              <Section title="Detection">
+                <SwitchRow
+                  id="inference-enabled"
+                  label="Detect cats & people after recording"
+                  checked={settings.inference_enabled}
+                  onChange={(v) => update("inference_enabled", v)}
+                />
+              </Section>
+              <Separator />
               <Section title="Camera">
                 <SliderRow
                   label="Exposure (EV)"

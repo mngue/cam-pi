@@ -107,3 +107,25 @@ def test_saved_settings_do_not_disturb_the_other_config_blocks(monkeypatch, tmp_
     assert document["auth"] == {"username": "michael", "password": "s3cret"}
     assert document["cameras"] == [{"id": "porch", "name": "Porch", "url": ""}]
     assert document["settings"]["recording_duration"] == 45
+
+
+def test_inference_is_enabled_by_default():
+    from catcam.config.settings import Settings
+
+    assert Settings().inference_enabled is True
+    assert Settings().to_dict()["inference_enabled"] is True
+
+
+def test_update_persists_inference_toggle(tmp_path, monkeypatch):
+    from catcam.config import store
+    from catcam.config.settings import Settings, _load_settings
+
+    isolated_config(monkeypatch, tmp_path)
+    settings = Settings()
+
+    errors = settings.update({"inference_enabled": False})
+
+    assert errors == {}
+    assert settings.inference_enabled is False
+    assert store.load()["settings"]["inference_enabled"] is False
+    assert _load_settings().inference_enabled is False

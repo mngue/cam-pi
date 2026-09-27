@@ -33,6 +33,7 @@ class Settings:
     daily_resource_report_enabled: bool = False
     daily_resource_report_time: str = "23:55"
     detection_confidence: float = 0.5
+    inference_enabled: bool = True
     exposure_value: float = -1.5
 
     def __post_init__(self):
