@@ -21,7 +21,7 @@ make dev                  # Starts backend and frontend dev servers
 
 ```bash
 cd frontend && pnpm install    # Install deps
-cd frontend && pnpm run dev    # Dev server with HMR (proxies API to :8000)
+cd frontend && pnpm run dev    # Dev server with HMR on :3000 (no proxy; see Dev server)
 cd frontend && pnpm run build  # Production build to dist/
 cd frontend && pnpm run lint   # ESLint (make lint also runs the Prettier check)
 cd frontend && pnpm run format # Prettier, with Tailwind class sorting; skips shadcn's src/components/ui
@@ -120,10 +120,12 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 ### Frontend components
 
-- **App.tsx**: Root layout, header with a camera `Select` (shown only with more than one camera), Live/Recordings `Tabs`. Views render conditionally rather than through `TabsContent` so an inactive `LiveFeed` unmounts and closes its MJPEG connection
+- **App.tsx**: Root layout, header with a camera `Select` (shown only with more than one camera), a Stats button and settings. The Live/Recordings `Tabs` row also holds a local-time clock (its own `Clock` component, so the per-second tick re-renders only itself) and the mode chip, which polls `/status` every 5s and stays visible while browsing recordings. Views render conditionally rather than through `TabsContent` so an inactive `LiveFeed` unmounts and closes its MJPEG connection
 - **RecordingModal.tsx**: Recording playback `Dialog` with the detection strip and a nested frame-preview `Dialog` (Escape closes the preview first)
-- **LiveFeed.tsx**: MJPEG `<img>` tag pointing at `/stream`, polls `/status` every 5s, 60s auto-timeout, notifies `/stream/stop` on pause
+- **LiveFeed.tsx**: MJPEG `<img>` tag pointing at `/stream` with nothing overlaid on the video (camera name, time and recording state live outside it), polls `/status` every 2s, 60s auto-timeout (`streamTimeout`), notifies `/stream/stop` on pause; below the video: pause, snapshot (`/snapshot`) and manual REC (`POST /recordings/start`)
 - **RecordingList.tsx**: Polls `/recordings` every 30s, multi-select with bulk delete
+- **HealthModal.tsx**: The Stats dialog — `/status` health every 5s plus `/resources/summary` and `/resources/daily-report` every 60s, and recent errors
+- **SubjectBadge.tsx**: Cat/person badge for a recording's detections
 - **SettingsModal.tsx**: Edits backend settings including pre-record seconds, recording duration, motion thresholds, notifications, and exposure
 - **DateRangePicker.tsx**: Wraps shadcn `Calendar mode="range"`; keeps the `from`/`to` string contract where `to` is the exclusive 00:00 bound of the day after the selected end. `RecordingList` lazy-loads it so react-day-picker and date-fns stay out of the initial bundle
 - Styling: Tailwind utilities only, shadcn dark with a cool slate-tinted palette (hue ~215, low chroma) in place of stock neutral (`<html class="dark">`, no theme toggle). The only custom tokens are `--status-live` / `--status-monitoring` / `--status-recording` in `src/index.css`
@@ -134,9 +136,16 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 | ------------------ | ------ | -------------------------------------- |
 | `/stream`          | GET    | MJPEG stream                           |
 | `/stream/stop`     | POST   | Notify viewer disconnected             |
+| `/snapshot`        | GET    | Single JPEG frame                      |
 | `/status`          | GET    | Mode, viewer/recording counts, health, inference backend |
+| `/resources/summary` | GET  | Resource usage summary for the Stats dialog |
+| `/resources/daily-report` | GET | Daily resource report           |
 | `/recordings`      | GET    | List recordings with metadata          |
+| `/recordings/start` | POST  | Start a manual recording (409 if one is running) |
 | `/recordings/{id}` | GET    | Stream MP4 file                        |
+| `/recordings/{id}/thumbnail` | GET | Small thumbnail (immutable cache) |
+| `/recordings/{id}/detections` | GET | Detections from post-recording analysis |
+| `/recordings/{id}/frames/{filename}` | GET | Annotated detection frame |
 | `/recordings`      | DELETE | Delete recordings by ID list           |
 | `/settings`        | GET    | Read backend settings                  |
 | `/settings`        | PATCH  | Update backend settings                |
@@ -189,18 +198,18 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 
 ## Key Configuration
 
-- Camera resolution: derived from sensor mode unless explicitly passed; 10fps default (`catcam/camera/`)
+- Camera resolution: derived from sensor mode unless explicitly passed, capped at 1920px wide (`MAX_OUTPUT_WIDTH`); 20fps default (`Camera(framerate=20)`). The MJPEG stream is software JPEG encoding and lands around 12fps on a Pi 4, and needs ~30 Mbit/s, so a weak 2.4 GHz Wi-Fi link shows up as a low stream frame rate before anything else
 - Camera video format: YUV420 main stream (`catcam/camera/`)
 - Recording duration: 30s default, configurable in settings
 - Pre-record duration: 5s default, configurable in settings
-- Audio device: auto-detected — `resolve_audio_device()` takes the first capture device from `arecord -l` (cached 30s), since USB card numbers depend on probe order. Pre-roll audio uses an `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
+- Audio device: auto-detected — `resolve_audio_device()` takes the first capture device from `arecord -l` (cached 30s, so a hot-plugged mic is picked up without a restart), since USB card numbers depend on probe order. It returns `plughw:N,M`, not `hw:`: both paths ask for 48kHz mono, and stereo-only mics (a Blue Yeti) refuse that on raw `hw:` instead of converting. Pre-roll audio uses an `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
 - Config file: `backend/config.json` holds everything an operator sets — `cameras` (empty means single-camera node) and `settings` (the flat keys the Settings modal edits). Git-ignored, written mode 600, owned by the app: the whole file is rewritten on Save, so comments do not survive. Managed by `catcam/config/store.py`, the only module that touches it. Writes go through a unique mode 600 temp file, fsync, then rename; unknown top-level keys survive a load/save round trip. A `config.json` that cannot be read or parsed is moved to `config.json.corrupt` (loudly logged) before the app rewrites it from defaults, so the camera registry stays recoverable. `store.load(migrate=False)` reads without triggering the migration — what `make export-config` uses
 - Access control: `IPAllowlistMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. Tailscale ranges plus loopback; extend with `CATCAM_ALLOWED_NETWORKS`. Not stored in `config.json` — there is nothing per-node to configure. See Access control
 - Camera registry: lives in `config.json`'s `cameras` block; node URLs must use tailnet addresses so hub-to-node health checks pass the allowlist
 - Legacy `settings.json` and `cameras.json` are folded into `config.json` on first start and renamed `*.migrated`. The migration runs only when `config.json` is absent, and a module-level lock serializes it against concurrent loads and saves so two startup threads cannot both run it. An `auth` block from a pre-allowlist `config.json` is carried through untouched by the unknown-key passthrough, but nothing reads it — delete it by hand if you want the stale password gone
 - Inference: `inference_enabled` (default on) gates the post-recording analyzer entirely — when off, no analyzer thread starts, the trigger frame stays as the thumbnail and `analyzed` stays false
 - Coral Edge TPU: `make install-coral` installs feranick's `libedgetpu1-std` build for the running Debian release (Google's apt repo stops at bullseye), adds the user to `plugdev`, and syncs the optional `coral` uv group. After that, every `make` sync keeps the group (`CORAL_GROUP` in the `Makefile`), because a plain `uv sync` would uninstall it. `ai-edge-litert` resolves against the numpy 1.26 pin by building `ml-dtypes` 0.4.1 from source once (~2 min on a Pi 4). The model `backend/models/yolo11n_full_integer_quant_edgetpu.tflite` has no prebuilt download, because `edgetpu_compiler` is x86-only. `scripts/export_edgetpu_model.sh` builds it in an amd64 container, and the `Export Edge TPU model` GitHub workflow runs that script and uploads the file as an artifact: `gh run download <run-id> -n yolo11n-edgetpu -D backend/models`. The script exports at 640 by default (`IMGSZ=320` for the smaller model). At 320 the whole network maps to the TPU (~100 ms/frame vs ~600 ms on CPU) but distant people shrink to a few pixels and get missed. At 640, the attention block's transpose exceeds an Edge TPU size limit, so only 134 of 478 ops run on the TPU and the rest run as int8 TFLite on the Pi's CPU
-- Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` to rebuild from existing recording directories
+- Recording DB: `backend/recordings.db`; use `uv run python scripts/index_recordings.py` (from `backend/`, like the two scripts below) to rebuild from existing recording directories
 - Recordings written before the faststart fix still have moov at the end; convert them in place with `uv run python scripts/faststart_recordings.py` (idempotent, `--dry-run` to preview)
 - Recordings written before the two-size thumbnails have no `thumbnail_sm.jpg` and fall back to serving the full frame; backfill them with `uv run python scripts/shrink_thumbnails.py` (idempotent, `--dry-run` to preview, `--force` to rewrite every copy)
 
@@ -209,4 +218,4 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 - **Backend**: Python 3.13, FastAPI, picamera2, OpenCV (headless), numpy, psutil, FFmpeg/arecord on Raspberry Pi
 - **Frontend**: React 19, TypeScript 6.0 (pinned: typescript-eslint and editor tsserver need the JS API that the native TypeScript 7 no longer ships), Vite, Tailwind CSS v4, shadcn/ui (Radix base, Vega preset; primitives in `frontend/src/components/ui/`, added with `pnpm dlx shadcn@latest add <name>`), lucide-react icons
 - **Tooling**: uv for backend Python env, pnpm for frontend packages, ESLint (typescript-eslint, react-hooks) + Prettier for the frontend
-- **Deploy**: systemd on Raspberry Pi, Tailscale for remote access
+- **Deploy**: systemd on Raspberry Pi, `make deploy` from the laptop (see Deploy), Tailscale for remote access. Pi hardware and network setup for a new node is in `README.md`
