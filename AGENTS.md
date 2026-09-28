@@ -104,7 +104,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 - **RecordingList.tsx**: Polls `/recordings` every 30s, multi-select with bulk delete
 - **SettingsModal.tsx**: Edits backend settings including pre-record seconds, recording duration, motion thresholds, notifications, and exposure
 - **DateRangePicker.tsx**: Wraps shadcn `Calendar mode="range"`; keeps the `from`/`to` string contract where `to` is the exclusive 00:00 bound of the day after the selected end. `RecordingList` lazy-loads it so react-day-picker and date-fns stay out of the initial bundle
-- Styling: Tailwind utilities only, stock shadcn neutral dark (`<html class="dark">`, no theme toggle). The only custom tokens are `--status-live` / `--status-monitoring` / `--status-recording` in `src/index.css`
+- Styling: Tailwind utilities only, shadcn dark with a cool slate-tinted palette (hue ~215, low chroma) in place of stock neutral (`<html class="dark">`, no theme toggle). The only custom tokens are `--status-live` / `--status-monitoring` / `--status-recording` in `src/index.css`
 
 ### API endpoints
 
