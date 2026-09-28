@@ -1,0 +1,65 @@
+#!/bin/bash
+# Deploy origin/main to camera Pis: build the frontend once here, ship the same
+# dist to every host, then run `make update` on each in turn.
+#
+# Usage: scripts/deploy.sh host [host...]   (normally via `make deploy`)
+set -uo pipefail
+
+DEPLOY_USER="${DEPLOY_USER:-michael}"
+REMOTE_DIR="dev/cam-pi"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT" || exit 1
+
+if (($# == 0)); then
+  echo "usage: scripts/deploy.sh host [host...]" >&2
+  exit 2
+fi
+
+# The Pis pull origin/main, so ship a build of exactly that commit.
+git fetch --quiet origin main || { echo "git fetch failed" >&2; exit 1; }
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "Working tree has uncommitted changes; commit and push first." >&2
+  exit 1
+fi
+if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+  echo "HEAD is not origin/main. Push, or check out main and pull, before deploying." >&2
+  exit 1
+fi
+
+echo "==> Building frontend at $(git rev-parse --short HEAD)"
+(cd frontend && pnpm install --frozen-lockfile && pnpm run build) || {
+  echo "Frontend build failed" >&2
+  exit 1
+}
+
+results=()
+failed=0
+for host in "$@"; do
+  echo
+  echo "==> $host"
+  target="$DEPLOY_USER@$host"
+  if ! rsync -a --delete frontend/dist/ "$target:$REMOTE_DIR/frontend/dist.new/"; then
+    results+=("$host|FAILED copying frontend")
+    failed=1
+    continue
+  fi
+  out="$(mktemp)"
+  ssh -o BatchMode=yes "$target" "cd $REMOTE_DIR && make update" 2>&1 |
+    while IFS= read -r l; do printf '[%s] %s\n' "$host" "$l"; done | tee "$out"
+  status=${PIPESTATUS[0]}
+  line="$(grep -o 'RESULT .*' "$out" | tail -1 | sed 's/^RESULT //')"
+  rm -f "$out"
+  if ((status != 0)); then
+    failed=1
+    results+=("$host|FAILED ${line:-(exit $status, see output above)}")
+  else
+    results+=("$host|$line")
+  fi
+done
+
+echo
+echo "==> Summary"
+for r in "${results[@]}"; do
+  printf '  %-10s %s\n' "${r%%|*}" "${r#*|}"
+done
+exit "$failed"
