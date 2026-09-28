@@ -44,7 +44,10 @@ for host in "$@"; do
     continue
   fi
   out="$(mktemp)"
-  ssh -o BatchMode=yes "$target" "cd $REMOTE_DIR && make update" 2>&1 |
+  # Same steps as `make update`, spelled out so a Pi whose checkout predates
+  # that target still updates: the pull brings in update.sh.
+  ssh -o BatchMode=yes "$target" \
+    "cd $REMOTE_DIR && old=\$(git rev-parse HEAD) && git pull --ff-only && ./scripts/update.sh \$old" 2>&1 |
     while IFS= read -r l; do printf '[%s] %s\n' "$host" "$l"; done | tee "$out"
   status=${PIPESTATUS[0]}
   line="$(grep -o 'RESULT .*' "$out" | tail -1 | sed 's/^RESULT //')"
