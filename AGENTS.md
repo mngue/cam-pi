@@ -122,7 +122,8 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 ### Frontend components
 
-- **App.tsx**: Root layout, header with a camera `Select` (shown only with more than one camera), a Stats button and settings. The Live/Recordings `Tabs` row also holds a local-time clock (its own `Clock` component, so the per-second tick re-renders only itself) and the mode chip, which polls `/status` every 5s and stays visible while browsing recordings. Views render conditionally rather than through `TabsContent` so an inactive `LiveFeed` unmounts and closes its MJPEG connection
+- **App.tsx**: Root layout and hash routing (`hooks/useHashRoute.ts`): `#/` is the camera dashboard, `#/camera/<id>` one camera's view, so Back returns to the dashboard. Nothing streams until a camera is opened. The camera view has a back button, Stats and settings in the header; its Live/Recordings `Tabs` row also holds a local-time clock (its own `Clock` component, so the per-second tick re-renders only itself) and the mode chip, which polls `/status` every 5s and stays visible while browsing recordings. `CameraView` is keyed by camera id, so switching cameras resets to Live. Views render conditionally rather than through `TabsContent` so an inactive `LiveFeed` unmounts and closes its MJPEG connection
+- **CameraDashboard.tsx**: Landing grid of camera cards, shown even with one camera. Each card shows the newest recording's small thumbnail (`/recordings?limit=1`, falling back to one `/snapshot` when there are none, never `/stream`), cat/person badges, the mode dot (`/status` every 10s, "offline" on error) and "Last motion …"; the whole card links to `#/camera/<id>`
 - **RecordingModal.tsx**: Recording playback `Dialog` with the detection strip and a nested frame-preview `Dialog` (Escape closes the preview first)
 - **LiveFeed.tsx**: MJPEG `<img>` tag pointing at `/stream` with nothing overlaid on the video (camera name, time and recording state live outside it), polls `/status` every 2s, 60s auto-timeout (`streamTimeout`), notifies `/stream/stop` on pause; below the video: pause, snapshot (`/snapshot`) and manual REC (`POST /recordings/start`)
 - **RecordingList.tsx**: Polls `/recordings` every 30s, multi-select with bulk delete
@@ -130,7 +131,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 - **SubjectBadge.tsx**: Cat/person badge for a recording's detections
 - **SettingsModal.tsx**: Edits backend settings including pre-record seconds, recording duration, motion thresholds, notifications, and exposure
 - **DateRangePicker.tsx**: Wraps shadcn `Calendar mode="range"`; keeps the `from`/`to` string contract where `to` is the exclusive 00:00 bound of the day after the selected end. `RecordingList` lazy-loads it so react-day-picker and date-fns stay out of the initial bundle
-- Styling: Tailwind utilities only, shadcn dark with a cool slate-tinted palette (hue ~215, low chroma) in place of stock neutral (`<html class="dark">`, no theme toggle). The only custom tokens are `--status-live` / `--status-monitoring` / `--status-recording` in `src/index.css`
+- Styling: Tailwind utilities only, shadcn dark with a softened slate palette lifted off near-black and faintly teal-tinted (hue ~200–220), with teal (`--primary`, hue ~188) as the one accent color: primary buttons, focus rings, the active camera tab, card hover, and a faint radial glow on `body` (`<html class="dark">`, no theme toggle). The only custom tokens are `--status-live` / `--status-monitoring` / `--status-recording` in `src/index.css`; `lib/status.ts` maps modes to their dot classes
 
 ### API endpoints
 
