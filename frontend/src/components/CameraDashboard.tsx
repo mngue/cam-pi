@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { ChevronRight, Play, Video } from "lucide-react";
+import { Cat, ChevronRight, Play, Video } from "lucide-react";
 import { recordingThumbnailUrl, snapshotUrl } from "../api/mediaUrls";
 import { cameraHref } from "../hooks/useHashRoute";
+import { useLastCatSighting } from "../hooks/useLastCatSighting";
 import { flattenRecordings, useRecordings } from "../hooks/useRecordings";
 import { useStatus } from "../hooks/useStatus";
 import { Camera } from "../types";
+import LastSeenBanner from "./LastSeenBanner";
 import { SubjectBadge } from "./SubjectBadge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -39,6 +41,8 @@ function CameraCard({ camera }: { camera: Camera }) {
   // dashboard costs the Pi nothing beyond one tiny list query per camera.
   const recordingsQuery = useRecordings(camera.url, { limit: 1 });
   const latest = flattenRecordings(recordingsQuery.data?.pages)[0];
+  const lastCatQuery = useLastCatSighting(camera.url);
+  const lastCat = lastCatQuery.data;
   const statusQuery = useStatus(camera.url, 10_000);
   const mode = statusQuery.data?.mode;
   const offline = statusQuery.isError;
@@ -103,6 +107,16 @@ function CameraCard({ camera }: { camera: Camera }) {
                     : "…"}
               </span>
             </span>
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Cat className="size-3 shrink-0" />
+              <span className="truncate">
+                {lastCat
+                  ? `Cat ${formatTimeAgo(lastCat.timestamp)}`
+                  : lastCatQuery.isSuccess
+                    ? "No cat yet"
+                    : "…"}
+              </span>
+            </span>
           </div>
           <ChevronRight className="size-5 shrink-0 text-muted-foreground transition-all group-hover/cam:translate-x-0.5 group-hover/cam:text-primary" />
         </div>
@@ -128,10 +142,13 @@ export default function CameraDashboard({
     );
   }
   return (
-    <div className={GRID}>
-      {cameras.map((camera) => (
-        <CameraCard key={camera.id} camera={camera} />
-      ))}
+    <div className="flex flex-col gap-4">
+      <LastSeenBanner cameras={cameras} />
+      <div className={GRID}>
+        {cameras.map((camera) => (
+          <CameraCard key={camera.id} camera={camera} />
+        ))}
+      </div>
     </div>
   );
 }

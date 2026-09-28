@@ -10,6 +10,8 @@ export const queryKeys = {
   recordingsRoot: (baseUrl: string) => ["recordings", baseUrl] as const,
   recordings: (baseUrl: string, filters: RecordingFilters = {}) =>
     ["recordings", baseUrl, filters] as const,
+  lastCatSighting: (baseUrl: string) =>
+    ["recordings", baseUrl, "last-cat"] as const,
   settings: (baseUrl: string) => ["settings", baseUrl] as const,
   detections: (baseUrl: string, recordingId: string) =>
     ["detections", baseUrl, recordingId] as const,
