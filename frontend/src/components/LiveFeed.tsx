@@ -4,21 +4,18 @@ import { snapshotUrl, streamUrl } from "../api/mediaUrls";
 import { useStartRecording, useStatus } from "../hooks/useStatus";
 import type { Status } from "../types";
 import { Camera, Pause, Play } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface LiveFeedProps {
   active?: boolean;
   baseUrl?: string;
-  cameraName?: string;
   streamTimeout?: number;
 }
 
 function LiveFeed({
   active = true,
   baseUrl = "",
-  cameraName = "Camera",
   streamTimeout,
 }: LiveFeedProps) {
   const STREAM_TIMEOUT_MS = (streamTimeout ?? 60) * 1000;
@@ -27,7 +24,6 @@ function LiveFeed({
   // When a start-recording request was accepted. Until a status newer than
   // that arrives, show the camera as recording rather than flicker back.
   const [recordingRequestedAt, setRecordingRequestedAt] = useState(0);
-  const [now, setNow] = useState(() => new Date());
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const statusQuery = useStatus(baseUrl, 2000, true);
@@ -78,14 +74,7 @@ function LiveFeed({
     setStreaming(false);
   }
 
-  useEffect(() => {
-    if (!streaming || !active) return;
-    const interval = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(interval);
-  }, [streaming, active]);
-
   const handleResume = () => {
-    setNow(new Date());
     setStreamKey(Date.now());
     setStreaming(true);
   };
@@ -132,25 +121,12 @@ function LiveFeed({
             {error}
           </div>
         ) : isLive ? (
-          <div className="relative">
-            <img
-              ref={imgRef}
-              src={streamUrl(baseUrl, streamKey)}
-              alt="Live camera feed"
-              className="block w-full"
-            />
-            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 bg-linear-to-b from-black/60 to-transparent p-3 text-xs text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.9)]">
-              <div className="flex flex-col gap-0.5">
-                <strong className="text-sm font-semibold">{cameraName}</strong>
-                <span>{now.toLocaleString()}</span>
-              </div>
-              {isRecording && (
-                <Badge className="animate-pulse bg-status-recording text-white">
-                  REC
-                </Badge>
-              )}
-            </div>
-          </div>
+          <img
+            ref={imgRef}
+            src={streamUrl(baseUrl, streamKey)}
+            alt="Live camera feed"
+            className="block w-full"
+          />
         ) : (
           <div className="flex aspect-video items-center justify-center">
             <Button onClick={handleResume}>
