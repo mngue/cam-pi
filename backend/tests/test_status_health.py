@@ -507,3 +507,21 @@ def test_app_denies_clients_outside_the_allowlist(monkeypatch):
     client = client_at(main.app, ("192.168.1.50", 4444))
 
     assert client.get("/status").status_code == 403
+
+
+def test_capture_device_uses_plughw_so_stereo_only_mics_record_mono(monkeypatch):
+    # A Blue Yeti only exposes stereo on hw:, so opening it as hw: with -c 1
+    # fails. plughw: lets ALSA convert to the mono the recorder asks for.
+    camera = import_camera_with_fakes(monkeypatch)
+    arecord_l = (
+        "**** List of CAPTURE Hardware Devices ****\n"
+        "card 3: Microphone [Yeti Stereo Microphone], device 0: USB Audio [USB Audio]\n"
+        "  Subdevices: 1/1\n"
+    )
+    monkeypatch.setattr(
+        camera.subprocess,
+        "run",
+        lambda *args, **kwargs: types.SimpleNamespace(stdout=arecord_l),
+    )
+
+    assert camera._detect_capture_device() == "plughw:3,0"
