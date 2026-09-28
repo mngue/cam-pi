@@ -98,7 +98,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 ### Frontend components
 
-- **App.tsx**: Root layout, header, camera and Live/Recordings `Tabs`. Views render conditionally rather than through `TabsContent` so an inactive `LiveFeed` unmounts and closes its MJPEG connection
+- **App.tsx**: Root layout, header with a camera `Select` (shown only with more than one camera), Live/Recordings `Tabs`. Views render conditionally rather than through `TabsContent` so an inactive `LiveFeed` unmounts and closes its MJPEG connection
 - **RecordingModal.tsx**: Recording playback `Dialog` with the detection strip and a nested frame-preview `Dialog` (Escape closes the preview first)
 - **LiveFeed.tsx**: MJPEG `<img>` tag pointing at `/stream`, polls `/status` every 5s, 60s auto-timeout, notifies `/stream/stop` on pause
 - **RecordingList.tsx**: Polls `/recordings` every 30s, multi-select with bulk delete
