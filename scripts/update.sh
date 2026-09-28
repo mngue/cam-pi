@@ -13,6 +13,9 @@ set -euo pipefail
 OLD_REV="${1:?usage: scripts/update.sh <rev-before-pull>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# deploy.sh runs this over non-interactive SSH, which skips .bashrc, so the
+# uv installer's location is not on PATH.
+export PATH="$HOME/.local/bin:$PATH"
 
 STATUS_URL="http://127.0.0.1:8000/status"
 IDLE_TIMEOUT=300
