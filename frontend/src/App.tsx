@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
@@ -33,6 +33,16 @@ const STATUS_DOT: Record<string, string> = {
   monitoring: "bg-status-monitoring",
   recording: "bg-status-recording animate-pulse",
 };
+
+// Its own component so the per-second tick re-renders only the clock.
+function Clock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return <span className="tabular-nums">{now.toLocaleString()}</span>;
+}
 
 function App() {
   const [activeCameraId, setActiveCameraId] = useState<string | null>(null);
@@ -152,14 +162,20 @@ function App() {
                   <TabsTrigger value="recordings">Recordings</TabsTrigger>
                 </TabsList>
               </Tabs>
-              <span className="flex items-center gap-2 text-xs text-muted-foreground capitalize">
-                {panelMode && (
-                  <span
-                    className={cn("size-2 rounded-full", STATUS_DOT[panelMode])}
-                  />
-                )}
-                {panelMode ?? "connecting\u2026"}
-              </span>
+              <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                <Clock />
+                <span className="flex items-center gap-2 capitalize">
+                  {panelMode && (
+                    <span
+                      className={cn(
+                        "size-2 rounded-full",
+                        STATUS_DOT[panelMode],
+                      )}
+                    />
+                  )}
+                  {panelMode ?? "connecting\u2026"}
+                </span>
+              </div>
             </div>
             {/* Rendered conditionally, not via TabsContent: an inactive
                 LiveFeed must unmount so its MJPEG connection closes. */}
@@ -168,7 +184,6 @@ function App() {
                 key={activeCamera.id}
                 active={!selectedRecording}
                 baseUrl={baseUrl}
-                cameraName={activeCamera.name}
                 streamTimeout={streamTimeout}
               />
             ) : (
