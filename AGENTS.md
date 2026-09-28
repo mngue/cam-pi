@@ -51,10 +51,12 @@ there over SSH, one Pi at a time, then prints a result line per host. The Pis ne
 does only what the change needs: `make install-apt` if `APT_PACKAGES` changed, `uv sync`, the unit
 rewrite if `install-service.sh` changed, and the `dist.new` swap (discarded when identical). It waits
 for any recording in progress to finish before `systemctl restart` (restarting kills FFmpeg mid-clip),
-gives up without restarting after 5 minutes, and checks `/status` answers afterwards.
+gives up without restarting after 5 minutes, and checks `/status` answers afterwards. When every pulled
+path is one the service never reads (`restart_free` in `update.sh`: docs, tests, frontend source,
+deploy tooling), it skips the restart; add a path there only if the running service cannot read it.
 
 Every Pi keeps the repo at `~/dev/cam-pi`; deploy relies on that fixed path.
-`scripts/setup-pi.sh` is idempotent and never touches data. The repo is private, so a new Pi needs its
+`scripts/setup-pi.sh` is idempotent, never touches data, and downloads the YOLO model (`make download-models`). The repo is private, so a new Pi needs its
 own GitHub deploy key; setup generates one and prints it when the clone fails.
 
 ### systemd service

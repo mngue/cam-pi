@@ -70,6 +70,30 @@ if [[ "$OLD_REV" == "$NEW_REV" && ! -d frontend/dist.new ]] &&
   exit 0
 fi
 
+# Paths the running service never reads. Frontend source is here because its
+# build arrives separately as dist.new. Anything not listed restarts, so a new
+# runtime file errs towards a needless restart, never a stale service.
+restart_free() {
+  case "$1" in
+    *.md | docs/* | .github/* | .gitignore | backend/tests/* | backend/scripts/* | frontend/*) return 0 ;;
+    scripts/deploy.sh | scripts/setup-pi.sh | scripts/update.sh | scripts/export_edgetpu_model.sh) return 0 ;;
+    scripts/download_models.sh) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if [[ "$OLD_REV" != "$NEW_REV" && ! -d frontend/dist.new ]] &&
+  systemctl is-active --quiet catcam; then
+  needs_restart=0
+  while IFS= read -r path; do
+    restart_free "$path" || { needs_restart=1; break; }
+  done < <(git diff --name-only "$OLD_REV" "$NEW_REV")
+  if ((needs_restart == 0)); then
+    result "no-restart-needed"
+    exit 0
+  fi
+fi
+
 mode() {
   curl -s -m 5 "$STATUS_URL" |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["mode"])' 2>/dev/null || true

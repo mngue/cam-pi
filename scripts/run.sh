@@ -16,13 +16,12 @@ if [[ -z "$UV_BIN" ]]; then
   fi
 fi
 
-# Preflight: check that MobileNet-SSD model files are present
-PROTOTXT="$ROOT/backend/models/MobileNetSSD_deploy.prototxt"
-CAFFEMODEL="$ROOT/backend/models/MobileNetSSD_deploy.caffemodel"
-if [[ ! -f "$PROTOTXT" || ! -f "$CAFFEMODEL" ]]; then
-  echo "⚠️  Subject detection model files not found."
-  echo "   Run:  bash scripts/download_models.sh"
-  echo "   Detection features will be disabled until models are installed."
+# Preflight: the CPU detector needs the YOLO model (the Coral model is optional
+# and has no download; see AGENTS.md).
+if [[ ! -f "$ROOT/backend/models/yolo11n.onnx" ]]; then
+  echo "⚠️  Subject detection model backend/models/yolo11n.onnx not found."
+  echo "   Run:  make download-models"
+  echo "   Post-recording detection is unavailable until it is installed."
   echo ""
 fi
 
