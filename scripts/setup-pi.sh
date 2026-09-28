@@ -59,6 +59,9 @@ else
   make install-backend-pi
 fi
 
+echo "==> Detection model"
+make download-models
+
 echo "==> Installing service"
 ./scripts/install-service.sh
 REMOTE
