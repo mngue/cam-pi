@@ -9,6 +9,13 @@ import { useStatus } from "./hooks/useStatus";
 import { Camera, Recording } from "./types";
 import { Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
@@ -78,13 +85,40 @@ function App() {
   return (
     <div className="mx-auto min-h-screen max-w-[1200px] px-3 pb-8 sm:px-5">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b py-3">
-        <div className="flex min-w-0 items-baseline gap-2">
+        <div className="flex min-w-0 items-center gap-3">
           <h1 className="text-lg font-semibold">Cat Cam</h1>
-          <span className="truncate text-sm text-muted-foreground">
-            {activeCamera?.name ?? "Camera node"}
-          </span>
+          {cameras.length > 1 ? (
+            <Select
+              value={activeCamera?.id ?? ""}
+              onValueChange={(id) => {
+                const cam = cameras.find((c) => c.id === id);
+                if (!cam) return;
+                setActiveCameraId(cam.id);
+                setSelectedRecording(null);
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="min-w-0"
+                aria-label="Select camera"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {cameras.map((cam) => (
+                  <SelectItem key={cam.id} value={cam.id}>
+                    {cam.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="truncate text-sm text-muted-foreground">
+              {activeCamera?.name ?? "Camera node"}
+            </span>
+          )}
         </div>
-        <div className="ml-auto flex items-center gap-2 sm:order-last">
+        <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -101,26 +135,6 @@ function App() {
             <Settings />
           </Button>
         </div>
-        {cameras.length > 1 && (
-          <Tabs
-            className="w-full sm:w-auto"
-            value={activeCamera?.id ?? ""}
-            onValueChange={(id) => {
-              const cam = cameras.find((c) => c.id === id);
-              if (!cam) return;
-              setActiveCameraId(cam.id);
-              setSelectedRecording(null);
-            }}
-          >
-            <TabsList>
-              {cameras.map((cam) => (
-                <TabsTrigger key={cam.id} value={cam.id}>
-                  {cam.name}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        )}
       </header>
       <main className="pt-4">
         {activeCamera && (
