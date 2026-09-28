@@ -44,7 +44,7 @@ make setup-pi HOST=newpi      # Bootstrap a new camera Pi, then deploy to it
 ```
 
 The laptop is the build machine. `scripts/deploy.sh` refuses unless `HEAD` is a clean `origin/main`,
-builds `frontend/dist` locally, rsyncs it to each Pi as `frontend/dist.new`, and runs `make update`
+builds `frontend/dist` locally, rsyncs it to each Pi as `frontend/dist.new`, and runs the `make update` steps
 there over SSH, one Pi at a time, then prints a result line per host. The Pis need no Node or pnpm.
 
 `make update` (on a Pi) runs `git pull --ff-only`, then the freshly pulled `scripts/update.sh`, which
