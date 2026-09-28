@@ -3,23 +3,8 @@ set -e
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-PNPM_BIN="${PNPM_BIN:-}"
-if [[ -z "$PNPM_BIN" ]]; then
-  if command -v pnpm >/dev/null 2>&1; then
-    PNPM_BIN="$(command -v pnpm)"
-  else
-    echo "pnpm not found. Install pnpm or set PNPM_BIN=/path/to/pnpm." >&2
-    exit 1
-  fi
-fi
-
-cd "$PROJECT_DIR/frontend"
-if [[ -z "$SKIP_BUILD" ]]; then
-  echo "Building frontend..."
-  "$PNPM_BIN" run build
-else
-  echo "Skipping frontend build"
-fi
+# No frontend build here: scripts/deploy.sh builds once on the laptop and
+# ships frontend/dist, so the Pis need no Node or pnpm.
 cd "$PROJECT_DIR"
 
 SERVICE_NAME="catcam"
@@ -49,6 +34,9 @@ EOF
 echo "Enabling and starting ${SERVICE_NAME}..."
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE_NAME"
+# A power cut before the unit is flushed leaves an empty file, which systemd
+# treats as masked and silently skips at boot.
+sync
 sudo systemctl start "$SERVICE_NAME"
 
 echo "Done! Service is running. Check status with:"

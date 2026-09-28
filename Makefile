@@ -11,8 +11,12 @@ APT_PACKAGES := python3-picamera2 python3-libcamera ffmpeg alsa-utils
 LIBEDGETPU_TAG := 16.0TF2.19.1-1
 LIBEDGETPU_DEB := libedgetpu1-std_16.0tf2.19.1-1.$(shell . /etc/os-release 2>/dev/null && echo $$VERSION_CODENAME)_arm64.deb
 CORAL_GROUP := $(if $(shell /sbin/ldconfig -p 2>/dev/null | grep libedgetpu.so.1),--group coral)
+# Camera Pis for `make deploy`; override with HOSTS="officepi venus".
+DEPLOY_HOSTS ?= pi4cam officepi venus
+HOSTS ?= $(DEPLOY_HOSTS)
+export DEPLOY_USER ?= michael
 
-.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv
+.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -32,6 +36,9 @@ help:
 	@echo "  make test                Run backend tests"
 	@echo "  make lint                Lint and format-check the frontend"
 	@echo "  make format              Format the frontend with Prettier"
+	@echo "  make deploy              Build the frontend and update every Pi (HOSTS=\"a b\" for some)"
+	@echo "  make setup-pi HOST=name  Bootstrap a new camera Pi, then deploy to it"
+	@echo "  make update              On a Pi: pull and apply the update (used by deploy)"
 	@echo "  make svc-start           Install deps and start full app systemd service"
 	@echo "  make svc-stop            Stop and remove systemd service"
 	@echo "  make svc-restart         Stop and reinstall systemd service"
@@ -103,10 +110,21 @@ dev-frontend:
 	cd frontend && $(PNPM) run dev
 
 svc-start: export UV_VENV_CLEAR=1
-svc-start: install-backend-pi install-frontend
+svc-start: install-backend-pi
 	./scripts/install-service.sh
 
 svc-restart: svc-stop svc-start
+
+deploy:
+	./scripts/deploy.sh $(HOSTS)
+
+setup-pi:
+	@test -n "$(HOST)" || { echo "usage: make setup-pi HOST=name"; exit 2; }
+	./scripts/setup-pi.sh $(HOST)
+
+# Pull first, then run the new update.sh, never the copy git is replacing.
+update:
+	old=$$(git rev-parse HEAD) && git pull --ff-only && ./scripts/update.sh $$old
 
 svc-stop:
 	@SERVICE=catcam; \

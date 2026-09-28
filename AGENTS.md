@@ -35,10 +35,32 @@ cd backend && uv run pytest -v
 cd backend && uv run uvicorn catcam.app:app --host 0.0.0.0 --port 8000
 ```
 
+### Deploy (from the laptop)
+
+```bash
+make deploy                   # Build the frontend once, update every Pi in DEPLOY_HOSTS
+make deploy HOSTS=officepi    # Update just one (or a quoted list)
+make setup-pi HOST=newpi      # Bootstrap a new camera Pi, then deploy to it
+```
+
+The laptop is the build machine. `scripts/deploy.sh` refuses unless `HEAD` is a clean `origin/main`,
+builds `frontend/dist` locally, rsyncs it to each Pi as `frontend/dist.new`, and runs `make update`
+there over SSH, one Pi at a time, then prints a result line per host. The Pis need no Node or pnpm.
+
+`make update` (on a Pi) runs `git pull --ff-only`, then the freshly pulled `scripts/update.sh`, which
+does only what the change needs: `make install-apt` if `APT_PACKAGES` changed, `uv sync`, the unit
+rewrite if `install-service.sh` changed, and the `dist.new` swap (discarded when identical). It waits
+for any recording in progress to finish before `systemctl restart` (restarting kills FFmpeg mid-clip),
+gives up without restarting after 5 minutes, and checks `/status` answers afterwards.
+
+Every Pi keeps the repo at `~/dev/cam-pi`; deploy relies on that fixed path.
+`scripts/setup-pi.sh` is idempotent and never touches data. The repo is private, so a new Pi needs its
+own GitHub deploy key; setup generates one and prints it when the clone fails.
+
 ### systemd service
 
 ```bash
-make svc-start            # Install deps and start service
+make svc-start            # First-time install on a Pi: deps and service (setup-pi runs the same steps)
 make svc-stop             # Stop and remove service
 make logs                 # Tail service logs
 ```
