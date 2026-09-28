@@ -124,9 +124,11 @@ class AudioRingBuffer:
 
 
 def _detect_capture_device() -> str | None:
-    """Return the first ALSA capture device from `arecord -l`, e.g. 'hw:1,0'.
+    """Return the first ALSA capture device from `arecord -l`, e.g. 'plughw:1,0'.
 
     USB audio card numbers depend on probe order, so hardcoding is fragile.
+    plughw rather than hw: some mics (a Blue Yeti) only expose stereo, and hw
+    refuses the mono both recording paths ask for instead of converting.
     """
     try:
         result = subprocess.run(
@@ -147,7 +149,7 @@ def _detect_capture_device() -> str | None:
             dev = int(after_device.split(":", 1)[0])
         except (IndexError, ValueError):
             continue
-        return f"hw:{card},{dev}"
+        return f"plughw:{card},{dev}"
     return None
 
 

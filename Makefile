@@ -4,7 +4,7 @@ PYTHON ?= /usr/bin/python3
 BACKEND_DIR := backend
 VENV := $(BACKEND_DIR)/.venv
 UV_CACHE_DIR ?= $(BACKEND_DIR)/.uv-cache
-APT_PACKAGES := python3-picamera2 python3-libcamera
+APT_PACKAGES := python3-picamera2 python3-libcamera ffmpeg alsa-utils
 # Coral Edge TPU runtime (feranick's maintained libedgetpu builds; Google's apt
 # repo stops at bullseye). Once libedgetpu is installed, every backend sync
 # keeps the coral group, since uv sync removes packages it was not asked for.
