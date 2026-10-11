@@ -193,6 +193,7 @@ class CameraStateMachine:
             current_frame,
             settings.motion_threshold,
             settings.motion_min_area,
+            settings.motion_ignore_zones,
         )
         return current_frame, detected, current_frame if detected else None
 
