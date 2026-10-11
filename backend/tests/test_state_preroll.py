@@ -9,7 +9,7 @@ import pytest
 
 
 class FakeMotionDetector:
-    def detect(self, frame_a, frame_b, threshold, min_area):
+    def detect(self, frame_a, frame_b, threshold, min_area, ignore_zones=None):
         return False
 
 
@@ -70,6 +70,7 @@ class FakeSettings:
     motion_detection_enabled = True
     motion_threshold = 25.0
     motion_min_area = 0.5
+    motion_ignore_zones: list = []
     recording_duration = 30
     pre_record_seconds = 5
     notifications_enabled = False
@@ -135,7 +136,7 @@ def test_check_motion_uses_running_pipeline_and_returns_trigger_thumbnail(tmp_pa
         recordings_dir=str(tmp_path),
         db_path=tmp_path / "recordings.db",
     )
-    sm._motion_detector.detect = lambda frame_a, frame_b, threshold, min_area: True
+    sm._motion_detector.detect = lambda frame_a, frame_b, threshold, min_area, ignore_zones=None: True
 
     previous, detected, thumbnail = sm._check_motion(camera, settings, previous_frame=None)
     previous, detected, thumbnail = sm._check_motion(camera, settings, previous_frame=previous)
@@ -379,7 +380,7 @@ def test_monitor_loop_records_on_motion_and_resets_detection_baseline(
 
     detect_calls = []
 
-    def detect(frame_a, frame_b, threshold, min_area):
+    def detect(frame_a, frame_b, threshold, min_area, ignore_zones=None):
         detect_calls.append((frame_a, frame_b, threshold, min_area))
         return True
 
