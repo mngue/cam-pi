@@ -136,3 +136,37 @@ def test_range_spanning_many_chunks_is_byte_exact(tmp_path, monkeypatch):
 
     assert response.status_code == 206
     assert response.content == payload
+
+
+def test_list_sends_offset_timestamps_and_converts_aware_bounds(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    calls = []
+
+    class ListingStateMachine(FakeStateMachine):
+        def get_recordings(self, **kwargs):
+            calls.append(kwargs)
+            return [{"id": "a", "timestamp": "2026-07-01 12:00:00"}]
+
+    fake_state = types.ModuleType("catcam.state")
+    fake_state.get_state_machine = lambda: ListingStateMachine(tmp_path)
+    monkeypatch.setitem(sys.modules, "catcam.state", fake_state)
+    monkeypatch.delitem(sys.modules, "catcam.api.routes.recordings", raising=False)
+    recordings = importlib.import_module("catcam.api.routes.recordings")
+    app = FastAPI()
+    app.include_router(recordings.router)
+
+    try:
+        response = TestClient(app).get(
+            "/recordings",
+            params={"after": "2026-07-01T04:00:00.000Z", "before": "2026-07-01 13:00:00"},
+        )
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+    assert response.json()["recordings"][0]["timestamp"] == "2026-07-01T12:00:00-04:00"
+    assert calls[0]["after"] == "2026-07-01 00:00:00"
+    assert calls[0]["before"] == "2026-07-01 13:00:00"

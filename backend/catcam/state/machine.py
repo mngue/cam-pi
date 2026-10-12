@@ -20,6 +20,7 @@ from catcam.recordings import repository as db
 from catcam.recordings import storage
 from catcam.recordings.analyzer import RecordingAnalyzer
 from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME, write_small_thumbnail
+from catcam.recordings.timestamps import to_api
 from catcam.state.notifications import send_ntfy_message
 from catcam.state.types import CameraState
 
@@ -424,7 +425,7 @@ class CameraStateMachine:
         from catcam.camera import is_audio_available
 
         latest = self.get_recordings(limit=1)
-        last_recording_time = latest[0]["timestamp"] if latest else None
+        last_recording_time = to_api(latest[0]["timestamp"]) if latest else None
         return health.build_health_snapshot(
             recordings_dir=self.recordings_dir,
             started_at=self._started_at,

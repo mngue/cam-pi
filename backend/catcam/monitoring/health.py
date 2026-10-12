@@ -202,7 +202,7 @@ class RecentErrorLogHandler(logging.Handler):
         with self._lock:
             self._records.append(
                 {
-                    "timestamp": datetime.fromtimestamp(record.created).isoformat(timespec="seconds"),
+                    "timestamp": datetime.fromtimestamp(record.created).astimezone().isoformat(timespec="seconds"),
                     "level": record.levelname,
                     "logger": record.name,
                     "message": record.getMessage(),

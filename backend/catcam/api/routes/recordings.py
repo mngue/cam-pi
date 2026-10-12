@@ -9,6 +9,7 @@ from catcam.api.range_response import range_file_response
 from catcam.recordings import repository as db
 from catcam.recordings.storage import safe_recording_dir
 from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME
+from catcam.recordings.timestamps import to_api, to_stored
 from catcam.state import get_state_machine
 
 router = APIRouter()
@@ -29,9 +30,11 @@ def list_recordings(
     subject: str | None = None,
 ):
     sm = get_state_machine()
-    results = sm.get_recordings(limit=limit, before=before, after=after, subject=subject)
+    results = sm.get_recordings(
+        limit=limit, before=to_stored(before), after=to_stored(after), subject=subject
+    )
     has_more = len(results) > limit
-    recordings = results[:limit]
+    recordings = [{**rec, "timestamp": to_api(rec["timestamp"])} for rec in results[:limit]]
     return {"recordings": recordings, "has_more": has_more}
 
 

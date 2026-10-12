@@ -9,10 +9,10 @@ import { Camera } from "../types";
 import RecordingModal from "./RecordingModal";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatTimeAgo } from "@/lib/format";
+import { formatTimeAgo, parseTimestamp } from "@/lib/format";
 
 function clockTime(timestamp: string): string {
-  return new Date(timestamp.replace(" ", "T")).toLocaleTimeString([], {
+  return parseTimestamp(timestamp).toLocaleTimeString([], {
     hour: "numeric",
     minute: "2-digit",
   });

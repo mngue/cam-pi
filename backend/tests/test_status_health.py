@@ -279,7 +279,8 @@ def test_state_machine_get_health_builds_snapshot_inputs(monkeypatch, tmp_path):
             "started_at": 100.0,
             "now": 250.0,
             "audio_available": True,
-            "last_recording_time": "2026-06-10 08:14:00",
+            # Sent with the Pi's offset so the browser can show it in its own zone.
+            "last_recording_time": state.to_api("2026-06-10 08:14:00"),
             "recent_errors": [{"message": "low disk"}],
         }
     finally:

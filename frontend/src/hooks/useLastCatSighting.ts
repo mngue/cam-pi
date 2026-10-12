@@ -2,6 +2,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { getRecordings } from "../api/cameraApi";
 import { queryKeys } from "../api/queryKeys";
 import type { Camera, Recording } from "../types";
+import { parseTimestamp } from "@/lib/format";
 
 // A plain query rather than useRecordings: the dashboard banner needs one per
 // camera via useQueries, which does not take infinite queries. Cards and the
@@ -36,10 +37,12 @@ export function useLatestCatSighting(cameras: Camera[]) {
       let latest: CatSighting | null = null;
       results.forEach((result, i) => {
         const recording = result.data;
-        // Timestamps are "YYYY-MM-DD HH:MM:SS", so they order as strings.
+        // Compare instants, not strings: cameras may sit in different zones.
         if (
           recording &&
-          (!latest || recording.timestamp > latest.recording.timestamp)
+          (!latest ||
+            parseTimestamp(recording.timestamp) >
+              parseTimestamp(latest.recording.timestamp))
         ) {
           latest = { camera: cameras[i], recording };
         }

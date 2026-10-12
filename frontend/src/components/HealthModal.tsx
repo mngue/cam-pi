@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { formatDateTime } from "@/lib/format";
 
 interface Props {
   baseUrl: string;
@@ -61,6 +62,7 @@ function formatUptime(seconds: number | undefined): string {
 
 function formatTimestamp(value: string | number | null | undefined): string {
   if (value == null || value === "") return "Unknown";
+  if (typeof value === "string") return formatDateTime(value);
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
 }

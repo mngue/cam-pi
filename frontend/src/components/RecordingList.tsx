@@ -22,7 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { formatTimeAgo } from "@/lib/format";
+import { formatTimeAgo, parseTimestamp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // The calendar pulls in react-day-picker and date-fns (~70 KB minified) and
@@ -42,7 +42,7 @@ function formatSize(bytes: number): string {
 }
 
 function formatTimestamp(timestamp: string): string {
-  const date = new Date(timestamp.replace(" ", "T"));
+  const date = parseTimestamp(timestamp);
   return date.toLocaleString(undefined, {
     month: "short",
     day: "numeric",
@@ -90,8 +90,10 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const apiFilters = useMemo(
     () => ({
       limit: 20,
-      after: filterFrom ? filterFrom.replace("T", " ") : undefined,
-      before: filterTo ? filterTo.replace("T", " ") : undefined,
+      // The bounds are browser-local wall time; send them as instants so the
+      // backend can convert to the Pi's zone.
+      after: filterFrom ? new Date(filterFrom).toISOString() : undefined,
+      before: filterTo ? new Date(filterTo).toISOString() : undefined,
       subject: subjectFilter === "all" ? undefined : subjectFilter,
     }),
     [filterFrom, filterTo, subjectFilter],

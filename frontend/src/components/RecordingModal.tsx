@@ -5,6 +5,7 @@ import { useRecordingDetections } from "../hooks/useRecordingDetections";
 import type { DetectionFrame, Recording } from "../types";
 import { SubjectBadge } from "./SubjectBadge";
 import { Button } from "@/components/ui/button";
+import { formatDateTime } from "@/lib/format";
 import {
   Dialog,
   DialogContent,
@@ -42,7 +43,9 @@ function RecordingModal({ recording, baseUrl, onClose }: Props) {
         aria-describedby={undefined}
       >
         <DialogHeader className="flex-row items-center gap-2 pr-8">
-          <DialogTitle className="truncate">{recording.timestamp}</DialogTitle>
+          <DialogTitle className="truncate">
+            {formatDateTime(recording.timestamp)}
+          </DialogTitle>
           <Button variant="ghost" size="icon-sm" asChild>
             <a
               href={videoUrl}
