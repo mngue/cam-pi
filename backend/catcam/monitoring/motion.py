@@ -48,11 +48,17 @@ class MotionDetector:
             self._mask_key = key
         return self._mask
 
-    def _prepare(self, frame: bytes) -> np.ndarray:
-        """Decode JPEG frame to a downscaled, blurred grayscale image."""
+    def _prepare(self, frame: bytes, mask: np.ndarray | None = None) -> np.ndarray:
+        """Decode JPEG frame to a downscaled, blurred grayscale image.
+
+        Ignored pixels are blacked out before the blur, not after: the 21px
+        kernel would otherwise smear motion inside a zone across its edge.
+        """
         nparr = np.frombuffer(frame, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
         small = cv2.resize(img, FRAME_SIZE)
+        if mask is not None:
+            small = cv2.bitwise_and(small, mask)
         return cv2.GaussianBlur(small, (21, 21), 0)
 
     def detect(
@@ -81,14 +87,14 @@ class MotionDetector:
         thresh_val = threshold if threshold is not None else self.threshold
         area_val = min_area_percent if min_area_percent is not None else self.min_area_percent
 
-        gray_a = self._prepare(frame_a)
-        gray_b = self._prepare(frame_b)
+        mask = self._ignore_mask(ignore_zones)
+        gray_a = self._prepare(frame_a, mask)
+        gray_b = self._prepare(frame_b, mask)
 
         delta = cv2.absdiff(gray_a, gray_b)
         thresh = cv2.threshold(
             delta, thresh_val, 255, cv2.THRESH_BINARY
         )[1]
-        mask = self._ignore_mask(ignore_zones)
         if mask is not None:
             thresh = cv2.bitwise_and(thresh, mask)
 
