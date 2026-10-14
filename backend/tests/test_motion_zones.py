@@ -37,6 +37,18 @@ def test_motion_outside_ignore_zone_is_still_detected():
     assert MotionDetector().detect(before, after, ignore_zones=left_half) is True
 
 
+def test_motion_inside_zone_does_not_bleed_past_its_edge():
+    """The blur must not smear an in-zone change into the watched area."""
+    from catcam.monitoring.motion import MotionDetector
+
+    before = np.zeros((480, 640), np.uint8)
+    after = before.copy()
+    after[:, 240:316] = 255  # full-height bar ending 4px inside the zone edge
+    left_half = [{"x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0}]
+
+    assert MotionDetector().detect(_jpeg(before), _jpeg(after), ignore_zones=left_half) is False
+
+
 def test_ignore_mask_is_rebuilt_when_zones_change():
     from catcam.monitoring.motion import MotionDetector
 

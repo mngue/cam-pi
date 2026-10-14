@@ -496,3 +496,20 @@ def test_record_survives_a_thumbnail_that_will_not_downscale(
     assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-jpeg-bytes"
     assert (rec_dir / "video.mp4").exists()
     assert len(inserted) == 1
+
+
+def test_check_motion_passes_ignore_zones_to_detector(tmp_path, state_module):
+    settings = FakeSettings()
+    settings.motion_ignore_zones = [{"x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0}]
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    seen = []
+    sm._motion_detector.detect = lambda frame_a, frame_b, threshold, min_area, ignore_zones=None: (
+        seen.append(ignore_zones) or False
+    )
+
+    sm._check_motion(FakeCamera(), settings, previous_frame=b"a")
+
+    assert seen == [settings.motion_ignore_zones]
