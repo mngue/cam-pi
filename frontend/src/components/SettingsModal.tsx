@@ -2,6 +2,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
 import { useStatus } from "../hooks/useStatus";
+import MotionZonesEditor from "./MotionZonesEditor";
 import type { BackendSettings, Status } from "../types";
 import { Button } from "@/components/ui/button";
 import {
@@ -221,6 +222,11 @@ function SettingsModal({
                   max={10}
                   step={0.1}
                   onChange={(v) => update("motion_min_area", v)}
+                />
+                <MotionZonesEditor
+                  baseUrl={baseUrl}
+                  zones={settings.motion_ignore_zones ?? []}
+                  onChange={(zones) => update("motion_ignore_zones", zones)}
                 />
               </Section>
               <Separator />

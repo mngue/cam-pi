@@ -1,7 +1,7 @@
 import logging
 import os
 import re
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 
 from catcam.config import store
 
@@ -18,12 +18,38 @@ VALIDATION_RANGES = {
     "exposure_value": (-8.0, 8.0),
 }
 
+#: Cap on ignore zones; each is a cheap rectangle fill, this only bounds junk input.
+MAX_IGNORE_ZONES = 20
+
+
+def _validate_ignore_zones(value) -> str | None:
+    """Return an error message, or None if ``value`` is a valid zone list."""
+    if not isinstance(value, list):
+        return "Must be a list of zones"
+    if len(value) > MAX_IGNORE_ZONES:
+        return f"At most {MAX_IGNORE_ZONES} zones"
+    for zone in value:
+        if not isinstance(zone, dict) or set(zone) != {"x", "y", "w", "h"}:
+            return "Each zone needs exactly x, y, w and h"
+        coords = zone.values()
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in coords):
+            return "Zone coordinates must be numbers"
+        if not all(0.0 <= v <= 1.0 for v in coords):
+            return "Zone coordinates must be between 0 and 1"
+        if zone["w"] <= 0 or zone["h"] <= 0:
+            return "Zones must have a positive width and height"
+        if zone["x"] + zone["w"] > 1.0 + 1e-9 or zone["y"] + zone["h"] > 1.0 + 1e-9:
+            return "Zones must fit inside the frame"
+    return None
+
 
 @dataclass
 class Settings:
     motion_detection_enabled: bool = True
     motion_threshold: float = 25.0
     motion_min_area: float = 0.5
+    # Normalized {x, y, w, h} rectangles excluded from motion detection.
+    motion_ignore_zones: list[dict] = field(default_factory=list)
     recording_duration: int = 30
     pre_record_seconds: int = 5
     retention_days: int = 30
@@ -65,6 +91,11 @@ class Settings:
                 if not (min_val <= numeric <= max_val):
                     errors[key] = f"Must be between {min_val} and {max_val}"
                     continue
+            if key == "motion_ignore_zones":
+                zone_error = _validate_ignore_zones(value)
+                if zone_error:
+                    errors[key] = zone_error
+                    continue
             if key == "daily_resource_report_time":
                 if not isinstance(value, str) or not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", value):
                     errors[key] = "Must use HH:MM 24-hour time"
@@ -81,6 +112,12 @@ class Settings:
                         setattr(self, key, int(value))
                     elif field_type is float:
                         setattr(self, key, float(value))
+                    elif key == "motion_ignore_zones":
+                        setattr(
+                            self,
+                            key,
+                            [{k: float(zone[k]) for k in ("x", "y", "w", "h")} for zone in value],
+                        )
                     else:
                         setattr(self, key, value)
             self.save()
@@ -95,6 +132,11 @@ def _load_settings() -> Settings:
     data = store.load()["settings"]
     known_fields = {f.name for f in fields(Settings)}
     filtered = {k: v for k, v in data.items() if k in known_fields}
+    zones = filtered.get("motion_ignore_zones")
+    if zones is not None and (zone_error := _validate_ignore_zones(zones)):
+        # A bad hand edit must not take motion detection down with it.
+        logger.warning("Ignoring invalid motion_ignore_zones in %s: %s", store.CONFIG_FILE, zone_error)
+        del filtered["motion_ignore_zones"]
     try:
         return Settings(**filtered)
     except Exception:

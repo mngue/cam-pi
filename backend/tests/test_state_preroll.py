@@ -9,7 +9,7 @@ import pytest
 
 
 class FakeMotionDetector:
-    def detect(self, frame_a, frame_b, threshold, min_area):
+    def detect(self, frame_a, frame_b, threshold, min_area, ignore_zones=None):
         return False
 
 
@@ -70,6 +70,7 @@ class FakeSettings:
     motion_detection_enabled = True
     motion_threshold = 25.0
     motion_min_area = 0.5
+    motion_ignore_zones: list = []
     recording_duration = 30
     pre_record_seconds = 5
     notifications_enabled = False
@@ -135,7 +136,7 @@ def test_check_motion_uses_running_pipeline_and_returns_trigger_thumbnail(tmp_pa
         recordings_dir=str(tmp_path),
         db_path=tmp_path / "recordings.db",
     )
-    sm._motion_detector.detect = lambda frame_a, frame_b, threshold, min_area: True
+    sm._motion_detector.detect = lambda frame_a, frame_b, threshold, min_area, ignore_zones=None: True
 
     previous, detected, thumbnail = sm._check_motion(camera, settings, previous_frame=None)
     previous, detected, thumbnail = sm._check_motion(camera, settings, previous_frame=previous)
@@ -379,7 +380,7 @@ def test_monitor_loop_records_on_motion_and_resets_detection_baseline(
 
     detect_calls = []
 
-    def detect(frame_a, frame_b, threshold, min_area):
+    def detect(frame_a, frame_b, threshold, min_area, ignore_zones=None):
         detect_calls.append((frame_a, frame_b, threshold, min_area))
         return True
 
@@ -495,3 +496,20 @@ def test_record_survives_a_thumbnail_that_will_not_downscale(
     assert (rec_dir / "thumbnail.jpg").read_bytes() == b"trigger-jpeg-bytes"
     assert (rec_dir / "video.mp4").exists()
     assert len(inserted) == 1
+
+
+def test_check_motion_passes_ignore_zones_to_detector(tmp_path, state_module):
+    settings = FakeSettings()
+    settings.motion_ignore_zones = [{"x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0}]
+    sm = state_module.CameraStateMachine(
+        recordings_dir=str(tmp_path),
+        db_path=tmp_path / "recordings.db",
+    )
+    seen = []
+    sm._motion_detector.detect = lambda frame_a, frame_b, threshold, min_area, ignore_zones=None: (
+        seen.append(ignore_zones) or False
+    )
+
+    sm._check_motion(FakeCamera(), settings, previous_frame=b"a")
+
+    assert seen == [settings.motion_ignore_zones]

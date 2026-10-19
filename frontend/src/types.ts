@@ -144,10 +144,19 @@ export interface RecordingsResponse {
   has_more: boolean;
 }
 
+/** Rectangle in normalized 0-1 frame coordinates. */
+export interface MotionZone {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface BackendSettings {
   motion_detection_enabled: boolean;
   motion_threshold: number;
   motion_min_area: number;
+  motion_ignore_zones: MotionZone[];
   detection_confidence: number;
   inference_enabled: boolean;
   recording_duration: number;
