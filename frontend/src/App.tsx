@@ -4,7 +4,7 @@ import LiveFeed from "./components/LiveFeed";
 import RecordingList from "./components/RecordingList";
 import SettingsModal from "./components/SettingsModal";
 import HealthModal from "./components/HealthModal";
-import RecordingModal from "./components/RecordingModal";
+import ClipPlaybackModal from "./components/ClipPlaybackModal";
 import { useCameraRegistry } from "./hooks/useCameraRegistry";
 import { DASHBOARD_HREF, useHashCameraId } from "./hooks/useHashRoute";
 import { useStatus } from "./hooks/useStatus";
@@ -106,7 +106,7 @@ function CameraView({
         />
       )}
       {selectedRecording && (
-        <RecordingModal
+        <ClipPlaybackModal
           key={selectedRecording.id}
           recording={selectedRecording}
           baseUrl={baseUrl}

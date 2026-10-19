@@ -6,7 +6,7 @@ import {
   useLatestCatSighting,
 } from "../hooks/useLastCatSighting";
 import { Camera } from "../types";
-import RecordingModal from "./RecordingModal";
+import ClipPlaybackModal from "./ClipPlaybackModal";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatTimeAgo, parseTimestamp } from "@/lib/format";
@@ -75,7 +75,7 @@ export default function LastSeenBanner({ cameras }: { cameras: Camera[] }) {
         </Card>
       </button>
       {opened && (
-        <RecordingModal
+        <ClipPlaybackModal
           key={opened.recording.id}
           recording={{ ...opened.recording, camera_id: opened.camera.id }}
           baseUrl={opened.camera.url}

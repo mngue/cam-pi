@@ -19,7 +19,7 @@ interface Props {
   onClose: () => void;
 }
 
-function RecordingModal({ recording, baseUrl, onClose }: Props) {
+function ClipPlaybackModal({ recording, baseUrl, onClose }: Props) {
   const [previewFrame, setPreviewFrame] = useState<DetectionFrame | null>(null);
   // The detection strip is a few MB of annotated frames. Fetching it the moment
   // the modal opens puts it in a race with the video's first bytes over the
@@ -151,4 +151,4 @@ function RecordingModal({ recording, baseUrl, onClose }: Props) {
   );
 }
 
-export default RecordingModal;
+export default ClipPlaybackModal;
