@@ -14,8 +14,10 @@ import {
   flattenRecordings,
   useDeleteRecordings,
   useRecordings,
+  useSetRecordingSaved,
 } from "../hooks/useRecordings";
 import { Recording } from "../types";
+import { SaveToggle } from "./SaveToggle";
 import { SubjectBadge } from "./SubjectBadge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,6 +31,8 @@ import { cn } from "@/lib/utils";
 // only appears once the filter drawer is opened, so keep it out of the
 // initial bundle the Pi has to serve on every page load.
 const DateRangePicker = lazy(() => import("./DateRangePicker"));
+
+type SubjectFilter = "all" | "human" | "cat" | "saved";
 
 interface Props {
   onSelect: (recording: Recording) => void;
@@ -81,9 +85,7 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
-  const [subjectFilter, setSubjectFilter] = useState<"all" | "human" | "cat">(
-    "all",
-  );
+  const [subjectFilter, setSubjectFilter] = useState<SubjectFilter>("all");
   const [draftFrom, setDraftFrom] = useState("");
   const [draftTo, setDraftTo] = useState("");
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -94,12 +96,17 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       // backend can convert to the Pi's zone.
       after: filterFrom ? new Date(filterFrom).toISOString() : undefined,
       before: filterTo ? new Date(filterTo).toISOString() : undefined,
-      subject: subjectFilter === "all" ? undefined : subjectFilter,
+      subject:
+        subjectFilter === "human" || subjectFilter === "cat"
+          ? subjectFilter
+          : undefined,
+      saved: subjectFilter === "saved" ? true : undefined,
     }),
     [filterFrom, filterTo, subjectFilter],
   );
   const recordingsQuery = useRecordings(baseUrl, apiFilters);
   const deleteMutation = useDeleteRecordings(baseUrl, apiFilters);
+  const saveMutation = useSetRecordingSaved(baseUrl);
   const {
     data: recordingsData,
     fetchNextPage,
@@ -117,6 +124,18 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   const recordings = useMemo(
     () => baseRecordings.filter((recording) => !deletingIds.has(recording.id)),
     [baseRecordings, deletingIds],
+  );
+  // Saved recordings are protected from deletion, so they cannot be selected.
+  const selectable = useMemo(
+    () => recordings.filter((recording) => !recording.saved),
+    [recordings],
+  );
+  const selectedIds = useMemo(
+    () =>
+      selectable
+        .filter((recording) => selected.has(recording.id))
+        .map((recording) => recording.id),
+    [selectable, selected],
   );
   const loading = recordings.length === 0 && isLoading;
   const loadingMore = isFetchingNextPage;
@@ -158,13 +177,13 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const selectAll = () => {
-    const allSelected = recordings.every((r) => selected.has(r.id));
+    const allSelected = selectable.every((r) => selected.has(r.id));
     setSelected((prev) => {
       const next = new Set(prev);
       if (allSelected) {
-        recordings.forEach((r) => next.delete(r.id));
+        selectable.forEach((r) => next.delete(r.id));
       } else {
-        recordings.forEach((r) => next.add(r.id));
+        selectable.forEach((r) => next.add(r.id));
       }
       return next;
     });
@@ -176,8 +195,8 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
   };
 
   const deleteSelected = async () => {
-    if (selected.size === 0) return;
-    const ids = Array.from(selected);
+    if (selectedIds.length === 0) return;
+    const ids = selectedIds;
     setDeletingIds(new Set(ids));
     try {
       await deleteMutation.mutateAsync(ids);
@@ -305,18 +324,19 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
       <CollapsibleContent>
         <div className="mb-4 space-y-4 rounded-lg border p-4">
           <div>
-            <h4 className={sectionTitle}>Subject</h4>
+            <h4 className={sectionTitle}>Show</h4>
             <ToggleGroup
               type="single"
               variant="outline"
               value={subjectFilter}
               onValueChange={(value) =>
-                value && setSubjectFilter(value as "all" | "human" | "cat")
+                value && setSubjectFilter(value as SubjectFilter)
               }
             >
               <ToggleGroupItem value="all">All</ToggleGroupItem>
               <ToggleGroupItem value="human">Humans</ToggleGroupItem>
               <ToggleGroupItem value="cat">Cats</ToggleGroupItem>
+              <ToggleGroupItem value="saved">Saved</ToggleGroupItem>
             </ToggleGroup>
           </div>
           <div>
@@ -407,14 +427,14 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
     <div>
       {renderHeader(
         <>
-          {editing && selected.size > 0 && (
+          {editing && selectedIds.length > 0 && (
             <Button
               variant="destructive"
               size="sm"
               onClick={deleteSelected}
               disabled={deleting}
             >
-              {deleting ? "Deleting..." : `Delete (${selected.size})`}
+              {deleting ? "Deleting..." : `Delete (${selectedIds.length})`}
             </Button>
           )}
           <Button
@@ -427,9 +447,9 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
         </>,
       )}
       {filterDrawer}
-      {editing && recordings.length > 1 && (
+      {editing && selectable.length > 1 && (
         <Button variant="ghost" size="sm" className="mb-2" onClick={selectAll}>
-          {recordings.every((r) => selected.has(r.id))
+          {selectable.every((r) => selected.has(r.id))
             ? "Deselect all"
             : "Select all"}
         </Button>
@@ -442,13 +462,15 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               "flex items-center gap-2 rounded-lg border border-transparent",
               editing &&
                 selected.has(rec.id) &&
+                !rec.saved &&
                 "border-destructive/60 bg-destructive/10",
             )}
           >
             {editing && (
               <Checkbox
                 className="ml-2"
-                checked={selected.has(rec.id)}
+                checked={selected.has(rec.id) && !rec.saved}
+                disabled={rec.saved}
                 onCheckedChange={() => toggleSelect(rec.id)}
                 aria-label={`Select recording ${formatTimestamp(rec.timestamp)}`}
               />
@@ -493,6 +515,11 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               </span>
               <Play className="size-4 shrink-0 text-muted-foreground" />
             </button>
+            <SaveToggle
+              saved={rec.saved}
+              onToggle={(saved) => saveMutation.mutate({ id: rec.id, saved })}
+              className="mr-1 shrink-0"
+            />
           </li>
         ))}
       </ul>

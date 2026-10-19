@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import { detectionFrameUrl, recordingVideoUrl } from "../api/mediaUrls";
 import { useRecordingDetections } from "../hooks/useRecordingDetections";
+import { useSetRecordingSaved } from "../hooks/useRecordings";
 import type { DetectionFrame, Recording } from "../types";
+import { SaveToggle } from "./SaveToggle";
 import { SubjectBadge } from "./SubjectBadge";
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
@@ -34,6 +36,17 @@ function ClipPlaybackModal({ recording, baseUrl, onClose }: Props) {
     videoReady ? recording.id : undefined,
   );
   const frames = detectionsQuery.data?.frames ?? [];
+  // The parent holds the recording this dialog opened with, so the star keeps
+  // its own copy of the flag; the mutation also updates the list behind it.
+  const [saved, setSaved] = useState(recording.saved);
+  const saveMutation = useSetRecordingSaved(baseUrl);
+  const toggleSaved = (next: boolean) => {
+    setSaved(next);
+    saveMutation.mutate(
+      { id: recording.id, saved: next },
+      { onError: () => setSaved(!next) },
+    );
+  };
   const videoUrl = recordingVideoUrl(baseUrl, recording.id);
 
   return (
@@ -56,6 +69,7 @@ function ClipPlaybackModal({ recording, baseUrl, onClose }: Props) {
               <Download />
             </a>
           </Button>
+          <SaveToggle saved={saved} onToggle={toggleSaved} />
         </DialogHeader>
         <video
           src={videoUrl}

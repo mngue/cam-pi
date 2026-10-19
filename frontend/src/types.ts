@@ -108,6 +108,8 @@ export interface Recording {
   has_human: boolean;
   has_cat: boolean;
   analyzed: boolean;
+  // Saved recordings are never deleted, by hand or by disk/retention cleanup
+  saved: boolean;
 }
 
 export interface DetectionBox {

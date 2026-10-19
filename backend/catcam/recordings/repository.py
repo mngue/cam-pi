@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS recordings (
   analyzed      INTEGER NOT NULL DEFAULT 0,
   has_human     INTEGER NOT NULL DEFAULT 0,
   has_cat       INTEGER NOT NULL DEFAULT 0,
-  analyzed_at   TEXT
+  analyzed_at   TEXT,
+  saved         INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_rec_ts       ON recordings(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_rec_cat_ts   ON recordings(has_cat, timestamp DESC) WHERE has_cat = 1;
@@ -74,6 +75,13 @@ CREATE INDEX IF NOT EXISTS idx_resource_samples_ts ON resource_samples(timestamp
 """
 
 
+# Run after _SCHEMA. Kept out of it because a pre-saved DB has no `saved`
+# column until _migrate() adds one, and an index on it would fail first.
+_SAVED_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_rec_saved_ts ON recordings(timestamp DESC) WHERE saved = 1"
+)
+
+
 _conn: sqlite3.Connection | None = None
 # Writes are serialized; reads can ride the same lock since SQLite reads are
 # fast and the recordings page is the only hot read path.
@@ -92,8 +100,18 @@ def init_db(db_path: Path) -> None:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(_SCHEMA)
+    _migrate(conn)
     _conn = conn
     logger.info("SQLite index opened at %s", db_path)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Bring a recordings table created by an older version up to date."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(recordings)")}
+    if "saved" not in columns:
+        conn.execute("ALTER TABLE recordings ADD COLUMN saved INTEGER NOT NULL DEFAULT 0")
+        logger.info("Added recordings.saved column")
+    conn.execute(_SAVED_INDEX)
 
 
 def close_db() -> None:
@@ -120,6 +138,7 @@ def _row_to_recording(row: sqlite3.Row) -> dict:
         "has_human": bool(row["has_human"]),
         "has_cat": bool(row["has_cat"]),
         "analyzed": bool(row["analyzed"]),
+        "saved": bool(row["saved"]),
     }
 
 
@@ -128,6 +147,7 @@ def list_recordings(
     before: str | None = None,
     after: str | None = None,
     subject: str | None = None,
+    saved: bool | None = None,
 ) -> list[dict]:
     """Return recordings newest-first.
 
@@ -147,8 +167,13 @@ def list_recordings(
         clauses.append("has_cat = 1")
     elif subject == "human":
         clauses.append("has_human = 1")
+    if saved is not None:
+        clauses.append("saved = 1" if saved else "saved = 0")
 
-    sql = "SELECT id, timestamp, size, has_thumbnail, analyzed, has_human, has_cat FROM recordings"
+    sql = (
+        "SELECT id, timestamp, size, has_thumbnail, analyzed, has_human, has_cat, saved "
+        "FROM recordings"
+    )
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
     sql += " ORDER BY timestamp DESC"
@@ -191,6 +216,38 @@ def set_has_thumbnail(recording_id: str, has_thumbnail: bool) -> None:
             "UPDATE recordings SET has_thumbnail = ? WHERE id = ?",
             (int(has_thumbnail), recording_id),
         )
+
+
+def set_saved(recording_id: str, saved: bool) -> bool:
+    """Flag or unflag a recording. Saved recordings are never deleted.
+
+    Returns False when no such recording is indexed.
+    """
+    with _lock:
+        cur = _require_conn().execute(
+            "UPDATE recordings SET saved = ? WHERE id = ?",
+            (int(saved), recording_id),
+        )
+        return cur.rowcount > 0
+
+
+def get_recording(recording_id: str) -> dict | None:
+    conn = _require_conn()
+    with _lock:
+        row = conn.execute(
+            "SELECT id, timestamp, size, has_thumbnail, analyzed, has_human, has_cat, saved "
+            "FROM recordings WHERE id = ?",
+            (recording_id,),
+        ).fetchone()
+    return _row_to_recording(row) if row else None
+
+
+def saved_ids() -> set[str]:
+    """IDs of every saved recording."""
+    conn = _require_conn()
+    with _lock:
+        rows = conn.execute("SELECT id FROM recordings WHERE saved = 1").fetchall()
+    return {r["id"] for r in rows}
 
 
 def update_analysis(

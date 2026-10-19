@@ -74,6 +74,8 @@ def main() -> int:
 
     if args.rebuild:
         print("Rebuilding: wiping existing recording rows...")
+        # `saved` is user intent, not derivable from disk; carry it across.
+        saved_ids = repository.saved_ids()
         with repository._lock:  # type: ignore[attr-defined]
             conn = repository._require_conn()  # type: ignore[attr-defined]
             conn.execute("DELETE FROM recordings")
@@ -111,6 +113,10 @@ def main() -> int:
             elapsed = time.monotonic() - started
             rate = i / elapsed if elapsed > 0 else 0
             print(f"  ...{i}/{total} indexed ({rate:.0f} dirs/s)")
+
+    if args.rebuild:
+        restored = sum(repository.set_saved(rec_id, True) for rec_id in saved_ids)
+        print(f"Restored saved flag on {restored}/{len(saved_ids)} recordings")
 
     pruned = 0
     if args.prune:

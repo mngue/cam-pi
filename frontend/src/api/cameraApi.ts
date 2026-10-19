@@ -4,6 +4,7 @@ import type {
   Camera,
   DailyResourceReport,
   DetectionResult,
+  Recording,
   RecordingsResponse,
   ResourceSummary,
   Status,
@@ -14,6 +15,7 @@ export interface RecordingFilters {
   before?: string;
   after?: string;
   subject?: "human" | "cat";
+  saved?: boolean;
 }
 
 function recordingSearchParams(filters: RecordingFilters = {}): string {
@@ -22,6 +24,7 @@ function recordingSearchParams(filters: RecordingFilters = {}): string {
   if (filters.before) params.set("before", filters.before);
   if (filters.after) params.set("after", filters.after);
   if (filters.subject) params.set("subject", filters.subject);
+  if (filters.saved !== undefined) params.set("saved", String(filters.saved));
   const query = params.toString();
   return query ? `?${query}` : "";
 }
@@ -78,11 +81,24 @@ export function getRecordings(
 export function deleteRecordings(
   baseUrl: string,
   ids: string[],
-): Promise<{ deleted: string[] }> {
-  return requestJson<{ deleted: string[] }>(baseUrl, "/recordings", {
-    method: "DELETE",
-    body: ids,
-  });
+): Promise<{ deleted: string[]; skipped: string[] }> {
+  return requestJson<{ deleted: string[]; skipped: string[] }>(
+    baseUrl,
+    "/recordings",
+    { method: "DELETE", body: ids },
+  );
+}
+
+export function setRecordingSaved(
+  baseUrl: string,
+  recordingId: string,
+  saved: boolean,
+): Promise<Recording> {
+  return requestJson<Recording>(
+    baseUrl,
+    `/recordings/${encodeURIComponent(recordingId)}/saved`,
+    { method: "POST", body: { saved } },
+  );
 }
 
 export function startRecording(baseUrl: string): Promise<{ status: string }> {

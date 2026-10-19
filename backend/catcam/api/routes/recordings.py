@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel
 from fastapi.responses import FileResponse, JSONResponse
 
 from catcam.api.range_response import range_file_response
@@ -13,6 +14,10 @@ from catcam.recordings.timestamps import to_api, to_stored
 from catcam.state import get_state_machine
 
 router = APIRouter()
+
+
+class SavedUpdate(BaseModel):
+    saved: bool
 
 #: Thumbnails and detection frames are immutable at a given URL. The thumbnail
 #: URL carries a ?v= key that flips exactly once, when analysis promotes a
@@ -28,10 +33,15 @@ def list_recordings(
     before: str | None = None,
     after: str | None = None,
     subject: str | None = None,
+    saved: bool | None = None,
 ):
     sm = get_state_machine()
     results = sm.get_recordings(
-        limit=limit, before=to_stored(before), after=to_stored(after), subject=subject
+        limit=limit,
+        before=to_stored(before),
+        after=to_stored(after),
+        subject=subject,
+        saved=saved,
     )
     has_more = len(results) > limit
     recordings = [{**rec, "timestamp": to_api(rec["timestamp"])} for rec in results[:limit]]
@@ -49,8 +59,17 @@ def start_recording():
 @router.delete("/recordings")
 def delete_recordings(ids: list[str]):
     sm = get_state_machine()
-    deleted = sm.delete_recordings(ids)
-    return {"deleted": deleted}
+    deleted, skipped = sm.delete_recordings(ids)
+    return {"deleted": deleted, "skipped": skipped}
+
+
+@router.post("/recordings/{recording_id}/saved")
+def set_recording_saved(recording_id: str, body: SavedUpdate):
+    """Save (or unsave) a recording. Saved recordings are never deleted."""
+    if not db.set_saved(recording_id, body.saved):
+        return JSONResponse(status_code=404, content={"error": "Recording not found"})
+    recording = db.get_recording(recording_id)
+    return {**recording, "timestamp": to_api(recording["timestamp"])}
 
 
 @router.get("/recordings/{recording_id}/thumbnail")

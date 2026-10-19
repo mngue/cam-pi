@@ -375,9 +375,15 @@ class CameraStateMachine:
 
     def _free_disk_space(self, min_bytes: int = 1_073_741_824):
         """Delete oldest recordings if free disk space is below 1 GB,
-        and delete recordings older than retention_days."""
+        and delete recordings older than retention_days.
+
+        Saved recordings are never deleted by either rule.
+        """
+        saved = db.saved_ids()
         rec_dirs = sorted(
-            d for d in self.recordings_dir.iterdir() if d.is_dir() and (d / "video.mp4").exists()
+            d
+            for d in self.recordings_dir.iterdir()
+            if d.is_dir() and (d / "video.mp4").exists() and d.name not in saved
         )
 
         settings = get_settings()
@@ -410,6 +416,14 @@ class CameraStateMachine:
             )
             storage.remove_recording_dir(oldest)
             db.delete_recording(oldest.name)
+        else:
+            free = shutil.disk_usage(self.recordings_dir).free
+            if free < min_bytes:
+                logger.warning(
+                    "Low disk space (%d MB free) but only saved recordings remain; "
+                    "nothing left to delete",
+                    free // 1_048_576,
+                )
 
     def get_recordings(
         self,
@@ -417,8 +431,11 @@ class CameraStateMachine:
         before: str | None = None,
         after: str | None = None,
         subject: str | None = None,
+        saved: bool | None = None,
     ) -> list[dict]:
-        return db.list_recordings(limit=limit, before=before, after=after, subject=subject)
+        return db.list_recordings(
+            limit=limit, before=before, after=after, subject=subject, saved=saved
+        )
 
     def get_health(self) -> dict:
         from catcam.monitoring import health
@@ -484,10 +501,18 @@ class CameraStateMachine:
         )
         self._last_daily_resource_report_date = report_date
 
-    def delete_recordings(self, ids: list[str]) -> list[str]:
-        """Delete recording subdirectories by ID and remove their DB rows."""
-        deleted = []
+    def delete_recordings(self, ids: list[str]) -> tuple[list[str], list[str]]:
+        """Delete recording subdirectories by ID and remove their DB rows.
+
+        Returns ``(deleted, skipped)``; saved recordings are skipped, never deleted.
+        """
+        deleted: list[str] = []
+        skipped: list[str] = []
+        saved = db.saved_ids()
         for rec_id in ids:
+            if rec_id in saved:
+                skipped.append(rec_id)
+                continue
             rec_dir = storage.safe_recording_dir(self.recordings_dir, rec_id)
             if rec_dir is None:
                 continue
@@ -496,7 +521,7 @@ class CameraStateMachine:
                 deleted.append(rec_id)
         if deleted:
             db.delete_recordings(deleted)
-        return deleted
+        return deleted, skipped
 
 
 # Singleton
