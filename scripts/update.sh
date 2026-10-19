@@ -75,7 +75,7 @@ fi
 # runtime file errs towards a needless restart, never a stale service.
 restart_free() {
   case "$1" in
-    *.md | docs/* | .github/* | .gitignore | backend/tests/* | backend/scripts/* | frontend/*) return 0 ;;
+    *.md | docs/* | .github/* | .claude/* | .gitignore | backend/tests/* | backend/scripts/* | frontend/*) return 0 ;;
     scripts/deploy.sh | scripts/setup-pi.sh | scripts/update.sh | scripts/export_edgetpu_model.sh) return 0 ;;
     scripts/download_models.sh) return 0 ;;
     *) return 1 ;;

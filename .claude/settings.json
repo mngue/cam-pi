@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(/backend/recordings/**)",
+      "Read(**/*.mp4)",
+      "Read(**/*.h264)",
+      "Read(**/*.wav)",
+      "Read(**/*.jpg)",
+      "Read(**/*.jpeg)",
+      "Read(**/*.heic)"
+    ]
+  }
+}
