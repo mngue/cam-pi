@@ -155,3 +155,51 @@ def test_tombstone_is_written_before_the_directory_goes(env, monkeypatch):
     # what sync's reconcile deletes on the next run.
     assert index.is_pruned("venus", rid)
     assert (config.clips_dir / "venus" / rid).exists()
+
+
+# -- regressions from the review ------------------------------------------
+
+
+def test_low_disk_for_another_reason_prunes_nothing(env, caplog):
+    """Free space below the floor by more than every unsaved clip adds up to
+    means something else is filling the disk; emptying the archive wouldn't
+    help, so it must not happen."""
+    config, index = env
+    for day in range(5):
+        add(env, "venus", NOW - timedelta(days=day + 1), size=100)
+    floored = with_cap(config, min_free_bytes=10_000)
+
+    with caplog.at_level("WARNING"):
+        freed = retention.enforce(index, floored, now=NOW, disk_free=lambda p: 4000)
+
+    assert freed == 0
+    assert len(index.ids("venus")) == 5
+    assert "something other than the archive is filling the disk" in caplog.text
+
+
+def test_dry_run_models_freed_space_and_stops(env):
+    config, index = env
+    for day in range(5):
+        add(env, "venus", NOW - timedelta(days=day + 1), size=100)
+    floored = with_cap(config, min_free_bytes=250)
+
+    freed = retention.enforce(index, floored, now=NOW, disk_free=lambda p: 100, dry_run=True)
+
+    # 100 free + two clips of 100 reaches the 250 floor.
+    assert freed == 200
+    assert len(index.ids("venus")) == 5
+
+
+def test_a_prune_that_frees_nothing_on_disk_cannot_loop_forever(env):
+    """The directory of an old row may already be gone; the modelled free
+    space still advances per prune, so the loop terminates."""
+    config, index = env
+    for day in range(3):
+        rid = add(env, "venus", NOW - timedelta(days=day + 1), size=100)
+        __import__("shutil").rmtree(config.clips_dir / "venus" / rid)
+    floored = with_cap(config, min_free_bytes=250)
+
+    freed = retention.enforce(index, floored, now=NOW, disk_free=lambda p: 100)
+
+    assert freed == 200
+    assert len(index.ids("venus")) == 1

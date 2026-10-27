@@ -56,10 +56,12 @@ def camera_alerts(
     after_hours: int,
     now: datetime,
     http: httpx.Client,
+    camera_ids: set[str] | None = None,
 ) -> int:
-    """Alert for each camera whose failure streak is at least after_hours old."""
+    """Alert for each configured camera whose failure streak is at least
+    after_hours old."""
     sent = 0
-    for state in index.due_alerts(now, after_hours):
+    for state in index.due_alerts(now, after_hours, camera_ids=camera_ids):
         since = state["failing_since"]
         message = f"{state['camera_id']} hasn't synced since {since}: {state['last_error']}"
         if send(topic, "Archive: camera not syncing", message, http=http):
@@ -96,11 +98,11 @@ def run_alert(
     """Alert once a day for a run-level failure keyed by cause."""
     state = _load_state(state_path)
     last = state.get(cause)
-    if last:
+    if isinstance(last, str):
         try:
             if (now - datetime.fromisoformat(last)).total_seconds() < ALERT_INTERVAL_SECONDS:
                 return False
-        except ValueError:
+        except (ValueError, TypeError):
             pass
     sent = send(topic, "Archive: sync failing", message, http=http)
     state[cause] = now.isoformat(timespec="seconds")

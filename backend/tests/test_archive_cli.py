@@ -186,3 +186,38 @@ def test_main_module_does_not_import_the_camera_stack():
         cwd=Path(__file__).parent.parent,
     )
     assert result.stdout.strip() == "[]"
+
+
+# -- regressions from the review ------------------------------------------
+
+
+def test_removed_camera_stops_alerting(data):
+    office = FakeNode()
+    office.offline = True
+    write_config(data, [{"id": "officepi", "name": "Office", "url": "http://fake"}])
+    ntfy = FakeNtfy()
+    run(["sync"], {"officepi": office}, ntfy=ntfy)
+    run(["sync"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(hours=7))
+    assert len(ntfy.posts) == 1
+
+    write_config(data, [])
+    run(["sync"], {}, ntfy=ntfy, now=NOW + timedelta(hours=40))
+    assert len(ntfy.posts) == 1
+
+
+def test_junk_alert_state_does_not_break_the_config_error_path(data):
+    data.joinpath("config.json").write_text("{not json")
+    data.joinpath("alert-state.json").write_text(json.dumps({"config": 5}))
+
+    ntfy = FakeNtfy()
+    assert run(["sync"], {}, ntfy=ntfy) == EXIT_CONFIG
+    assert len(ntfy.posts) == 1
+
+
+def test_dry_run_does_not_create_the_index(data):
+    venus = FakeNode()
+    venus.add(NOW - timedelta(hours=1))
+    write_config(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+
+    assert run(["sync", "--dry-run"], {"venus": venus}) == EXIT_OK
+    assert not data.joinpath("archive.db").exists()

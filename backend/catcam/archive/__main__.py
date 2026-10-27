@@ -107,10 +107,16 @@ def cmd_sync(
     if not args.dry_run and not lock.acquire():
         logger.info("another sync holds %s; leaving it to finish", config.lock_path)
         return EXIT_OK
+    db_path = config.db_path
+    if args.dry_run and not db_path.exists():
+        # A dry run must touch nothing, and opening the index would create it:
+        # report against an empty in-memory one instead.
+        logger.info("no archive.db yet; reporting against an empty archive")
+        db_path = Path(":memory:")
     try:
-        with ArchiveIndex(config.db_path) as index:
+        with ArchiveIndex(db_path) as index:
             totals = {"copied": 0, "skipped": 0, "refreshed": 0, "bytes": 0}
-            disk_low = False
+            retention_ran = False
             for camera in cameras:
                 with http_for(camera) as http:
                     client = NodeClient(camera["url"], http)
@@ -120,7 +126,6 @@ def cmd_sync(
                     )
                 for key in totals:
                     totals[key] += getattr(result, key)
-                disk_low = disk_low or result.disk_low
                 state = "paused (viewer)" if result.paused else "error" if result.error else "ok"
                 logger.info(
                     "%s: %s, copied %d (%d MB), refreshed %d, skipped %d, reconciled %d%s",
@@ -131,8 +136,13 @@ def cmd_sync(
                 if args.dry_run:
                     for item in result.planned:
                         logger.info("  would %s %s/%s", item["action"], camera["id"], item["id"])
-                if disk_low:
-                    break
+                if result.disk_low and not retention_ran:
+                    # Free what the rules allow, once, then carry on with the
+                    # remaining cameras. If it's still low they'll each stop
+                    # at their first clip and record it.
+                    logger.info("disk low: running retention before the next camera")
+                    retention.enforce(index, config, now=now, disk_free=disk_free, dry_run=args.dry_run)
+                    retention_ran = True
             freed = retention.enforce(index, config, now=now, disk_free=disk_free, dry_run=args.dry_run)
             logger.info(
                 "total: copied %d clips (%d MB), refreshed %d, skipped %d; retention %s %d MB%s",
@@ -142,7 +152,8 @@ def cmd_sync(
             )
             if not args.dry_run:
                 alerts.camera_alerts(
-                    index, topic=config.ntfy_topic, after_hours=config.alert_after_hours, now=now, http=ntfy
+                    index, topic=config.ntfy_topic, after_hours=config.alert_after_hours, now=now, http=ntfy,
+                    camera_ids={c["id"] for c in cameras},
                 )
     finally:
         lock.release()

@@ -116,10 +116,13 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
 
 class ArchiveIndex:
     def __init__(self, db_path: Path):
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        in_memory = str(db_path) == ":memory:"
+        if not in_memory:
+            db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(db_path), isolation_level=None)
         self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA journal_mode=WAL")
+        if not in_memory:
+            self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self._migrate()
@@ -183,21 +186,13 @@ class ArchiveIndex:
             self.conn.execute("ROLLBACK")
             raise
 
-    def update_flags(
-        self,
-        camera_id: str,
-        rid: str,
-        *,
-        saved: bool,
-        analyzed: bool,
-        has_cat: bool,
-        has_human: bool,
-        last_seen_at: str,
-    ) -> None:
+    def update_flags(self, camera_id: str, rid: str, *, saved: bool, last_seen_at: str) -> None:
+        """Mirror what the node still says about a clip we hold. Only the
+        saved flag: analyzed/has_cat/has_human describe what the directory
+        holds and are set by the upsert that stores the detections."""
         self.conn.execute(
-            "UPDATE recordings SET saved = ?, analyzed = ?, has_cat = ?, has_human = ?, "
-            "last_seen_at = ? WHERE camera_id = ? AND id = ?",
-            (int(saved), int(analyzed), int(has_cat), int(has_human), last_seen_at, camera_id, rid),
+            "UPDATE recordings SET saved = ?, last_seen_at = ? WHERE camera_id = ? AND id = ?",
+            (int(saved), last_seen_at, camera_id, rid),
         )
 
     def update_size(self, camera_id: str, rid: str, size: int) -> None:
@@ -367,12 +362,18 @@ class ArchiveIndex:
         ).fetchone()
         return dict(row) if row else None
 
-    def due_alerts(self, now: datetime, after_hours: int) -> list[dict[str, Any]]:
+    def due_alerts(
+        self, now: datetime, after_hours: int, *, camera_ids: set[str] | None = None
+    ) -> list[dict[str, Any]]:
         """Cameras whose current failure streak is at least after_hours old
-        and that weren't alerted in the last 24 hours."""
+        and that weren't alerted in the last 24 hours. Restricted to
+        camera_ids when given, so a camera removed from the config stops
+        alerting."""
         due: list[dict[str, Any]] = []
         for row in self.conn.execute("SELECT * FROM sync_state WHERE failing_since IS NOT NULL"):
             state = dict(row)
+            if camera_ids is not None and state["camera_id"] not in camera_ids:
+                continue
             failing_for = (now - datetime.fromisoformat(state["failing_since"])).total_seconds() / 3600
             if failing_for < after_hours:
                 continue

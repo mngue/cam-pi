@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -42,6 +43,10 @@ TMP_SUFFIX = ".tmp"
 #: How often sync re-asks the node whether someone is watching.
 STATUS_RECHECK_SECONDS = 15.0
 
+#: Frame files are named by the analyzer as a five-digit frame index. Anything
+#: else from a node's detections payload is refused before it becomes a path.
+FRAME_NAME = re.compile(r"^\d{5}\.jpg$")
+
 
 class DiskLow(Exception):
     """Free space on the clips disk fell below the configured floor."""
@@ -49,6 +54,10 @@ class DiskLow(Exception):
 
 class ViewerPresent(Exception):
     """The node has a live viewer; downloads must stop for this run."""
+
+
+class BadClip(Exception):
+    """One clip's data from the node is unusable; skip it, keep going."""
 
 
 @dataclass
@@ -85,6 +94,11 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
     part = path.with_name(path.name + ".part")
     part.write_text(json.dumps(payload, indent=2, sort_keys=True))
     os.replace(part, path)
+
+
+def _viewer_count(status: dict[str, Any]) -> int:
+    value = status.get("viewer_count", 0)
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _meta(camera_id: str, row: dict[str, Any], archived_at: str) -> dict[str, Any]:
@@ -138,38 +152,39 @@ class CameraSync:
     # -- entry point ------------------------------------------------------
 
     def run(self) -> SyncResult:
+        """Sync this camera. A pause records nothing (the camera is fine,
+        we just didn't download); everything else records a success or a
+        failure, so the alert for a camera that hasn't synced can fire."""
         r = self.result
         try:
             if not self.dry_run:
                 self.reconcile()
             status = self._status()
-            if status.get("viewer_count", 0) > 0:
+            if _viewer_count(status) > 0:
                 logger.info("%s: a viewer is watching, skipping downloads this run", self.camera_id)
                 r.paused = True
             listed = self._listing()
-            # Which stored clips lacked analysis is read before the flags are
-            # mirrored: mirroring copies the node's analyzed=1 onto the row,
-            # which would hide the clips whose detections still need fetching.
-            stale = self.index.unanalyzed(self.camera_id)
             self._refresh_flags(listed)
             if not r.paused:
-                self._refresh_analysis(listed, stale)
+                self._refresh_analysis(listed)
                 self._copy_new(listed)
-            if not self.dry_run:
-                self.index.record_success(self.camera_id, _now_iso(self.now))
         except ViewerPresent:
             r.paused = True
-            if not self.dry_run:
-                self.index.record_success(self.camera_id, _now_iso(self.now))
         except DiskLow as exc:
             r.disk_low = True
             r.error = str(exc)
             logger.warning("%s: %s", self.camera_id, exc)
-        except (httpx.HTTPError, ShortDownload, OSError, ValueError) as exc:
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as exc:  # noqa: BLE001 - one camera's trouble must not stop the others
             r.error = f"{type(exc).__name__}: {exc}"
-            logger.warning("%s: sync failed: %s", self.camera_id, r.error)
-            if not self.dry_run:
-                self.index.record_failure(self.camera_id, r.error, _now_iso(self.now))
+            logger.warning("%s: sync failed: %s", self.camera_id, r.error, exc_info=not isinstance(exc, (httpx.HTTPError, ShortDownload, OSError)))
+        if self.dry_run or r.paused:
+            return r
+        if r.error:
+            self.index.record_failure(self.camera_id, r.error, _now_iso(self.now))
+        else:
+            self.index.record_success(self.camera_id, _now_iso(self.now))
         return r
 
     # -- steps ------------------------------------------------------------
@@ -208,6 +223,8 @@ class CameraSync:
                 continue
             try:
                 meta = json.loads(meta_path.read_text())
+                if meta.get("id") != entry.name:
+                    raise ValueError(f"meta.json names {meta.get('id')!r}")
                 row = _index_row(
                     self.camera_id,
                     meta,
@@ -231,7 +248,7 @@ class CameraSync:
     def _check_viewer(self) -> None:
         if self._last_status_at is not None and self.clock() - self._last_status_at < STATUS_RECHECK_SECONDS:
             return
-        if self._status().get("viewer_count", 0) > 0:
+        if _viewer_count(self._status()) > 0:
             logger.info("%s: a viewer appeared, stopping downloads this run", self.camera_id)
             raise ViewerPresent()
 
@@ -244,40 +261,50 @@ class CameraSync:
         """
         rows: dict[str, dict[str, Any]] = {}
         for row in self.client.iter_recordings(self.config.page_size):
-            if not _is_valid_id(row.get("id", "")):
-                logger.warning("%s: ignoring recording with odd id %r", self.camera_id, row.get("id"))
+            ts = self._row_ts(row)
+            if ts is None:
                 continue
-            if epoch(row["timestamp"]) < self.window_ts:
+            if ts < self.window_ts:
                 break
             rows[row["id"]] = row
         for row in self.client.iter_recordings(self.config.page_size, saved=True):
-            if _is_valid_id(row.get("id", "")):
+            if self._row_ts(row) is not None:
                 rows.setdefault(row["id"], row)
         return rows
 
+    def _row_ts(self, row: Any) -> int | None:
+        """The row's epoch, or None (logged) if the row is unusable."""
+        if not isinstance(row, dict) or not _is_valid_id(str(row.get("id", ""))):
+            logger.warning("%s: ignoring recording with odd id %r", self.camera_id, getattr(row, "get", lambda k, d=None: d)("id"))
+            return None
+        try:
+            return epoch(row["timestamp"])
+        except (KeyError, TypeError, ValueError):
+            logger.warning("%s: ignoring recording %s with bad timestamp %r", self.camera_id, row["id"], row.get("timestamp"))
+            return None
+
     def _refresh_flags(self, listed: dict[str, dict[str, Any]]) -> None:
-        """Mirror the node's flags onto clips the archive already holds. A
-        clip the node no longer lists keeps its last known flags."""
+        """Mirror the node's saved flag onto clips the archive already holds.
+        A clip the node no longer lists keeps its last known flags.
+
+        `analyzed` (and the cat/human flags that come with analysis) are not
+        mirrored here: the index's analyzed=1 means "this directory holds
+        the detections", and only _refresh_analysis may say so. Mirroring it
+        would hide a clip whose detections still need fetching from every
+        later run."""
         if self.dry_run:
             return
         seen_at = _now_iso(self.now)
         known = self.index.ids(self.camera_id)
         for rid in known & listed.keys():
-            row = listed[rid]
             self.index.update_flags(
-                self.camera_id,
-                rid,
-                saved=bool(row.get("saved")),
-                analyzed=bool(row.get("analyzed")),
-                has_cat=bool(row.get("has_cat")),
-                has_human=bool(row.get("has_human")),
-                last_seen_at=seen_at,
+                self.camera_id, rid, saved=bool(listed[rid].get("saved")), last_seen_at=seen_at
             )
 
-    def _refresh_analysis(self, listed: dict[str, dict[str, Any]], stale: list[dict[str, Any]]) -> None:
+    def _refresh_analysis(self, listed: dict[str, dict[str, Any]]) -> None:
         """Fetch detections, frames and the promoted thumbnail for clips that
         were copied before the node had analyzed them."""
-        for stored in stale:
+        for stored in self.index.unanalyzed(self.camera_id):
             row = listed.get(stored["id"])
             if row is None or not row.get("analyzed"):
                 continue
@@ -289,7 +316,12 @@ class CameraSync:
             clip_dir = safe_recording_dir(self.camera_dir, stored["id"])
             if clip_dir is None or not clip_dir.is_dir():
                 continue
-            self._fetch_analysis(stored["id"], clip_dir)
+            try:
+                self._fetch_analysis(stored["id"], clip_dir)
+            except BadClip as exc:
+                logger.warning("%s: not refreshing %s: %s", self.camera_id, stored["id"], exc)
+                self.result.skipped += 1
+                continue
             self._fetch_thumbnail(stored["id"], clip_dir)
             _atomic_write_json(clip_dir / META_NAME, _meta(self.camera_id, row, stored["archived_at"]))
             self.index.upsert(
@@ -310,7 +342,7 @@ class CameraSync:
         grace_ts = int((self.now - timedelta(seconds=self.config.analysis_grace_seconds)).timestamp())
         candidates = sorted(
             (row for rid, row in listed.items() if rid not in known),
-            key=lambda row: epoch(row["timestamp"]),
+            key=lambda row: epoch(row["timestamp"]),  # validated by _listing
             reverse=True,
         )
         for row in candidates:
@@ -334,7 +366,12 @@ class CameraSync:
                 continue
             self._check_viewer()
             self._check_disk()
-            copied = self._copy_clip(row)
+            try:
+                copied = self._copy_clip(row)
+            except BadClip as exc:
+                logger.warning("%s: skipping %s: %s", self.camera_id, rid, exc)
+                self.result.skipped += 1
+                continue
             if copied is None:
                 self.result.skipped += 1
                 continue
@@ -389,11 +426,13 @@ class CameraSync:
         payload = self.client.detections(rid)
         if payload is None:
             return
+        if not isinstance(payload, dict) or not isinstance(payload.get("frames", []), list):
+            raise BadClip("detections payload is not shaped as expected")
         frames_dir = clip_dir / "frames"
         for frame in payload.get("frames", []):
-            name = Path(str(frame.get("thumbnail", ""))).name
-            if not name or name != frame.get("thumbnail"):
-                continue
+            name = frame.get("thumbnail") if isinstance(frame, dict) else None
+            if not isinstance(name, str) or not FRAME_NAME.match(name):
+                raise BadClip(f"frame name {name!r} is not NNNNN.jpg")
             self.client.download(f"/recordings/{rid}/frames/{name}", frames_dir / name)
         _atomic_write_json(clip_dir / DETECTIONS_NAME, payload)
 

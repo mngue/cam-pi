@@ -188,13 +188,18 @@ class FakeNode:
         limit = int(query.get("limit", ["20"])[0])
         before = query.get("before", [None])[0]
         saved = query.get("saved", [None])[0]
-        rows = sorted(self.rows.values(), key=lambda r: r["timestamp"], reverse=True)
+        # Rows a test has deliberately made malformed sort last, like a node
+        # whose index got junk in it; the archive must survive them.
+        def sort_key(r):
+            return r["timestamp"] if isinstance(r, dict) and isinstance(r.get("timestamp"), str) else ""
+
+        rows = sorted(self.rows.values(), key=sort_key, reverse=True)
         if before is not None:
             cutoff = datetime.fromisoformat(before)
-            rows = [r for r in rows if datetime.fromisoformat(r["timestamp"]) < cutoff]
+            rows = [r for r in rows if not sort_key(r) or datetime.fromisoformat(r["timestamp"]) < cutoff]
         if saved is not None:
             want = saved == "true"
-            rows = [r for r in rows if r["saved"] == want]
+            rows = [r for r in rows if isinstance(r, dict) and r.get("saved") == want]
         page = rows[: limit + 1]
         return httpx.Response(
             200,

@@ -373,3 +373,135 @@ def test_odd_ids_from_the_node_are_refused(env):
 
     assert result.copied == 1
     assert env[1].ids("venus") == {rid}
+
+
+# -- regressions from the review ------------------------------------------
+
+
+def test_paused_run_does_not_hide_a_pending_analysis_refresh(env):
+    """Mirroring the node's analyzed=1 onto the row while paused used to make
+    the next run think the detections were already fetched."""
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=3), analyzed=False)
+    assert run(env, node).copied == 1
+
+    node.analyze(rid, has_cat=True, frames=1)
+    node.viewer_count = 1
+    assert run(env, node, now=NOW + timedelta(minutes=10)).paused is True
+    assert env[1].get("venus", rid)["analyzed"] is False
+
+    node.viewer_count = 0
+    result = run(env, node, now=NOW + timedelta(minutes=20))
+
+    assert result.refreshed == 1
+    assert env[1].get("venus", rid)["analyzed"] is True
+    assert env[1].get("venus", rid)["has_cat"] is True
+    assert clip_dir(env, rid).joinpath("detections.json").exists()
+
+
+def test_failed_refresh_is_retried_next_run(env):
+    node = FakeNode()
+    first = node.add(NOW - timedelta(hours=3), analyzed=False)
+    second = node.add(NOW - timedelta(hours=4), analyzed=False)
+    run(env, node)
+    node.analyze(first, frames=1)
+    node.analyze(second, frames=1)
+    node.truncate.add(f"/recordings/{first}/frames/00000.jpg")
+
+    bad = run(env, node, now=NOW + timedelta(minutes=10))
+    assert bad.error and "ShortDownload" in bad.error
+
+    # The failing run may have refreshed `second` before `first` broke; what
+    # matters is that nothing is marked analyzed without its detections, and
+    # the retry completes the rest.
+    assert not (env[1].get("venus", first)["analyzed"] and not clip_dir(env, first).joinpath("detections.json").exists())
+
+    node.truncate.clear()
+    good = run(env, node, now=NOW + timedelta(minutes=20))
+    assert good.error is None
+    assert env[1].get("venus", first)["analyzed"] and env[1].get("venus", second)["analyzed"]
+    assert clip_dir(env, first).joinpath("detections.json").exists()
+    assert clip_dir(env, second).joinpath("detections.json").exists()
+
+
+def test_bad_frame_name_skips_that_clip_only(env):
+    node = FakeNode()
+    bad = node.add(NOW - timedelta(hours=1), frames=1)
+    good = node.add(NOW - timedelta(hours=2), frames=1)
+    node.detections[bad]["frames"][0]["thumbnail"] = ".."
+
+    result = run(env, node)
+
+    assert result.error is None
+    assert result.copied == 1 and result.skipped == 1
+    assert env[1].ids("venus") == {good}
+    assert not clip_dir(env, bad).exists()
+    assert not clip_dir(env, bad + ".tmp").exists()
+    assert env[1].sync_state("venus")["last_success_at"] is not None
+
+
+def test_malformed_node_rows_do_not_abort_the_camera(env):
+    node = FakeNode()
+    good = node.add(NOW - timedelta(hours=1))
+    node.rows["2026-10-27_08-00-00"] = {"id": "2026-10-27_08-00-00", "timestamp": None, "saved": False, "analyzed": True}
+    node.rows["bogus"] = "not even a row"
+
+    result = run(env, node)
+
+    assert result.error is None
+    assert env[1].ids("venus") == {good}
+
+
+def test_an_unexpected_exception_is_recorded_as_a_camera_failure(env):
+    node = FakeNode()
+    node.add(NOW - timedelta(hours=1))
+    node.detections_broken = True
+    original = node.handle
+
+    def handle(request):
+        if request.url.path == "/status":
+            return __import__("httpx").Response(200, json={"viewer_count": None, "mode": None})
+        if request.url.path.endswith("/detections"):
+            return __import__("httpx").Response(200, json={"frames": "nope"})
+        return original(request)
+
+    node.handle = handle
+    import httpx
+
+    client = NodeClient("http://fake", httpx.Client(transport=httpx.MockTransport(handle), base_url="http://fake"))
+    config, index = env
+    result = sync_camera(CAMERA, client, index, config, now=NOW, disk_free=lambda p: 10**12)
+
+    # viewer_count: None is treated as 0; the junk detections payload skips
+    # that one clip; the camera itself still succeeds.
+    assert result.error is None and result.skipped == 1
+    assert index.sync_state("venus")["last_success_at"] is not None
+
+
+def test_disk_low_records_a_failure_so_alerts_can_fire(env):
+    node = FakeNode()
+    node.add(NOW - timedelta(hours=1))
+    config, index = env
+    low = ArchiveConfig(**{**config.__dict__, "min_free_bytes": 1024})
+
+    sync_camera(CAMERA, NodeClient("http://fake", node.client()), index, low, now=NOW, disk_free=lambda p: 512)
+
+    state = index.sync_state("venus")
+    assert state["consecutive_failures"] == 1 and "MB free" in state["last_error"]
+
+
+def test_reconcile_rejects_a_meta_whose_id_differs_from_the_directory(env):
+    node = FakeNode()
+    run(env, node)
+    config, index = env
+    d = config.clips_dir / "venus" / "2026-10-27_08-00-00"
+    d.mkdir(parents=True)
+    (d / "video.mp4").write_bytes(b"v")
+    (d / META_NAME).write_text(json.dumps({"id": "2026-10-27_09-00-00", "timestamp": "2026-10-27T08:00:00-05:00",
+                                           "size": 1, "analyzed": True, "has_cat": False, "has_human": False, "saved": False}))
+
+    result = run(env, node, now=NOW + timedelta(minutes=10))
+
+    assert result.reconciled == 0
+    assert not d.exists()
+    assert index.ids("venus") == set()

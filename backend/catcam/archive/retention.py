@@ -59,19 +59,37 @@ def enforce(
         index.prune(row["camera_id"], row["id"], reason="age", at=at)
         _delete_clip(config, row)
 
+    # Free space is read once and modelled from there: a dry run never frees
+    # anything, and in a real run a prune that frees less than the clip's
+    # recorded size (or nothing, because the directory was already gone)
+    # must not turn into a loop that empties the archive. The size cap is a
+    # backstop for the OS disk, not a licence to prune everything when the
+    # disk is full for some other reason (Plex, logs): once the clips can't
+    # fix it, stop and say so.
+    free_now = disk_free(config.clips_dir) if config.clips_dir.exists() else config.min_free_bytes
+    modelled_free = free_now + (freed if dry_run else 0)
+    if not dry_run and freed:
+        free_now = disk_free(config.clips_dir) if config.clips_dir.exists() else free_now
+        modelled_free = free_now
+
     def over_budget() -> str | None:
         total = index.total_bytes() - (freed if dry_run else 0)
         if total > config.max_bytes:
             return f"archive is {total // 1_048_576} MB, cap is {config.max_bytes // 1_048_576} MB"
-        if config.clips_dir.exists():
-            free = disk_free(config.clips_dir)
-            if free < config.min_free_bytes:
-                return f"{free // 1_048_576} MB free, floor is {config.min_free_bytes // 1_048_576} MB"
+        if modelled_free < config.min_free_bytes:
+            return f"{modelled_free // 1_048_576} MB free, floor is {config.min_free_bytes // 1_048_576} MB"
         return None
 
+    unsaved_bytes = sum(r["size"] for r in index.oldest_unsaved(limit=1_000_000) if (r["camera_id"], r["id"]) not in claimed)
+    if (reason := over_budget()) is not None and modelled_free < config.min_free_bytes and unsaved_bytes < (config.min_free_bytes - modelled_free):
+        logger.warning(
+            "retention: %s, and pruning every unsaved clip (%d MB) would not fix it; "
+            "something other than the archive is filling the disk. Pruning nothing.",
+            reason, unsaved_bytes // 1_048_576,
+        )
+        return freed
+
     while (reason := over_budget()) is not None:
-        # The window grows with what a dry run has claimed, so a long dry run
-        # over a very full archive can't run out of fresh candidates early.
         candidates = [
             r for r in index.oldest_unsaved(limit=50 + len(claimed))
             if (r["camera_id"], r["id"]) not in claimed
@@ -82,10 +100,12 @@ def enforce(
         row = candidates[0]
         logger.warning("retention: %s, pruning %s/%s", reason, row["camera_id"], row["id"])
         freed += row["size"]
+        claimed.add((row["camera_id"], row["id"]))
         if dry_run:
-            claimed.add((row["camera_id"], row["id"]))
+            modelled_free += row["size"]
             continue
         index.prune(row["camera_id"], row["id"], reason="size", at=at)
         _delete_clip(config, row)
+        modelled_free += row["size"]
 
     return freed
