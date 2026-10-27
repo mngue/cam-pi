@@ -16,7 +16,7 @@ DEPLOY_HOSTS ?= pi4cam officepi venus
 HOSTS ?= $(DEPLOY_HOSTS)
 export DEPLOY_USER ?= michael
 
-.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-logs
+.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-sync archive-logs
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -42,6 +42,7 @@ help:
 	@echo "  make install-jupiter     On jupiter (sudo): install the archive service, user and checkout"
 	@echo "  make update-jupiter      On jupiter: pull /opt/catcam and sync its deps (the timer picks it up)"
 	@echo "  make archive-stats       On jupiter: what the archive holds, per camera"
+	@echo "  make archive-sync        On jupiter: run a sync now (ARGS=\"--dry-run\", \"--camera venus --limit 5\")"
 	@echo "  make archive-logs        On jupiter: tail the archive sync logs"
 	@echo "  make svc-start           Install deps and start full app systemd service"
 	@echo "  make svc-stop            Stop and remove systemd service"
@@ -134,9 +135,12 @@ update:
 # from this one. No restart: the next timer run picks up the new code.
 JUPITER_CHECKOUT := /opt/catcam
 JUPITER_PY := $(JUPITER_CHECKOUT)/backend/.venv/bin/python
-# cd first: sudo keeps the caller's cwd, which catcam cannot read, and uv
-# searches the cwd for config.
+# cd first: sudo keeps the caller's cwd, which catcam cannot read. git and uv
+# run from catcam's home; python runs from the backend dir, where the catcam
+# package lives (pyproject has package = false, so it is not installed into
+# the venv).
 AS_CATCAM := cd /var/lib/catcam && sudo -H -u catcam env PATH=/usr/local/bin:/usr/bin:/bin CATCAM_DATA_DIR=/srv/catcam
+ARCHIVE := cd $(JUPITER_CHECKOUT)/backend && sudo -H -u catcam env CATCAM_DATA_DIR=/srv/catcam $(JUPITER_PY) -m catcam.archive
 
 install-jupiter:
 	sudo ./scripts/install-jupiter.sh
@@ -150,7 +154,10 @@ update-jupiter:
 	fi
 
 archive-stats:
-	$(AS_CATCAM) $(JUPITER_PY) -m catcam.archive stats
+	$(ARCHIVE) stats
+
+archive-sync:
+	$(ARCHIVE) sync $(ARGS)
 
 archive-logs:
 	journalctl -u catcam-archive -f --no-pager

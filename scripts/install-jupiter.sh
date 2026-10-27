@@ -173,9 +173,13 @@ has "cameras" and an "archive" block (see the spec's Configuration section):
 
   sudoedit $DATA_DIR/config.json
 
-Useful commands:
-  systemctl list-timers catcam-archive.timer
-  journalctl -u catcam-archive -f
-  sudo -u $SERVICE_USER CATCAM_DATA_DIR=$DATA_DIR $CHECKOUT/backend/.venv/bin/python -m catcam.archive stats
-  sudo -u $SERVICE_USER CATCAM_DATA_DIR=$DATA_DIR $CHECKOUT/backend/.venv/bin/python -m catcam.archive sync --dry-run
+Useful commands (from the dev checkout):
+  make archive-stats
+  make archive-sync ARGS="--dry-run"
+  make archive-sync ARGS="--camera venus --limit 5"
+  make archive-logs
+
+By hand, python must run from $CHECKOUT/backend (the catcam package lives
+there and is not installed into the venv):
+  cd $CHECKOUT/backend && sudo -u $SERVICE_USER CATCAM_DATA_DIR=$DATA_DIR .venv/bin/python -m catcam.archive stats
 EOF
