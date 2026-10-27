@@ -16,7 +16,7 @@ DEPLOY_HOSTS ?= pi4cam officepi venus
 HOSTS ?= $(DEPLOY_HOSTS)
 export DEPLOY_USER ?= michael
 
-.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi
+.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-logs
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -39,6 +39,10 @@ help:
 	@echo "  make deploy              Build the frontend and update every Pi (HOSTS=\"a b\" for some)"
 	@echo "  make setup-pi HOST=name  Bootstrap a new camera Pi, then deploy to it"
 	@echo "  make update              On a Pi: pull and apply the update (used by deploy)"
+	@echo "  make install-jupiter     On jupiter (sudo): install the archive service, user and checkout"
+	@echo "  make update-jupiter      On jupiter: pull /opt/catcam and sync its deps (the timer picks it up)"
+	@echo "  make archive-stats       On jupiter: what the archive holds, per camera"
+	@echo "  make archive-logs        On jupiter: tail the archive sync logs"
 	@echo "  make svc-start           Install deps and start full app systemd service"
 	@echo "  make svc-stop            Stop and remove systemd service"
 	@echo "  make svc-restart         Stop and reinstall systemd service"
@@ -125,6 +129,29 @@ setup-pi:
 # Pull first, then run the new update.sh, never the copy git is replacing.
 update:
 	old=$$(git rev-parse HEAD) && git pull --ff-only && ./scripts/update.sh $$old
+
+# jupiter runs the archive from its own checkout under the catcam user, not
+# from this one. No restart: the next timer run picks up the new code.
+JUPITER_CHECKOUT := /opt/catcam
+JUPITER_PY := $(JUPITER_CHECKOUT)/backend/.venv/bin/python
+AS_CATCAM := sudo -H -u catcam env PATH=/usr/local/bin:/usr/bin:/bin CATCAM_DATA_DIR=/srv/catcam
+
+install-jupiter:
+	sudo ./scripts/install-jupiter.sh
+
+update-jupiter:
+	@old=$$($(AS_CATCAM) git -C $(JUPITER_CHECKOUT) rev-parse HEAD); \
+	$(AS_CATCAM) git -C $(JUPITER_CHECKOUT) pull --ff-only; \
+	$(AS_CATCAM) UV_CACHE_DIR=/var/lib/catcam/.cache/uv /usr/local/bin/uv sync --python 3.13 --project $(JUPITER_CHECKOUT)/backend --no-dev; \
+	if ! $(AS_CATCAM) git -C $(JUPITER_CHECKOUT) diff --quiet $$old HEAD -- scripts/install-jupiter.sh; then \
+		echo "install-jupiter.sh changed; re-running it"; sudo $(JUPITER_CHECKOUT)/scripts/install-jupiter.sh; \
+	fi
+
+archive-stats:
+	$(AS_CATCAM) $(JUPITER_PY) -m catcam.archive stats
+
+archive-logs:
+	journalctl -u catcam-archive -f --no-pager
 
 svc-stop:
 	@SERVICE=catcam; \
