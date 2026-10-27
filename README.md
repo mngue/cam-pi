@@ -53,6 +53,23 @@ changes since then. The backend always resyncs, but if the failed deploy changed
    - Add it to the hub's `backend/config.json` `cameras` list, using its tailnet name
      (e.g. `http://<name>:8000`).
 
+## The archive on jupiter
+
+jupiter (the home server) keeps the last 30 days of every camera's clips, plus anything saved, in
+`/srv/catcam`, pulled from each Pi's API every 10 minutes. The Pis are untouched. Install once with
+`sudo` from a checkout on jupiter, then put the camera list and an `archive` block in
+`/srv/catcam/config.json`:
+
+```bash
+make install-jupiter
+sudoedit /srv/catcam/config.json      # cameras + {"archive": {}} is enough to start
+make archive-stats
+```
+
+Updates are `make update-jupiter`. The design, the config keys and the rollout steps are in
+`docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md` and
+`docs/superpowers/plans/2026-10-27-jupiter-main-store.md`.
+
 ## Development
 
 ```bash

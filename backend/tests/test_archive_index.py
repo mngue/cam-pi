@@ -1,0 +1,215 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from catcam.archive.index import ArchiveIndex, decode_cursor, encode_cursor, epoch
+
+EST = timezone(timedelta(hours=-5))
+EDT = timezone(timedelta(hours=-4))
+
+
+@pytest.fixture
+def index(tmp_path):
+    with ArchiveIndex(tmp_path / "archive.db") as idx:
+        yield idx
+
+
+def row(camera_id: str, when: datetime, **overrides):
+    timestamp = when.isoformat(timespec="seconds")
+    base = {
+        "camera_id": camera_id,
+        "id": when.strftime("%Y-%m-%d_%H-%M-%S"),
+        "ts": epoch(timestamp),
+        "timestamp": timestamp,
+        "size": 1000,
+        "analyzed": True,
+        "has_cat": False,
+        "has_human": False,
+        "saved": False,
+        "archived_at": "2026-10-27T12:00:00-04:00",
+        "last_seen_at": "2026-10-27T12:00:00-04:00",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_schema_version_is_recorded_and_reopen_is_idempotent(tmp_path):
+    path = tmp_path / "archive.db"
+    with ArchiveIndex(path) as idx:
+        assert idx.conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert idx.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    with ArchiveIndex(path) as idx:
+        assert idx.total_bytes() == 0
+
+
+def test_upsert_is_idempotent_and_clears_a_tombstone(index):
+    r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT))
+    index.upsert(r)
+    index.upsert(dict(r, size=2000))
+
+    assert index.get("venus", r["id"])["size"] == 2000
+    assert index.total_bytes() == 2000
+
+    assert index.prune("venus", r["id"], reason="age", at="2026-10-28T00:00:00-04:00")
+    assert index.is_pruned("venus", r["id"])
+    assert index.get("venus", r["id"]) is None
+    assert index.total_bytes() == 0
+
+    index.upsert(r)
+    assert not index.is_pruned("venus", r["id"])
+    assert index.get("venus", r["id"]) is not None
+
+
+def test_prune_of_a_missing_row_is_a_no_op(index):
+    assert index.prune("venus", "2026-01-01_00-00-00", reason="size", at="x") is False
+    assert not index.is_pruned("venus", "2026-01-01_00-00-00")
+
+
+def test_oldest_unsaved_orders_by_ts_across_cameras_and_dst(index):
+    # Fall-back: 01:30 EDT (05:30 UTC) happens before 01:15 EST (06:15 UTC),
+    # though "01:30-04:00" sorts after "01:15-05:00" as text.
+    before_fallback = datetime(2026, 11, 1, 1, 30, 0, tzinfo=EDT)
+    after_fallback = datetime(2026, 11, 1, 1, 15, 0, tzinfo=EST)
+    assert before_fallback.isoformat() > after_fallback.isoformat()  # text order is wrong
+    index.upsert(row("venus", after_fallback))
+    index.upsert(row("pi4cam", before_fallback))
+    index.upsert(row("venus", datetime(2026, 11, 2, 9, 0, 0, tzinfo=EST), saved=True))
+    index.upsert(row("pi4cam", datetime(2026, 11, 3, 9, 0, 0, tzinfo=EST)))
+
+    oldest = index.oldest_unsaved(limit=10)
+
+    assert [(r["camera_id"], r["timestamp"]) for r in oldest] == [
+        ("pi4cam", before_fallback.isoformat()),
+        ("venus", after_fallback.isoformat()),
+        ("pi4cam", "2026-11-03T09:00:00-05:00"),
+    ]
+    cutoff = epoch("2026-11-02T00:00:00-05:00")
+    assert len(index.unsaved_older_than(cutoff)) == 2
+
+
+def test_page_visits_every_row_once_when_cameras_share_a_second(index):
+    when = datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT)
+    expected = []
+    for minute in range(5):
+        at = when - timedelta(minutes=minute)
+        for cam in ("venus", "pi4cam", "officepi"):
+            index.upsert(row(cam, at))
+            expected.append((cam, at.strftime("%Y-%m-%d_%H-%M-%S")))
+
+    seen = []
+    cursor = None
+    pages = 0
+    while True:
+        rows, cursor = index.page(limit=4, cursor=cursor)
+        pages += 1
+        seen.extend((r["camera_id"], r["id"]) for r in rows)
+        if cursor is None:
+            break
+
+    assert pages == 4
+    assert sorted(seen) == sorted(expected)
+    assert len(seen) == len(set(seen))
+    # Newest first, and within a second the cameras in a stable order.
+    assert seen[0][1] == when.strftime("%Y-%m-%d_%H-%M-%S")
+    assert [c for c, _ in seen[:3]] == ["venus", "pi4cam", "officepi"]
+
+
+def test_page_filters(index):
+    when = datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT)
+    index.upsert(row("venus", when, has_cat=True))
+    index.upsert(row("venus", when - timedelta(minutes=1), has_human=True, saved=True))
+    index.upsert(row("pi4cam", when - timedelta(minutes=2), has_cat=True, saved=True))
+
+    assert len(index.page(subject="cat")[0]) == 2
+    assert len(index.page(subject="human")[0]) == 1
+    assert len(index.page(saved=True)[0]) == 2
+    assert len(index.page(camera_id="pi4cam")[0]) == 1
+    assert len(index.page(camera_id="venus", subject="cat")[0]) == 1
+    assert index.page(camera_id="nope")[0] == []
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {},
+        {"cursor": True},
+        {"camera_id": "venus"},
+        {"camera_id": "venus", "cursor": True},
+        {"subject": "cat"},
+        {"subject": "cat", "cursor": True},
+        {"saved": True},
+        {"saved": True, "cursor": True},
+    ],
+)
+def test_page_shapes_use_an_index_without_a_temp_sort(index, shape):
+    when = datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT)
+    for minute in range(50):
+        index.upsert(row("venus", when - timedelta(minutes=minute), has_cat=minute % 2 == 0))
+        index.upsert(row("pi4cam", when - timedelta(minutes=minute), saved=minute % 5 == 0))
+    index.conn.execute("ANALYZE")
+
+    plan = index.page_plan(**shape)
+
+    assert any("USING" in step and "INDEX" in step for step in plan), plan
+    assert not any("TEMP B-TREE" in step for step in plan), plan
+
+
+def test_cursor_round_trips_and_rejects_junk():
+    cursor = encode_cursor(1761580800, "venus", "2026-10-27_12-00-00")
+    assert decode_cursor(cursor) == (1761580800, "venus", "2026-10-27_12-00-00")
+    with pytest.raises(ValueError):
+        decode_cursor("not-base64!!")
+    with pytest.raises(ValueError):
+        decode_cursor(encode_cursor(1, "a", "b")[:-3] + "zzz")
+
+
+def test_sync_state_and_alerts(index):
+    now = datetime(2026, 10, 27, 18, 0, 0, tzinfo=EDT)
+    index.record_failure("venus", "connect error", (now - timedelta(hours=7)).isoformat())
+    index.record_failure("venus", "connect error", (now - timedelta(hours=1)).isoformat())
+    index.record_success("pi4cam", (now - timedelta(minutes=5)).isoformat())
+    index.record_failure("officepi", "off", (now - timedelta(hours=1)).isoformat())
+
+    assert index.sync_state("venus")["consecutive_failures"] == 2
+    assert index.sync_state("pi4cam")["consecutive_failures"] == 0
+
+    due = index.due_alerts(now, after_hours=6)
+    assert [d["camera_id"] for d in due] == ["venus"]
+
+    index.mark_alerted("venus", now.isoformat())
+    assert index.due_alerts(now + timedelta(hours=1), after_hours=6) == []
+    # A day later venus is due again, and officepi (down for 26 h) for the first time.
+    later = now + timedelta(hours=25)
+    assert sorted(d["camera_id"] for d in index.due_alerts(later, after_hours=6)) == ["officepi", "venus"]
+    index.mark_alerted("officepi", later.isoformat())
+
+    index.record_success("venus", later.isoformat())
+    assert index.sync_state("venus")["last_error"] is None
+    assert index.sync_state("venus")["failing_since"] is None
+    assert index.due_alerts(later + timedelta(hours=1), after_hours=6) == []
+
+
+def test_alert_after_a_success_counts_from_that_success(index):
+    now = datetime(2026, 10, 27, 18, 0, 0, tzinfo=EDT)
+    index.record_success("venus", (now - timedelta(hours=3)).isoformat())
+    index.record_failure("venus", "timeout", (now - timedelta(hours=2)).isoformat())
+
+    assert index.due_alerts(now, after_hours=6) == []
+    assert [d["camera_id"] for d in index.due_alerts(now + timedelta(hours=4), after_hours=6)] == ["venus"]
+
+
+def test_stats_covers_cameras_with_and_without_rows(index):
+    when = datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT)
+    index.upsert(row("venus", when, size=10))
+    index.upsert(row("venus", when - timedelta(hours=1), size=20, saved=True))
+    index.record_success("venus", when.isoformat())
+    index.record_failure("officepi", "off", when.isoformat())
+
+    stats = {s["camera_id"]: s for s in index.stats()}
+
+    assert stats["venus"]["count"] == 2
+    assert stats["venus"]["bytes"] == 30
+    assert stats["venus"]["saved"] == 1
+    assert stats["venus"]["oldest"] == "2026-10-27T11:00:00-04:00"
+    assert stats["officepi"]["count"] == 0
+    assert stats["officepi"]["last_error"] == "off"

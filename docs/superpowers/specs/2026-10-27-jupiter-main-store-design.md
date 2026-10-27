@@ -91,9 +91,9 @@ teaches the whole app, see Quick wins and shared groundwork). On jupiter that is
 | Live view | Pause a camera's downloads while its `/status` `viewer_count` is above 0. Re-check before a clip once 15 s have passed since the last check | A Pi 4's MJPEG stream already needs ~30 Mbit/s. `mode` isn't enough: it reads `recording` while someone watches a motion clip being recorded. Not every clip, because each `/status` loads every recording row on the node (see Quick wins). |
 | Download check | Compare bytes written to `Content-Length` | The listing's `size` is the whole recording directory (`storage.directory_size`), not the video, so it can't verify a download. |
 | Ordering key | An epoch `ts` integer parsed from the offset-aware timestamp | Text order is wrong across the DST fall-back hour (`01:30-04:00` sorts after `01:15-05:00` but happened first), and an integer compares cleanly across cameras. |
-| Retention | Prune unsaved clips older than `max_age_days`. As a backstop, prune the oldest unsaved clips while total size exceeds `max_bytes` (default 100 GB) or free space on the clips disk is below `min_free_bytes` (default 20 GB). Saved clips are never pruned | The age rule does the real work. The size rules only fire if something goes wrong and keep the OS SSD from filling. |
+| Retention | Prune unsaved clips older than `max_age_days`. As a backstop, prune the oldest unsaved clips while total size exceeds `max_bytes` (default 100 GB) or free space on the clips disk is below `min_free_bytes` (default 20 GB). Saved clips are never pruned. If free space is low by more than every unsaved clip adds up to, prune nothing and warn: something else is filling the disk | The age rule does the real work. The size rules only fire if something goes wrong and keep the OS SSD from filling, but they must never empty the archive because Plex or logs filled the shared SSD. |
 | Crash safety | Retention writes the tombstone before deleting the directory. At the start of each run, any clip directory with no index row is re-indexed from its `meta.json` if it has one (written last, so it marks a complete clip), otherwise deleted. Files added to an existing clip (analysis refresh) go through `.part` + `os.replace()` | A kill between rename and index write would otherwise leave a directory that blocks the next copy of that clip, and a kill between delete and prune would leave a row phase 2 serves as a 404. |
-| Sync health | A `sync_state` row per camera (`last_success_at`, `last_error`, `consecutive_failures`), shown by `stats`. An ntfy alert through the configured `ntfy_topic` when a camera hasn't synced for `alert_after_hours` (6) or a run exits with an error, at most once a day per cause. Run-level alert times live in `alert-state.json` beside the index, since a bad config means the index is never opened | A broken config or a dead node otherwise fails quietly every 10 minutes for days, or alerts every 10 minutes. Phase 2's UI can show the same rows. |
+| Sync health | A `sync_state` row per camera (`last_success_at`, `last_error`, `failing_since`, `consecutive_failures`), shown by `stats`. Every run records a success or a failure per camera (a disk-low stop is a failure); a viewer pause records nothing. Alerts go only to cameras still in `config.json`. An ntfy alert through the configured `ntfy_topic` when a camera hasn't synced for `alert_after_hours` (6) or a run exits with an error, at most once a day per cause. Run-level alert times live in `alert-state.json` beside the index, since a bad config means the index is never opened | A broken config or a dead node otherwise fails quietly every 10 minutes for days, or alerts every 10 minutes. Phase 2's UI can show the same rows. |
 | Tombstones | Pruning moves the row from `recordings` to a `pruned` table. Sync never copies a pruned clip again unless the node now lists it as saved | venus keeps clips for months, so without a tombstone a size-pruned clip it still lists would be downloaded again every run. A separate table keeps `recordings` to live clips only, so its indexes and listings never skip tombstones. |
 | Schedule | systemd timer every 10 minutes running a oneshot `python -m catcam.archive sync` | systemd won't start a oneshot that is still running, so a long first backfill can't overlap itself. A oneshot also picks up new code on its next run with no restart. |
 | Offline nodes | Log and skip a node whose `/status` fails, then catch up on a later run | officepi is off for days at a time. |
@@ -147,9 +147,9 @@ CREATE TABLE IF NOT EXISTS recordings (
   PRIMARY KEY (camera_id, id)
 );
 CREATE INDEX IF NOT EXISTS rec_ts      ON recordings(ts, camera_id, id);
-CREATE INDEX IF NOT EXISTS rec_cam_ts  ON recordings(camera_id, ts);
+CREATE INDEX IF NOT EXISTS rec_cam_ts  ON recordings(camera_id, ts, id);
 CREATE INDEX IF NOT EXISTS rec_cat_ts  ON recordings(ts, camera_id, id) WHERE has_cat = 1;
-CREATE INDEX IF NOT EXISTS rec_cam_cat ON recordings(camera_id, ts)     WHERE has_cat = 1;
+CREATE INDEX IF NOT EXISTS rec_cam_cat ON recordings(camera_id, ts, id) WHERE has_cat = 1;
 CREATE INDEX IF NOT EXISTS rec_saved   ON recordings(ts, camera_id, id) WHERE saved = 1;
 
 CREATE TABLE IF NOT EXISTS sync_state (
@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
   last_success_at       TEXT,
   last_error            TEXT,
   last_error_at         TEXT,
+  failing_since         TEXT,            -- first failure of the current streak; alerts measure from here
   consecutive_failures  INTEGER NOT NULL DEFAULT 0,
   last_alert_at         TEXT
 );
@@ -175,8 +176,10 @@ CREATE TABLE IF NOT EXISTS pruned (
   camera_id DESC, id DESC LIMIT n + 1`. Paging on `ts` alone would drop clips when two cameras record in
   the same second. The API hands the frontend an opaque cursor (base64url of the three values), never a
   timestamp.
-- **Every index column is ascending.** SQLite walks them backwards for `DESC` order. A `ts DESC` index
-  with an ascending tiebreak made SQLite add a temp B-tree sort.
+- **Every index column is ascending, and the per-camera indexes end in `id`.** SQLite walks them
+  backwards for `DESC` order. A `ts DESC` index with an ascending tiebreak made SQLite add a temp
+  B-tree sort, and so did `(camera_id, ts)` without `id`: the `ORDER BY ... id DESC` tiebreak needs the
+  index to cover it. `test_page_shapes_use_an_index_without_a_temp_sort` guards every page shape.
 - **Measured on jupiter** with 500k synthetic rows over three cameras (SQLite 3.49): a 21-row page took
   ~0.03 ms for all cameras, cat-only, or one camera, each a covering-index search. The same query against
   a `ts DESC` index took 27 ms. "Newest cat clip per camera" through `rec_cam_cat` took 0.005 ms, which
@@ -224,8 +227,10 @@ Pis go through the API), and three cameras make ~55k rows a year.
   1. `status()`. On error, record it in `sync_state` and return. If `viewer_count` is above 0, log and return without
      downloading.
   2. List the node's recordings newest-first until they fall outside the window, plus `?saved=true`,
-     then update `saved`, `analyzed`, `has_cat`, `has_human` and `last_seen_at`
-     for clips already in the index.
+     then update `saved` and `last_seen_at` for clips already in the index. `analyzed`, `has_cat` and
+     `has_human` are never mirrored from the listing: in the index they mean "this directory holds the
+     detections", and only the analysis refresh may set them. Mirroring them would hide a clip whose
+     detections still need fetching from every later run (a review found exactly that).
   3. For indexed clips that are now analyzed but weren't when copied, fetch `detections.json`, its
      frames, and `thumbnail_sm.jpg` again.
   4. Copy new clips newest first. Skip clips in `pruned` (unless the node now lists them as saved),
@@ -264,6 +269,10 @@ thumbnails get the node's full-frame fallback saved as `thumbnail_sm.jpg`; phase
 
 - **The run is killed between steps.** The next run's reconcile re-indexes complete clip directories
   from `meta.json` and deletes incomplete ones; a pruned row whose directory survived is deleted then.
+- **A node's JSON is malformed** (a null timestamp, a frame named `..`, a non-dict row). The row or
+  clip is skipped with a warning; frame names must match `NNNNN.jpg`. Nothing a node sends can abort
+  the run for the other cameras: every exception in one camera's sync is recorded as that camera's
+  failure.
 - **A node goes away mid-download.** The `.part` and `.tmp/` are left behind and the camera is skipped.
   The next run deletes the `.tmp/` and starts that clip again. Clips are small, so there's no ranged
   resume.
