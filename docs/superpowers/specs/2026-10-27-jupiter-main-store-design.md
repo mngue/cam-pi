@@ -47,13 +47,16 @@ worth keeping is saved in the UI. So jupiter keeps a rolling 30-day window plus 
 
 ## Data on jupiter
 
-`CATCAM_DATA_DIR` (new, see Quick wins and shared groundwork) points every data path at one directory.
-On jupiter that is `/srv/catcam`:
+`CATCAM_DATA_DIR` points the archive at one directory; in phase 1 only `catcam/archive/` reads it (phase 2
+teaches the whole app, see Quick wins and shared groundwork). On jupiter that is `/srv/catcam`:
 
 ```
 /srv/catcam/                 catcam:catcam, mode 750
   config.json                mode 600, written by catcam.config.store
   archive.db                 the index (+ -wal, -shm)
+  archive.lock               flock held by a running sync
+  alert-state.json           last alert time per run-level cause
+  archive.env                NTFY_TOPIC=… for the unit, so a bad config can still alert
   clips/<camera_id>/<recording_id>/
     video.mp4
     thumbnail_sm.jpg
@@ -77,7 +80,9 @@ On jupiter that is `/srv/catcam`:
 | Code location | New `backend/catcam/archive/` package in this repo | Reuses `config/store.py`, the timestamp helpers, httpx and the test helpers. It must not import `catcam.camera` or `catcam.state`, so it runs on x86 with no picamera2. `catcam.config.store` and `catcam.recordings.timestamps` already import only the standard library. |
 | Camera list | jupiter's own `config.json` `cameras` block (the hub format: `id`, `name`, `url`) | Same registry the hub uses, so phase 2 needs no new config. |
 | Archive settings | A new top-level `archive` block in the same `config.json` | `store.py` preserves unknown top-level keys, so the Settings modal can't wipe it. |
-| Bad config | Refuse to run (exit 2) if `config.json` is missing or has no `archive` dict | `store.load()` never raises and degrades a broken file to defaults. For the archive, silently using defaults could mean no cameras, or a smaller cap that deletes real clips. A corrupt file shows up as a missing `archive` block. |
+| Bad config | The archive opens `config.json` itself with `json.load` and refuses to run (exit 2) if the file is missing, corrupt, or has no `archive` dict | `store.load()` never raises and degrades a broken file to defaults; it belongs to the Pi app and phase 1 leaves it alone. For the archive, silently using defaults could mean no cameras, or a smaller cap that deletes real clips. |
+| Pi code | Phase 1 adds `catcam/archive/` and nothing else the Pis run. The `CATCAM_DATA_DIR` refactor of `store.py` and the state machine is phase 2 work | A `make deploy` during phase 1 must ship no behavior change to a camera. Q1 and Q2 are optional Pi deploys the user schedules. |
+| One run at a time | `sync` holds an exclusive `flock` on `archive.lock`; a second run exits 0 with a log line | systemd prevents two timer runs, but not a manual run beside a timer run. Both start by deleting `.tmp/` folders, so overlap would corrupt the other's clip in progress. |
 | Window | Copy only clips newer than `max_age_days` (default 30), plus saved clips of any age. One setting for all cameras | About 15 GB per camera, ~45 GB for three, and a first backfill of ~30 GB instead of ~165 GB. pi4cam's oldest clips (the next its cleanup deletes) date from April, so nothing inside the window is at risk on any Pi. |
 | Order | Cameras one after another, newest clip first within each | With the window, no Pi is about to delete an in-window clip (pi4cam's oldest date from April), so there is nothing to rescue first. Newest-first makes the archive useful immediately and doesn't spend the first backfill on clips that age out within days. A long venus run can't starve pi4cam, so threads buy nothing. |
 | Listing | Page the node's listing newest-first only until clips fall outside the window, plus one `?saved=true` listing for older saved clips | About 8 requests per camera per run instead of ~65 for all 12.8k venus rows. The cost: an old saved clip unsaved on the Pi stays saved on jupiter. |
@@ -88,7 +93,7 @@ On jupiter that is `/srv/catcam`:
 | Ordering key | An epoch `ts` integer parsed from the offset-aware timestamp | Text order is wrong across the DST fall-back hour (`01:30-04:00` sorts after `01:15-05:00` but happened first), and an integer compares cleanly across cameras. |
 | Retention | Prune unsaved clips older than `max_age_days`. As a backstop, prune the oldest unsaved clips while total size exceeds `max_bytes` (default 100 GB) or free space on the clips disk is below `min_free_bytes` (default 20 GB). Saved clips are never pruned | The age rule does the real work. The size rules only fire if something goes wrong and keep the OS SSD from filling. |
 | Crash safety | Retention writes the tombstone before deleting the directory. At the start of each run, any clip directory with no index row is re-indexed from its `meta.json` if it has one (written last, so it marks a complete clip), otherwise deleted. Files added to an existing clip (analysis refresh) go through `.part` + `os.replace()` | A kill between rename and index write would otherwise leave a directory that blocks the next copy of that clip, and a kill between delete and prune would leave a row phase 2 serves as a 404. |
-| Sync health | A `sync_state` row per camera (`last_success_at`, `last_error`, `consecutive_failures`), shown by `stats`. An ntfy alert through the configured `ntfy_topic` when a camera hasn't synced for 6 hours or a run exits with an error, at most once a day per cause | A broken config or a dead node otherwise fails quietly every 10 minutes for days. Phase 2's UI can show the same rows. |
+| Sync health | A `sync_state` row per camera (`last_success_at`, `last_error`, `consecutive_failures`), shown by `stats`. An ntfy alert through the configured `ntfy_topic` when a camera hasn't synced for `alert_after_hours` (6) or a run exits with an error, at most once a day per cause. Run-level alert times live in `alert-state.json` beside the index, since a bad config means the index is never opened | A broken config or a dead node otherwise fails quietly every 10 minutes for days, or alerts every 10 minutes. Phase 2's UI can show the same rows. |
 | Tombstones | Pruning moves the row from `recordings` to a `pruned` table. Sync never copies a pruned clip again unless the node now lists it as saved | venus keeps clips for months, so without a tombstone a size-pruned clip it still lists would be downloaded again every run. A separate table keeps `recordings` to live clips only, so its indexes and listings never skip tombstones. |
 | Schedule | systemd timer every 10 minutes running a oneshot `python -m catcam.archive sync` | systemd won't start a oneshot that is still running, so a long first backfill can't overlap itself. A oneshot also picks up new code on its next run with no restart. |
 | Offline nodes | Log and skip a node whose `/status` fails, then catch up on a later run | officepi is off for days at a time. |
@@ -353,7 +358,7 @@ and whether settings are relayed or edited on the node directly.
 
 Independent of the phases, and worth doing first:
 
-- **`CATCAM_DATA_DIR`.** Today `config.json` (and the legacy `settings.json`/`cameras.json`) hang off
+- **`CATCAM_DATA_DIR` for the whole app (phase 2).** Today `config.json` (and the legacy `settings.json`/`cameras.json`) hang off
   `store.BACKEND_DIR`, `recordings/` is relative to the working directory
   (`CameraStateMachine(recordings_dir="recordings")`), `recordings.db` sits next to it, and `models/` is
   next to the code (`detection.MODELS_DIR`). One env var, defaulting to `backend/`, moves all of them,
@@ -416,6 +421,15 @@ edits, and never reads data a dev process can reach.
 
 Generic home-server rules (layout, sudo, firewall, DNS fallback, Compose for Pi-hole and later Plex)
 live in the `~/homeserver` repo (`github.com/mngue/homeserver`), not here.
+
+## Privacy
+
+Claude never opens, fetches, decodes or displays recordings, thumbnails, frames, snapshots or streams,
+from the repo, `/srv/catcam`, a Pi over SSH, or the camera API. Tests use generated bytes.
+Verification uses hashes, sizes, counts, `meta.json`, `archive.db` and `stats`; any step that needs
+eyes on a clip is the user's. `/srv/catcam` being mode 750 under `catcam` enforces this on jupiter;
+the camera API and SSH to pi4cam remain technically reachable from `michael` and are covered by the
+rule, not by a lock.
 
 ## Out of scope (phase 1)
 
