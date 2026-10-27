@@ -147,9 +147,9 @@ CREATE TABLE IF NOT EXISTS recordings (
   PRIMARY KEY (camera_id, id)
 );
 CREATE INDEX IF NOT EXISTS rec_ts      ON recordings(ts, camera_id, id);
-CREATE INDEX IF NOT EXISTS rec_cam_ts  ON recordings(camera_id, ts);
+CREATE INDEX IF NOT EXISTS rec_cam_ts  ON recordings(camera_id, ts, id);
 CREATE INDEX IF NOT EXISTS rec_cat_ts  ON recordings(ts, camera_id, id) WHERE has_cat = 1;
-CREATE INDEX IF NOT EXISTS rec_cam_cat ON recordings(camera_id, ts)     WHERE has_cat = 1;
+CREATE INDEX IF NOT EXISTS rec_cam_cat ON recordings(camera_id, ts, id) WHERE has_cat = 1;
 CREATE INDEX IF NOT EXISTS rec_saved   ON recordings(ts, camera_id, id) WHERE saved = 1;
 
 CREATE TABLE IF NOT EXISTS sync_state (
@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
   last_success_at       TEXT,
   last_error            TEXT,
   last_error_at         TEXT,
+  failing_since         TEXT,            -- first failure of the current streak; alerts measure from here
   consecutive_failures  INTEGER NOT NULL DEFAULT 0,
   last_alert_at         TEXT
 );
@@ -175,8 +176,10 @@ CREATE TABLE IF NOT EXISTS pruned (
   camera_id DESC, id DESC LIMIT n + 1`. Paging on `ts` alone would drop clips when two cameras record in
   the same second. The API hands the frontend an opaque cursor (base64url of the three values), never a
   timestamp.
-- **Every index column is ascending.** SQLite walks them backwards for `DESC` order. A `ts DESC` index
-  with an ascending tiebreak made SQLite add a temp B-tree sort.
+- **Every index column is ascending, and the per-camera indexes end in `id`.** SQLite walks them
+  backwards for `DESC` order. A `ts DESC` index with an ascending tiebreak made SQLite add a temp
+  B-tree sort, and so did `(camera_id, ts)` without `id`: the `ORDER BY ... id DESC` tiebreak needs the
+  index to cover it. `test_page_shapes_use_an_index_without_a_temp_sort` guards every page shape.
 - **Measured on jupiter** with 500k synthetic rows over three cameras (SQLite 3.49): a 21-row page took
   ~0.03 ms for all cameras, cat-only, or one camera, each a covering-index search. The same query against
   a `ts DESC` index took 27 ms. "Newest cat clip per camera" through `rec_cam_cat` took 0.005 ms, which
