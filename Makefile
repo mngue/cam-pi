@@ -135,29 +135,30 @@ update:
 # from this one. No restart: the next timer run picks up the new code.
 JUPITER_CHECKOUT := /opt/catcam
 JUPITER_PY := $(JUPITER_CHECKOUT)/backend/.venv/bin/python
-# cd first: sudo keeps the caller's cwd, which catcam cannot read. git and uv
-# run from catcam's home; python runs from the backend dir, where the catcam
-# package lives (pyproject has package = false, so it is not installed into
-# the venv).
-AS_CATCAM := cd /var/lib/catcam && sudo -H -u catcam env PATH=/usr/local/bin:/usr/bin:/bin CATCAM_DATA_DIR=/srv/catcam
-ARCHIVE := cd $(JUPITER_CHECKOUT)/backend && sudo -H -u catcam env CATCAM_DATA_DIR=/srv/catcam $(JUPITER_PY) -m catcam.archive
+# sudo keeps the caller's cwd, which catcam cannot read, and uv searches the
+# cwd for config, so every command changes directory *as catcam* (inside the
+# sudo) before running. git and uv run from catcam's home; python from the
+# backend dir, where the catcam package lives (pyproject has package = false,
+# so it is not installed into the venv).
+AS_CATCAM := sudo -H -u catcam env PATH=/usr/local/bin:/usr/bin:/bin CATCAM_DATA_DIR=/srv/catcam sh -c
+ARCHIVE := $(AS_CATCAM) 'cd $(JUPITER_CHECKOUT)/backend && exec $(JUPITER_PY) -m catcam.archive "$$@"' --
 
 install-jupiter:
 	sudo ./scripts/install-jupiter.sh
 
 update-jupiter:
-	@old=$$($(AS_CATCAM) git -C $(JUPITER_CHECKOUT) rev-parse HEAD); \
-	$(AS_CATCAM) git -C $(JUPITER_CHECKOUT) pull --ff-only; \
-	$(AS_CATCAM) UV_CACHE_DIR=/var/lib/catcam/.cache/uv /usr/local/bin/uv sync --python 3.13 --project $(JUPITER_CHECKOUT)/backend --no-dev; \
-	if ! $(AS_CATCAM) git -C $(JUPITER_CHECKOUT) diff --quiet $$old HEAD -- scripts/install-jupiter.sh; then \
-		echo "install-jupiter.sh changed; re-running it"; sudo $(JUPITER_CHECKOUT)/scripts/install-jupiter.sh; \
-	fi
+	@$(AS_CATCAM) 'cd /var/lib/catcam \
+		&& old=$$(git -C $(JUPITER_CHECKOUT) rev-parse HEAD) \
+		&& git -C $(JUPITER_CHECKOUT) pull --ff-only \
+		&& UV_CACHE_DIR=/var/lib/catcam/.cache/uv /usr/local/bin/uv sync --python 3.13 --project $(JUPITER_CHECKOUT)/backend --no-dev \
+		&& if git -C $(JUPITER_CHECKOUT) diff --quiet $$old HEAD -- scripts/install-jupiter.sh; then exit 0; else exit 3; fi' \
+	|| { rc=$$?; [ $$rc -eq 3 ] || exit $$rc; echo "install-jupiter.sh changed; re-running it"; sudo $(JUPITER_CHECKOUT)/scripts/install-jupiter.sh; }
 
 archive-stats:
-	$(ARCHIVE) stats
+	@$(ARCHIVE) stats
 
 archive-sync:
-	$(ARCHIVE) sync $(ARGS)
+	@$(ARCHIVE) sync $(ARGS)
 
 archive-logs:
 	journalctl -u catcam-archive -f --no-pager
