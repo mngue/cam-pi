@@ -25,8 +25,10 @@ log() { printf '\n==> %s\n' "$*"; }
 
 as_catcam() {
     # A clean environment: the service user's own HOME, PATH and uv config,
-    # never the invoking user's. -H for HOME, env for the rest.
-    sudo -H -u "$SERVICE_USER" env PATH="/usr/local/bin:/usr/bin:/bin" HOME="$SERVICE_HOME" "$@"
+    # never the invoking user's. Runs from $SERVICE_HOME, because sudo keeps
+    # the caller's working directory (the dev checkout under /home, which
+    # catcam cannot read) and uv searches it for config before anything else.
+    (cd "$SERVICE_HOME" && sudo -H -u "$SERVICE_USER" env PATH="/usr/local/bin:/usr/bin:/bin" HOME="$SERVICE_HOME" "$@")
 }
 
 # -- user and directories ---------------------------------------------------

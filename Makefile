@@ -134,7 +134,9 @@ update:
 # from this one. No restart: the next timer run picks up the new code.
 JUPITER_CHECKOUT := /opt/catcam
 JUPITER_PY := $(JUPITER_CHECKOUT)/backend/.venv/bin/python
-AS_CATCAM := sudo -H -u catcam env PATH=/usr/local/bin:/usr/bin:/bin CATCAM_DATA_DIR=/srv/catcam
+# cd first: sudo keeps the caller's cwd, which catcam cannot read, and uv
+# searches the cwd for config.
+AS_CATCAM := cd /var/lib/catcam && sudo -H -u catcam env PATH=/usr/local/bin:/usr/bin:/bin CATCAM_DATA_DIR=/srv/catcam
 
 install-jupiter:
 	sudo ./scripts/install-jupiter.sh
