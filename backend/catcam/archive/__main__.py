@@ -1,0 +1,223 @@
+"""python -m catcam.archive: the archive's command line.
+
+    sync [--camera ID] [--limit N] [--dry-run]   copy from every node, then prune
+    stats                                        what the archive holds
+
+Exit codes: 0 on success (including a run that skipped a locked archive or
+an offline camera), 2 on a bad config, 1 on an unexpected failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import logging
+import os
+import shutil
+import sys
+from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from catcam.archive import alerts, retention
+from catcam.archive.client import NodeClient, make_http_client
+from catcam.archive.config import ArchiveConfig, ArchiveConfigError, data_dir, load_archive_config
+from catcam.archive.index import ArchiveIndex
+from catcam.archive.sync import sync_camera
+
+logger = logging.getLogger("catcam.archive")
+
+EXIT_OK = 0
+EXIT_FAILURE = 1
+EXIT_CONFIG = 2
+
+
+def _configure_logging() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m catcam.archive", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("sync", help="copy new clips from every camera node, then prune")
+    run.add_argument("--camera", metavar="ID", help="only this camera")
+    run.add_argument("--limit", type=int, metavar="N", help="copy at most N clips per camera")
+    run.add_argument("--dry-run", action="store_true", help="report what would change; touch nothing")
+
+    sub.add_parser("stats", help="clips, bytes and sync state per camera")
+    return parser.parse_args(argv)
+
+
+class _Lock:
+    """An exclusive flock on the archive, released on exit. A second sync
+    beside a timer run would delete the other's .tmp/ clip in progress."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.handle = None
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = self.path.open("a+")
+        try:
+            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.handle.close()
+            self.handle = None
+            return False
+        return True
+
+    def release(self) -> None:
+        if self.handle is not None:
+            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            self.handle.close()
+            self.handle = None
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).astimezone()
+
+
+def cmd_sync(
+    args: argparse.Namespace,
+    config: ArchiveConfig,
+    cameras: list[dict[str, Any]],
+    *,
+    now: datetime,
+    http_for: Callable[[dict[str, Any]], httpx.Client],
+    ntfy: httpx.Client,
+    disk_free: Callable[[Path], int],
+) -> int:
+    if args.camera:
+        cameras = [c for c in cameras if c["id"] == args.camera]
+        if not cameras:
+            logger.error("no camera with id %r in config.json", args.camera)
+            return EXIT_FAILURE
+    if not cameras:
+        logger.warning("no cameras configured; nothing to sync")
+
+    lock = _Lock(config.lock_path)
+    if not args.dry_run and not lock.acquire():
+        logger.info("another sync holds %s; leaving it to finish", config.lock_path)
+        return EXIT_OK
+    try:
+        with ArchiveIndex(config.db_path) as index:
+            totals = {"copied": 0, "skipped": 0, "refreshed": 0, "bytes": 0}
+            disk_low = False
+            for camera in cameras:
+                with http_for(camera) as http:
+                    client = NodeClient(camera["url"], http)
+                    result = sync_camera(
+                        camera, client, index, config,
+                        now=now, dry_run=args.dry_run, limit=args.limit, disk_free=disk_free,
+                    )
+                for key in totals:
+                    totals[key] += getattr(result, key)
+                disk_low = disk_low or result.disk_low
+                state = "paused (viewer)" if result.paused else "error" if result.error else "ok"
+                logger.info(
+                    "%s: %s, copied %d (%d MB), refreshed %d, skipped %d, reconciled %d%s",
+                    camera["id"], state, result.copied, result.bytes // 1_048_576,
+                    result.refreshed, result.skipped, result.reconciled,
+                    f": {result.error}" if result.error else "",
+                )
+                if args.dry_run:
+                    for item in result.planned:
+                        logger.info("  would %s %s/%s", item["action"], camera["id"], item["id"])
+                if disk_low:
+                    break
+            freed = retention.enforce(index, config, now=now, disk_free=disk_free, dry_run=args.dry_run)
+            logger.info(
+                "total: copied %d clips (%d MB), refreshed %d, skipped %d; retention %s %d MB%s",
+                totals["copied"], totals["bytes"] // 1_048_576, totals["refreshed"], totals["skipped"],
+                "would free" if args.dry_run else "freed", freed // 1_048_576,
+                "" if not args.dry_run else " (dry run, nothing written)",
+            )
+            if not args.dry_run:
+                alerts.camera_alerts(
+                    index, topic=config.ntfy_topic, after_hours=config.alert_after_hours, now=now, http=ntfy
+                )
+    finally:
+        lock.release()
+    return EXIT_OK
+
+
+def cmd_stats(config: ArchiveConfig, *, disk_free: Callable[[Path], int]) -> int:
+    with ArchiveIndex(config.db_path) as index:
+        rows = index.stats()
+        total = index.total_bytes()
+    print(f"{'camera':<12} {'clips':>6} {'saved':>6} {'GB':>7}  {'oldest':<25} {'newest':<25} last sync")
+    for row in rows:
+        last = row["last_success_at"] or "never"
+        if row["last_error"]:
+            last += f"  ERROR {row['last_error']}"
+        print(
+            f"{row['camera_id']:<12} {row['count']:>6} {row['saved'] or 0:>6} "
+            f"{(row['bytes'] or 0) / 1e9:>7.2f}  {row['oldest'] or '-':<25} {row['newest'] or '-':<25} {last}"
+        )
+    free = disk_free(config.clips_dir) if config.clips_dir.exists() else disk_free(config.data_dir)
+    print(
+        f"\ntotal {total / 1e9:.2f} GB of {config.max_bytes / 1e9:.0f} GB cap; "
+        f"{free / 1e9:.1f} GB free on {config.clips_dir} (floor {config.min_free_bytes / 1e9:.0f} GB)"
+    )
+    return EXIT_OK
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    now: datetime | None = None,
+    http_for: Callable[[dict[str, Any]], httpx.Client] | None = None,
+    ntfy: httpx.Client | None = None,
+    disk_free: Callable[[Path], int] | None = None,
+) -> int:
+    """Entry point. The keyword arguments exist for tests."""
+    _configure_logging()
+    args = _parse_args(argv)
+    now = now or _now()
+    http_for = http_for or (lambda camera: make_http_client())
+    ntfy = ntfy or httpx.Client()
+    disk_free = disk_free or (lambda p: shutil.disk_usage(p).free)
+
+    try:
+        config, cameras = load_archive_config()
+    except ArchiveConfigError as exc:
+        logger.error("%s", exc)
+        alerts.run_alert(
+            data_dir() / "alert-state.json",
+            cause="config",
+            topic=os.environ.get("NTFY_TOPIC", ""),
+            message=f"The archive can't run: {exc}",
+            now=now,
+            http=ntfy,
+        )
+        return EXIT_CONFIG
+
+    try:
+        if args.command == "sync":
+            return cmd_sync(args, config, cameras, now=now, http_for=http_for, ntfy=ntfy, disk_free=disk_free)
+        if args.command == "stats":
+            return cmd_stats(config, disk_free=disk_free)
+        return EXIT_FAILURE
+    except Exception as exc:  # noqa: BLE001 - the timer needs a non-zero exit, not a traceback alone
+        logger.exception("sync failed")
+        alerts.run_alert(
+            config.alert_state_path,
+            cause="crash",
+            topic=config.ntfy_topic,
+            message=f"The archive sync crashed: {type(exc).__name__}: {exc}",
+            now=now,
+            http=ntfy,
+        )
+        return EXIT_FAILURE
+
+
+if __name__ == "__main__":
+    sys.exit(main())
