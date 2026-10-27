@@ -50,6 +50,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     run.add_argument("--camera", metavar="ID", help="only this camera")
     run.add_argument("--limit", type=int, metavar="N", help="copy at most N clips per camera")
     run.add_argument("--dry-run", action="store_true", help="report what would change; touch nothing")
+    run.add_argument("--verbose", action="store_true", help="with --dry-run: list every clip, not just the first few")
 
     sub.add_parser("stats", help="clips, bytes and sync state per camera")
     return parser.parse_args(argv)
@@ -134,8 +135,15 @@ def cmd_sync(
                     f": {result.error}" if result.error else "",
                 )
                 if args.dry_run:
-                    for item in result.planned:
-                        logger.info("  would %s %s/%s", item["action"], camera["id"], item["id"])
+                    # One line per clip is right for a capped run and noise
+                    # for a backfill of thousands: show the newest few and
+                    # the oldest, with the count, unless asked for all.
+                    planned = result.planned
+                    shown = planned if args.verbose or len(planned) <= 12 else planned[:10] + planned[-2:]
+                    for i, item in enumerate(shown):
+                        if not args.verbose and len(planned) > 12 and i == 10:
+                            logger.info("  ... %d more (--verbose lists them) ...", len(planned) - 12)
+                        logger.info("  would %s %s/%s (%d KB)", item["action"], camera["id"], item["id"], item.get("size", 0) // 1024)
                 if result.disk_low and not retention_ran:
                     # Free what the rules allow, once, then carry on with the
                     # remaining cameras. If it's still low they'll each stop
