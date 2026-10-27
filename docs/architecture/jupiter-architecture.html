@@ -1,0 +1,545 @@
+<title>Cat Cam and jupiter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout: one reading column; diagrams and tables break out to a wider measure. Palette borrows the Cat Cam UI: softened slate, one teal accent. */
+:root {
+  --bg: #f4f7f8;
+  --panel: #ffffff;
+  --fg: #17232b;
+  --muted: #55656f;
+  --line: #c9d4da;
+  --accent: #0b7f8c;
+  --accent-soft: #dff1f3;
+  --code-bg: #e8eef1;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121b21; --panel: #19252d; --fg: #dbe5ea; --muted: #93a5af; --line: #33444f;
+    --accent: #4fc6d3; --accent-soft: #163a41; --code-bg: #213039; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121b21; --panel: #19252d; --fg: #dbe5ea; --muted: #93a5af; --line: #33444f;
+  --accent: #4fc6d3; --accent-soft: #163a41; --code-bg: #213039; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 72px;
+}
+main { max-width: 1040px; margin: 0 auto; display: grid; gap: 56px; }
+.prose { max-width: 68ch; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 2.9rem); font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; font-weight: 600; }
+h3 { font-size: 1.15rem; font-weight: 600; }
+p { margin: 0; }
+section { display: grid; gap: 18px; }
+.eyebrow {
+  font: 500 0.75rem/1 var(--font-mono); text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent);
+}
+header { display: grid; gap: 14px; }
+.lede { font-size: 1.1rem; color: var(--muted); max-width: 64ch; }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--code-bg); padding: 0.08em 0.35em; border-radius: 4px; }
+
+figure { margin: 0; display: grid; gap: 12px; }
+.diagram {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px; overflow-x: auto;
+}
+.diagram svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--fg); }
+figcaption { color: var(--muted); font-size: 0.92rem; max-width: 72ch; }
+
+/* SVG parts, styled from the page so the drawing follows the theme */
+.box { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+.box-group { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.box-key { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+.box-off { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.t-name { font: 600 14px var(--font-display); fill: currentColor; }
+.t-group { font: 600 17px var(--font-display); fill: currentColor; }
+.t-sub { font: 400 11.5px var(--font-body); fill: var(--muted); }
+.t-mono { font: 400 11px var(--font-mono); fill: var(--muted); }
+.t-edge { font: 500 11.5px var(--font-body); fill: currentColor; }
+.t-edge-accent { font: 600 11.5px var(--font-body); fill: var(--accent); }
+.edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.edge-accent { fill: none; stroke: var(--accent); stroke-width: 2; }
+.edge-thin { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.badge { fill: var(--panel); stroke: currentColor; stroke-width: 1.5; }
+.badge-accent { fill: var(--panel); stroke: var(--accent); stroke-width: 2; }
+.t-badge { font: 600 11px var(--font-mono); fill: currentColor; }
+.t-badge-accent { font: 600 11px var(--font-mono); fill: var(--accent); }
+.dot { fill: var(--accent); }
+.key { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--fg); font: 600 0.72rem/1 var(--font-mono); }
+.key.accent { border-color: var(--accent); color: var(--accent); }
+.head { fill: currentColor; }
+.head-accent { fill: var(--accent); }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 0.92rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font: 600 0.72rem/1.3 var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); background: var(--code-bg); }
+tr:last-child td { border-bottom: 0; }
+td.host { font-family: var(--font-display); font-weight: 600; white-space: nowrap; }
+tbody tr.group td { background: var(--accent-soft); font: 600 0.8rem/1.3 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.phase { display: inline-block; font: 500 0.72rem/1 var(--font-mono); padding: 4px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.phase.now { border-color: var(--accent); color: var(--accent); }
+
+ol.steps { margin: 0; padding-left: 1.4em; display: grid; gap: 8px; max-width: 72ch; }
+ol.steps li::marker { font-family: var(--font-mono); color: var(--accent); }
+
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.note { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; }
+.note p { font-size: 0.95rem; }
+
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<main>
+  <header>
+    <span class="eyebrow">cam-pi · architecture</span>
+    <h1>Cat Cam and jupiter</h1>
+    <p class="lede">How the camera Pis and jupiter divide the work: where every piece of data lives, which machine asks which for what, and how that changes from phase 1 (jupiter copies clips) to the end state (jupiter is the main store and the UI).</p>
+  </header>
+
+  <section>
+    <span class="eyebrow">Phase 1 · being built now</span>
+    <h2>Pis serve, jupiter copies</h2>
+    <p class="prose">Nothing changes on the Pis. Each one still records, analyzes, serves its own UI and keeps its own recordings. jupiter adds a timer job that reads each Pi's existing API every 10 minutes and copies the last 30 days of clips, plus every saved clip, into its own store. It only ever sends GET requests.</p>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1000 680" role="img" aria-label="Phase 1: your devices talk to each Pi directly; jupiter's catcam-archive job pulls clips from every Pi with GET requests into /srv/catcam; Pi-hole on jupiter answers DNS; Pis and the archive send alerts through ntfy.sh.">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="head"/>
+            </marker>
+          </defs>
+
+          <!-- Your devices -->
+          <rect class="box" x="20" y="230" width="170" height="110" rx="8"/>
+          <text class="t-name" x="105" y="268" text-anchor="middle">Your devices</text>
+          <text class="t-sub" x="105" y="290" text-anchor="middle">MacBook, phone</text>
+          <text class="t-sub" x="105" y="308" text-anchor="middle">over Tailscale</text>
+
+          <!-- jupiter -->
+          <rect class="box-group" x="300" y="130" width="380" height="420" rx="12"/>
+          <text class="t-group" x="320" y="160">jupiter</text>
+          <text class="t-mono" x="320" y="180">firewall: LAN → 53, 80, 22 only · tailnet → all</text>
+
+          <rect class="box" x="320" y="200" width="340" height="80" rx="8"/>
+          <text class="t-name" x="490" y="232" text-anchor="middle">catcam-archive</text>
+          <text class="t-sub" x="490" y="254" text-anchor="middle">oneshot job, systemd timer every 10 min, user catcam</text>
+
+          <rect class="box-key" x="320" y="320" width="340" height="90" rx="8"/>
+          <text class="t-name" x="490" y="350" text-anchor="middle">/srv/catcam</text>
+          <text class="t-mono" x="490" y="372" text-anchor="middle">archive.db · clips/&lt;camera&gt;/&lt;id&gt;/ · config.json</text>
+          <text class="t-sub" x="490" y="392" text-anchor="middle">catcam:catcam, mode 750, unreadable to michael</text>
+
+          <rect class="box" x="320" y="440" width="160" height="90" rx="8"/>
+          <text class="t-name" x="400" y="472" text-anchor="middle">Pi-hole</text>
+          <text class="t-sub" x="400" y="492" text-anchor="middle">Docker, host network</text>
+          <text class="t-mono" x="400" y="512" text-anchor="middle">:53 DNS · :80 admin</text>
+
+          <rect class="box" x="500" y="440" width="160" height="90" rx="8"/>
+          <text class="t-name" x="580" y="472" text-anchor="middle">Dev checkout</text>
+          <text class="t-mono" x="580" y="492" text-anchor="middle">~/dev/cam-pi</text>
+          <text class="t-sub" x="580" y="512" text-anchor="middle">make dev :3000 :8000</text>
+
+          <!-- Pis -->
+          <rect class="box" x="790" y="150" width="190" height="110" rx="8"/>
+          <text class="t-name" x="885" y="184" text-anchor="middle">venus</text>
+          <text class="t-sub" x="885" y="206" text-anchor="middle">:8000 API + UI</text>
+          <text class="t-mono" x="885" y="226" text-anchor="middle">recordings/ · recordings.db</text>
+
+          <rect class="box" x="790" y="290" width="190" height="110" rx="8"/>
+          <text class="t-name" x="885" y="324" text-anchor="middle">pi4cam</text>
+          <text class="t-sub" x="885" y="346" text-anchor="middle">:8000 API + UI</text>
+          <text class="t-mono" x="885" y="366" text-anchor="middle">SD card, 99% full</text>
+
+          <rect class="box-off" x="790" y="430" width="190" height="110" rx="8"/>
+          <text class="t-name" x="885" y="464" text-anchor="middle">officepi</text>
+          <text class="t-sub" x="885" y="486" text-anchor="middle">:8000 API + UI</text>
+          <text class="t-mono" x="885" y="506" text-anchor="middle">often powered off</text>
+
+          <!-- Pi bus -->
+          <line class="edge-thin" x1="770" y1="205" x2="770" y2="485"/>
+          <line class="edge-thin" x1="770" y1="205" x2="790" y2="205"/>
+          <line class="edge-thin" x1="770" y1="345" x2="790" y2="345"/>
+          <line class="edge-thin" x1="770" y1="485" x2="790" y2="485"/>
+
+          <!-- Devices to Pis, directly -->
+          <path class="edge" d="M105 230 V96 H770 V201" marker-end="url(#arr)"/>
+          <text class="t-edge" x="437" y="86" text-anchor="middle">UI, /stream, /status, /recordings: straight to each Pi</text>
+
+          <!-- Archive pulls from Pis -->
+          <path class="edge-accent" d="M660 240 H766" marker-end="url(#arr)" style="color: var(--accent)"/>
+          <text class="t-edge-accent" x="713" y="228" text-anchor="middle">GET only</text>
+
+          <!-- Archive writes store -->
+          <line class="edge" x1="490" y1="280" x2="490" y2="316" marker-end="url(#arr)"/>
+          <text class="t-edge" x="500" y="303">writes</text>
+
+          <!-- DNS -->
+          <path class="edge" d="M105 340 V485 H316" marker-end="url(#arr)"/>
+          <text class="t-edge" x="210" y="476" text-anchor="middle">DNS lookups</text>
+
+          <!-- ntfy -->
+          <rect class="box" x="790" y="600" width="190" height="60" rx="8"/>
+          <text class="t-name" x="885" y="626" text-anchor="middle">ntfy.sh</text>
+          <text class="t-sub" x="885" y="646" text-anchor="middle">push to your phone</text>
+          <line class="edge" x1="885" y1="540" x2="885" y2="596" marker-end="url(#arr)"/>
+          <text class="t-edge" x="895" y="574">motion</text>
+          <path class="edge" d="M600 550 V630 H786" marker-end="url(#arr)"/>
+          <text class="t-edge" x="693" y="620" text-anchor="middle">sync alerts</text>
+        </svg>
+      </div>
+      <figcaption>Phase 1. Browsers still talk to each Pi directly, as they do today. jupiter's archive job is a second client of the same Pi API, and the teal arrow is the only new traffic. Every Pi gets the same treatment; the vertical line stands for "each Pi".</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <span class="eyebrow">Phase 1 · one sync run</span>
+    <h2>What the archive job does every 10 minutes</h2>
+    <ol class="steps">
+      <li><strong>Read the config</strong> from <code>/srv/catcam/config.json</code>. If it's missing or has no <code>archive</code> block, exit with code 2 and change nothing.</li>
+      <li><strong>Reconcile</strong> each camera's clip folders: delete half-built <code>.tmp/</code> folders, re-index complete clips from their <code>meta.json</code>, delete incomplete ones.</li>
+      <li><strong>Ask the Pi</strong> <code>GET /status</code>. If it doesn't answer, record the failure and move to the next camera. If someone is watching (<code>viewer_count &gt; 0</code>), skip downloads this run.</li>
+      <li><strong>List</strong> <code>GET /recordings?limit=200&amp;before=…</code> newest first until clips are older than 30 days, plus one <code>GET /recordings?saved=true</code>. About 8 requests per camera.</li>
+      <li><strong>Update flags</strong> (saved, analyzed, cat, person) on clips jupiter already has, and fetch detections and the improved thumbnail for clips the Pi has since analyzed.</li>
+      <li><strong>Copy new clips, newest first.</strong> Per clip: the MP4, the small thumbnail, detections and annotated frames if analyzed, then <code>meta.json</code>. Each clip is assembled in a temporary folder and renamed into place. It re-checks <code>/status</code> every 15 seconds and stops if a viewer appears.</li>
+      <li><strong>Prune</strong> unsaved clips older than 30 days, then the oldest unsaved clips if the archive exceeds 100 GB or the disk drops below 20 GB free. Saved clips are never pruned.</li>
+      <li><strong>Alert</strong> through ntfy if a camera hasn't synced for 6 hours or the run failed, at most once a day per cause.</li>
+    </ol>
+  </section>
+
+  <section>
+    <span class="eyebrow">Data</span>
+    <h2>Where everything lives</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Machine</th><th>Path</th><th>What's in it</th><th>How long it's kept</th></tr></thead>
+        <tbody>
+          <tr class="group"><td colspan="4">Each camera Pi</td></tr>
+          <tr><td class="host">Pi</td><td><code>backend/recordings/&lt;id&gt;/</code></td><td><code>video.mp4</code>, <code>thumbnail.jpg</code>, <code>thumbnail_sm.jpg</code>, annotated <code>frames/</code></td><td>Until free space drops below 1 GB or the clip passes <code>retention_days</code>. Saved clips are never deleted.</td></tr>
+          <tr><td class="host">Pi</td><td><code>backend/recordings.db</code></td><td>Recording index, detections, the saved flag, resource history</td><td>Rows follow the clips</td></tr>
+          <tr><td class="host">Pi</td><td><code>backend/config.json</code></td><td>That camera's settings (motion, ignore zones, notifications), and a <code>cameras</code> list on a hub</td><td>Permanent</td></tr>
+          <tr class="group"><td colspan="4">jupiter</td></tr>
+          <tr><td class="host">jupiter</td><td><code>/srv/catcam/config.json</code></td><td>The <code>cameras</code> list (venus, pi4cam, officepi) and the <code>archive</code> settings</td><td>Permanent</td></tr>
+          <tr><td class="host">jupiter</td><td><code>/srv/catcam/archive.db</code></td><td><code>recordings</code> across all cameras, <code>pruned</code> tombstones, <code>sync_state</code> per camera. Becomes the UI's database in phase 2.</td><td>Stays on the SSD</td></tr>
+          <tr><td class="host">jupiter</td><td><code>/srv/catcam/clips/&lt;camera&gt;/&lt;id&gt;/</code></td><td><code>video.mp4</code>, <code>thumbnail_sm.jpg</code>, <code>detections.json</code>, <code>frames/</code>, <code>meta.json</code></td><td>30 days, saved clips forever. Moves to the HDD at <code>/mnt/data/catcam/clips</code> later.</td></tr>
+          <tr><td class="host">jupiter</td><td><code>/srv/pihole/</code></td><td>Pi-hole settings, blocklists, query log</td><td>Permanent</td></tr>
+          <tr><td class="host">jupiter</td><td><code>/opt/catcam</code></td><td>The production checkout on <code>main</code>, run as <code>catcam</code> with uv-managed Python 3.13</td><td>Updated by <code>make update-jupiter</code></td></tr>
+          <tr><td class="host">jupiter</td><td><code>~/dev/cam-pi</code>, <code>~/homeserver</code></td><td>Your dev checkout, and the Pi-hole and firewall setup (on GitHub)</td><td>Code only, no footage</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Requests</span>
+    <h2>Who asks whom for what</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>From → to</th><th>Request</th><th>When</th><th>Phase</th></tr></thead>
+        <tbody>
+          <tr><td class="host">Browser → Pi :8000</td><td>The UI, <code>GET /stream</code> (MJPEG, about 30 Mbit/s), <code>/status</code>, <code>/recordings</code>, thumbnails and clips</td><td>While a camera is open: <code>/status</code> every 2 s on Live, <code>/recordings</code> every 30 s</td><td><span class="phase now">today</span></td></tr>
+          <tr><td class="host">Browser → every Pi</td><td>Dashboard cards: <code>/recordings?limit=1</code>, <code>?subject=cat&amp;limit=1</code>, <code>/status</code></td><td>Every 10 to 30 s per card, one set per camera</td><td><span class="phase now">today</span></td></tr>
+          <tr><td class="host">jupiter → Pi :8000</td><td><code>GET /status</code></td><td>Start of each run, then every 15 s while copying</td><td><span class="phase now">1</span></td></tr>
+          <tr><td class="host">jupiter → Pi :8000</td><td><code>GET /recordings</code> (window pages plus <code>?saved=true</code>)</td><td>Each run, about 8 requests</td><td><span class="phase now">1</span></td></tr>
+          <tr><td class="host">jupiter → Pi :8000</td><td><code>GET /recordings/{id}</code>, <code>/thumbnail</code>, <code>/detections</code>, <code>/frames/{name}</code></td><td>Once per new clip, again when analysis finishes</td><td><span class="phase now">1</span></td></tr>
+          <tr><td class="host">Pi → ntfy.sh</td><td>Motion notification</td><td>On motion, at most every 5 minutes</td><td><span class="phase now">today</span></td></tr>
+          <tr><td class="host">jupiter → ntfy.sh</td><td>Sync alert</td><td>6 hours without a successful sync, at most once a day</td><td><span class="phase now">1</span></td></tr>
+          <tr><td class="host">LAN devices → jupiter :53</td><td>DNS lookups through Pi-hole, with the router (192.168.0.1) as fallback</td><td>Always</td><td><span class="phase now">today</span></td></tr>
+          <tr><td class="host">Browser → jupiter :8100</td><td>The UI, <code>/api/recordings?cursor=…</code> across all cameras, clip media</td><td>While the UI is open</td><td><span class="phase">2</span></td></tr>
+          <tr><td class="host">jupiter → Pi :8000</td><td>Relayed <code>/stream</code> (one upstream per viewer), <code>/snapshot</code>, <code>/settings</code>, <code>/recordings/start</code></td><td>When a browser asks jupiter for them</td><td><span class="phase">2</span></td></tr>
+          <tr><td class="host">Pi → jupiter :8100</td><td><code>PUT /api/ingest/{camera}/{id}</code> with a SHA-256, then the Pi deletes its copy</td><td>After each clip, paused while someone watches</td><td><span class="phase">4</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Phases 2 to 4 · the end state</span>
+    <h2>jupiter serves, Pis capture</h2>
+    <p class="prose">Later phases move the UI, detection and storage to jupiter. The browser talks only to jupiter, which relays the live stream from the Pi. Each Pi records, detects motion and keeps a small buffer until jupiter confirms it has the clip.</p>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1000 400" role="img" aria-label="End state: your devices talk only to jupiter's catcam-server on port 8100; jupiter relays the live stream from the Pis; Pis upload each clip to jupiter's ingest; jupiter runs detection and holds the main store.">
+          <defs>
+            <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="head"/>
+            </marker>
+            <marker id="arr2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="head-accent"/>
+            </marker>
+          </defs>
+
+          <rect class="box" x="20" y="60" width="170" height="110" rx="8"/>
+          <text class="t-name" x="105" y="98" text-anchor="middle">Your devices</text>
+          <text class="t-sub" x="105" y="120" text-anchor="middle">MacBook, phone</text>
+          <text class="t-sub" x="105" y="138" text-anchor="middle">over Tailscale</text>
+
+          <rect class="box-group" x="300" y="30" width="380" height="340" rx="12"/>
+          <text class="t-group" x="320" y="58">jupiter</text>
+
+          <rect class="box" x="320" y="76" width="340" height="74" rx="8"/>
+          <text class="t-name" x="490" y="106" text-anchor="middle">catcam-server :8100</text>
+          <text class="t-sub" x="490" y="128" text-anchor="middle">UI · listing across cameras · media · stream relay</text>
+
+          <rect class="box" x="320" y="170" width="160" height="74" rx="8"/>
+          <text class="t-name" x="400" y="200" text-anchor="middle">Detection</text>
+          <text class="t-sub" x="400" y="222" text-anchor="middle">YOLO on jupiter's CPU</text>
+
+          <rect class="box" x="500" y="170" width="160" height="74" rx="8"/>
+          <text class="t-name" x="580" y="200" text-anchor="middle">Ingest</text>
+          <text class="t-sub" x="580" y="222" text-anchor="middle">push, plus pull to reconcile</text>
+
+          <rect class="box-key" x="320" y="270" width="340" height="80" rx="8"/>
+          <text class="t-name" x="490" y="300" text-anchor="middle">Main store</text>
+          <text class="t-mono" x="490" y="322" text-anchor="middle">archive.db (SSD) · clips/ (HDD)</text>
+
+          <rect class="box" x="790" y="40" width="190" height="90" rx="8"/>
+          <text class="t-name" x="885" y="72" text-anchor="middle">venus</text>
+          <text class="t-sub" x="885" y="94" text-anchor="middle">capture · motion · buffer</text>
+          <rect class="box" x="790" y="155" width="190" height="90" rx="8"/>
+          <text class="t-name" x="885" y="187" text-anchor="middle">pi4cam</text>
+          <text class="t-sub" x="885" y="209" text-anchor="middle">capture · motion · buffer</text>
+          <rect class="box-off" x="790" y="270" width="190" height="90" rx="8"/>
+          <text class="t-name" x="885" y="302" text-anchor="middle">officepi</text>
+          <text class="t-sub" x="885" y="324" text-anchor="middle">capture · motion · buffer</text>
+
+          <line class="edge-thin" x1="770" y1="85" x2="770" y2="315"/>
+          <line class="edge-thin" x1="770" y1="85" x2="790" y2="85"/>
+          <line class="edge-thin" x1="770" y1="200" x2="790" y2="200"/>
+          <line class="edge-thin" x1="770" y1="315" x2="790" y2="315"/>
+
+          <line class="edge" x1="190" y1="113" x2="316" y2="113" marker-end="url(#arr2)"/>
+          <text class="t-edge" x="246" y="104" text-anchor="middle">UI + API</text>
+
+          <line class="edge" x1="660" y1="100" x2="766" y2="100" marker-end="url(#arr2)"/>
+          <text class="t-edge" x="713" y="90" text-anchor="middle">relay /stream</text>
+
+          <line class="edge-accent" x1="770" y1="207" x2="664" y2="207" marker-end="url(#arr2a)"/>
+          <text class="t-edge-accent" x="717" y="197" text-anchor="middle">PUT clip</text>
+
+          <line class="edge" x1="580" y1="244" x2="580" y2="266" marker-end="url(#arr2)"/>
+          <line class="edge" x1="400" y1="244" x2="400" y2="266" marker-end="url(#arr2)"/>
+          <text class="t-edge" x="410" y="260">detections</text>
+          <text class="t-edge" x="590" y="260">writes</text>
+        </svg>
+      </div>
+      <figcaption>End state (phases 2 to 4). The browser's arrow now ends at jupiter instead of the Pis, and the clip arrow reverses: the Pi pushes each finished clip (teal) instead of jupiter pulling it. Motion alerts still go from each Pi to ntfy, so they work when jupiter is down.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <span class="eyebrow">Final architecture</span>
+    <h2>Every part, every connection</h2>
+    <p class="prose">The end state in full: what runs on jupiter and on each Pi, where the data sits, and every connection between them. Each arrow has a letter, and the table under the diagram says what travels on it and when.</p>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1100 690" role="img" aria-label="Final architecture: your tailnet devices use only jupiter's catcam-server on port 8100, which relays live streams from the Pis and receives each clip they upload; jupiter's analyzer and sync job write into the main store; home LAN devices use jupiter only for DNS; Pis and jupiter send alerts through ntfy.sh.">
+          <defs>
+            <marker id="arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="head"/>
+            </marker>
+            <marker id="arr3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="head-accent"/>
+            </marker>
+          </defs>
+
+          <!-- Clients -->
+          <rect class="box" x="20" y="100" width="180" height="100" rx="8"/>
+          <text class="t-name" x="110" y="136" text-anchor="middle">Your devices</text>
+          <text class="t-sub" x="110" y="158" text-anchor="middle">MacBook, phone</text>
+          <text class="t-sub" x="110" y="176" text-anchor="middle">over Tailscale</text>
+
+          <rect class="box" x="20" y="500" width="180" height="100" rx="8"/>
+          <text class="t-name" x="110" y="536" text-anchor="middle">Home LAN devices</text>
+          <text class="t-sub" x="110" y="558" text-anchor="middle">TV, guests, the Pis</text>
+          <text class="t-sub" x="110" y="576" text-anchor="middle">no Tailscale</text>
+
+          <!-- jupiter -->
+          <rect class="box-group" x="250" y="30" width="530" height="600" rx="12"/>
+          <text class="t-group" x="270" y="60">jupiter</text>
+          <text class="t-mono" x="270" y="80">firewall: LAN → 53, 80, 22 only · tailnet → all</text>
+
+          <rect class="box" x="270" y="100" width="490" height="100" rx="8"/>
+          <text class="t-name" x="290" y="128">catcam-server :8100</text>
+          <text class="t-sub" x="290" y="150">UI, /api/recordings across all cameras, clip media</text>
+          <text class="t-sub" x="290" y="168">relays /stream, /snapshot, /settings to the Pis</text>
+          <text class="t-sub" x="290" y="186">ingest: PUT /api/ingest, checked by token and SHA-256</text>
+
+          <rect class="box" x="270" y="230" width="235" height="80" rx="8"/>
+          <text class="t-name" x="387" y="260" text-anchor="middle">Analyzer</text>
+          <text class="t-sub" x="387" y="280" text-anchor="middle">YOLO on each new clip</text>
+          <text class="t-mono" x="387" y="298" text-anchor="middle">Nice 10 · CPUWeight 50</text>
+
+          <rect class="box" x="525" y="230" width="235" height="80" rx="8"/>
+          <text class="t-name" x="642" y="260" text-anchor="middle">Sync job</text>
+          <text class="t-sub" x="642" y="280" text-anchor="middle">pull to catch missed uploads</text>
+          <text class="t-mono" x="642" y="298" text-anchor="middle">timer, every 10 min</text>
+
+          <rect class="box-key" x="270" y="340" width="490" height="120" rx="8"/>
+          <text class="t-name" x="290" y="368">Main store · user catcam, mode 750</text>
+          <text class="t-mono" x="290" y="392">/srv/catcam (SSD)</text>
+          <text class="t-sub" x="290" y="410">config.json · archive.db: recordings, detections, pruned, sync_state</text>
+          <text class="t-mono" x="290" y="432">/mnt/data/catcam/clips (HDD)</text>
+          <text class="t-sub" x="290" y="450">&lt;camera&gt;/&lt;id&gt;/ video.mp4 · thumbnail_sm.jpg · frames/ · meta.json</text>
+
+          <rect class="box" x="270" y="490" width="150" height="110" rx="8"/>
+          <text class="t-name" x="345" y="522" text-anchor="middle">Pi-hole</text>
+          <text class="t-sub" x="345" y="544" text-anchor="middle">Docker Compose</text>
+          <text class="t-mono" x="345" y="564" text-anchor="middle">:53 · :80</text>
+          <text class="t-mono" x="345" y="582" text-anchor="middle">/srv/pihole</text>
+
+          <rect class="box-off" x="440" y="490" width="150" height="110" rx="8"/>
+          <text class="t-name" x="515" y="522" text-anchor="middle">Plex</text>
+          <text class="t-sub" x="515" y="544" text-anchor="middle">later, Compose</text>
+          <text class="t-mono" x="515" y="564" text-anchor="middle">:32400 · LAN</text>
+          <text class="t-mono" x="515" y="582" text-anchor="middle">/mnt/data/media</text>
+
+          <rect class="box" x="610" y="490" width="150" height="110" rx="8"/>
+          <text class="t-name" x="685" y="522" text-anchor="middle">Dev</text>
+          <text class="t-sub" x="685" y="544" text-anchor="middle">michael, Claude</text>
+          <text class="t-mono" x="685" y="564" text-anchor="middle">~/dev/cam-pi</text>
+          <text class="t-sub" x="685" y="582" text-anchor="middle">can't read footage</text>
+
+          <!-- Pis -->
+          <rect class="box" x="840" y="60" width="240" height="250" rx="8"/>
+          <text class="t-name" x="860" y="90">venus</text>
+          <text class="t-sub" x="908" y="90">(every Pi is the same)</text>
+          <rect class="dot" x="860" y="114" width="6" height="6"/>
+          <text class="t-sub" x="874" y="121">camera and mic, 5 s pre-roll</text>
+          <rect class="dot" x="860" y="140" width="6" height="6"/>
+          <text class="t-sub" x="874" y="147">motion detection (OpenCV)</text>
+          <rect class="dot" x="860" y="166" width="6" height="6"/>
+          <text class="t-sub" x="874" y="173">H.264 encode, finish the MP4</text>
+          <rect class="dot" x="860" y="192" width="6" height="6"/>
+          <text class="t-sub" x="874" y="199">upload queue, oldest first</text>
+          <rect class="dot" x="860" y="218" width="6" height="6"/>
+          <text class="t-sub" x="874" y="225">local buffer until uploaded</text>
+          <rect class="dot" x="860" y="244" width="6" height="6"/>
+          <text class="t-sub" x="874" y="251">:8000 /stream · /status · /settings</text>
+          <text class="t-mono" x="860" y="284">no UI, no detection, no index</text>
+
+          <rect class="box" x="840" y="340" width="240" height="80" rx="8"/>
+          <text class="t-name" x="960" y="374" text-anchor="middle">pi4cam</text>
+          <text class="t-sub" x="960" y="396" text-anchor="middle">same as venus</text>
+
+          <rect class="box-off" x="840" y="440" width="240" height="80" rx="8"/>
+          <text class="t-name" x="960" y="474" text-anchor="middle">officepi</text>
+          <text class="t-sub" x="960" y="496" text-anchor="middle">same, often powered off</text>
+
+          <line class="edge-thin" x1="815" y1="120" x2="815" y2="480"/>
+          <line class="edge-thin" x1="815" y1="185" x2="840" y2="185"/>
+          <line class="edge-thin" x1="815" y1="380" x2="840" y2="380"/>
+          <line class="edge-thin" x1="815" y1="480" x2="840" y2="480"/>
+
+          <rect class="box" x="840" y="590" width="240" height="60" rx="8"/>
+          <text class="t-name" x="960" y="616" text-anchor="middle">ntfy.sh</text>
+          <text class="t-sub" x="960" y="636" text-anchor="middle">push to your phone</text>
+
+          <!-- A: devices to server -->
+          <line class="edge" x1="200" y1="150" x2="266" y2="150" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="233" cy="150" r="10"/>
+          <text class="t-badge" x="233" y="154" text-anchor="middle">A</text>
+
+          <!-- B: server relays to Pis -->
+          <line class="edge" x1="760" y1="130" x2="811" y2="130" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="787" cy="130" r="10"/>
+          <text class="t-badge" x="787" y="134" text-anchor="middle">B</text>
+
+          <!-- C: Pis upload to server -->
+          <line class="edge-accent" x1="815" y1="176" x2="764" y2="176" marker-end="url(#arr3a)"/>
+          <circle class="badge-accent" cx="789" cy="176" r="10"/>
+          <text class="t-badge-accent" x="789" y="180" text-anchor="middle">C</text>
+
+          <!-- D: sync pulls from Pis -->
+          <line class="edge-dash" x1="760" y1="270" x2="811" y2="270" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="787" cy="270" r="10"/>
+          <text class="t-badge" x="787" y="274" text-anchor="middle">D</text>
+
+          <!-- E: server and sync write the store -->
+          <line class="edge" x1="515" y1="200" x2="515" y2="336" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="515" cy="218" r="10"/>
+          <text class="t-badge" x="515" y="222" text-anchor="middle">E</text>
+          <line class="edge" x1="680" y1="310" x2="680" y2="336" marker-end="url(#arr3)"/>
+
+          <!-- F: analyzer reads and writes the store -->
+          <line class="edge" x1="350" y1="314" x2="350" y2="336" marker-start="url(#arr3)" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="376" cy="325" r="10"/>
+          <text class="t-badge" x="376" y="329" text-anchor="middle">F</text>
+
+          <!-- G: Pis to ntfy -->
+          <line class="edge" x1="960" y1="520" x2="960" y2="586" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="960" cy="553" r="10"/>
+          <text class="t-badge" x="960" y="557" text-anchor="middle">G</text>
+
+          <!-- H: jupiter to ntfy -->
+          <path class="edge" d="M700 630 V660 H820 V620 H836" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="760" cy="660" r="10"/>
+          <text class="t-badge" x="760" y="664" text-anchor="middle">H</text>
+
+          <!-- I: LAN DNS -->
+          <line class="edge" x1="200" y1="545" x2="266" y2="545" marker-end="url(#arr3)"/>
+          <circle class="badge" cx="233" cy="545" r="10"/>
+          <text class="t-badge" x="233" y="549" text-anchor="middle">I</text>
+        </svg>
+      </div>
+      <figcaption>End state. Tailnet devices reach only jupiter; home LAN devices reach only DNS. The teal arrow is the one that carries footage onto jupiter; the dashed one is the sync job, kept only as a safety net. The vertical line stands for "each Pi".</figcaption>
+    </figure>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Arrow</th><th>From → to</th><th>What travels</th><th>When</th></tr></thead>
+        <tbody>
+          <tr><td><span class="key">A</span></td><td class="host">Your devices → catcam-server</td><td>The UI, <code>/api/recordings?cursor=…</code> across all cameras, thumbnails, frames, MP4s with range requests</td><td>While the UI is open</td></tr>
+          <tr><td><span class="key">B</span></td><td class="host">catcam-server → each Pi</td><td><code>/stream</code> (one upstream per viewer, so the Pi's viewer count stays true), <code>/snapshot</code>, <code>/settings</code>, <code>/recordings/start</code></td><td>Only when a browser asks</td></tr>
+          <tr><td><span class="key accent">C</span></td><td class="host">Each Pi → catcam-server</td><td><code>PUT /api/ingest/{camera}/{id}</code>: the MP4 and small thumbnail, with a SHA-256 and the camera's token. jupiter answers 201 once it's stored, then the Pi deletes its copy.</td><td>After each clip, oldest first, paused while someone watches</td></tr>
+          <tr><td><span class="key">D</span></td><td class="host">Sync job → each Pi</td><td>The phase 1 GET requests, now only to fetch anything an upload missed</td><td>Every 10 minutes</td></tr>
+          <tr><td><span class="key">E</span></td><td class="host">catcam-server, sync job → main store</td><td>The clip folder, built in a temporary folder and renamed into place, then its <code>archive.db</code> row</td><td>Per stored clip</td></tr>
+          <tr><td><span class="key">F</span></td><td class="host">Analyzer ↔ main store</td><td>Reads new MP4s; writes detections into <code>archive.db</code>, annotated <code>frames/</code> and a better <code>thumbnail_sm.jpg</code></td><td>Shortly after each clip arrives, at low CPU priority so Plex wins</td></tr>
+          <tr><td><span class="key">G</span></td><td class="host">Each Pi → ntfy.sh</td><td>Motion notification</td><td>On motion, at most every 5 minutes; works with jupiter down</td></tr>
+          <tr><td><span class="key">H</span></td><td class="host">jupiter → ntfy.sh</td><td>Sync alerts, and "cat detected" once the analyzer runs on jupiter</td><td>6 hours without a sync; after analysis</td></tr>
+          <tr><td><span class="key">I</span></td><td class="host">Home LAN devices → Pi-hole</td><td>DNS lookups, with the router (192.168.0.1) as fallback</td><td>Always</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Access</span>
+    <h2>Two locks on every request</h2>
+    <div class="two">
+      <div class="note">
+        <h3>The firewall on jupiter</h3>
+        <p>From the home LAN, only DNS (53), the Pi-hole admin page (80) and SSH (22) get through. Over Tailscale, everything does. So the dev servers and the phase 2 UI on 8100 are reachable only from your tailnet devices.</p>
+      </div>
+      <div class="note">
+        <h3>The allowlist in every catcam app</h3>
+        <p>Each Pi's backend, and jupiter's server later, rejects any request that doesn't come from a Tailscale address or loopback. jupiter is a tailnet device, so its archive job is admitted without a password or any change on the Pis.</p>
+      </div>
+      <div class="note">
+        <h3>Footage stays away from dev processes</h3>
+        <p><code>/srv/catcam</code> belongs to the <code>catcam</code> user with mode 750, and <code>michael</code> isn't in its group. Claude sessions running as you can't open the clips; they see sizes and counts through the API.</p>
+      </div>
+      <div class="note">
+        <h3>Upload needs its own lock</h3>
+        <p>In phase 4, any tailnet device could otherwise push fake clips, so the ingest endpoint also checks a per-camera token or the camera's registered address.</p>
+      </div>
+    </div>
+  </section>
+</main>
