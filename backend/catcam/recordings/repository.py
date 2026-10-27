@@ -250,6 +250,14 @@ def saved_ids() -> set[str]:
     return {r["id"] for r in rows}
 
 
+def count_recordings() -> int:
+    """Number of indexed recordings, counted in SQL rather than by loading every row."""
+    conn = _require_conn()
+    with _lock:
+        row = conn.execute("SELECT COUNT(*) FROM recordings").fetchone()
+    return int(row[0])
+
+
 def update_analysis(
     recording_id: str,
     has_human: bool,
