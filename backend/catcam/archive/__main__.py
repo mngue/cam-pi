@@ -127,10 +127,16 @@ def cmd_sync(
                     )
                 for key in totals:
                     totals[key] += getattr(result, key)
-                state = "paused (viewer)" if result.paused else "error" if result.error else "ok"
+                verb = "would copy" if args.dry_run else "copied"
+                if result.paused:
+                    state = "PAUSED, a viewer is watching; will continue next run"
+                elif result.error:
+                    state = "error"
+                else:
+                    state = "ok"
                 logger.info(
-                    "%s: %s, copied %d (%d MB), refreshed %d, skipped %d, reconciled %d%s",
-                    camera["id"], state, result.copied, result.bytes // 1_048_576,
+                    "%s: %s. %s %d (%d MB), already held %d, refreshed %d, skipped %d, reconciled %d%s",
+                    camera["id"], state, verb, result.copied, result.bytes // 1_048_576, result.held,
                     result.refreshed, result.skipped, result.reconciled,
                     f": {result.error}" if result.error else "",
                 )
@@ -153,7 +159,8 @@ def cmd_sync(
                     retention_ran = True
             freed = retention.enforce(index, config, now=now, disk_free=disk_free, dry_run=args.dry_run)
             logger.info(
-                "total: copied %d clips (%d MB), refreshed %d, skipped %d; retention %s %d MB%s",
+                "total: %s %d clips (%d MB), refreshed %d, skipped %d; retention %s %d MB%s",
+                "would copy" if args.dry_run else "copied",
                 totals["copied"], totals["bytes"] // 1_048_576, totals["refreshed"], totals["skipped"],
                 "would free" if args.dry_run else "freed", freed // 1_048_576,
                 "" if not args.dry_run else " (dry run, nothing written)",

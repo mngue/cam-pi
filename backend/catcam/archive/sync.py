@@ -69,6 +69,7 @@ class SyncResult:
     reconciled: int = 0
     bytes: int = 0
     paused: bool = False
+    held: int = 0  # clips the archive already had for this camera at the start
     disk_low: bool = False
     error: str | None = None
     planned: list[dict[str, Any]] = field(default_factory=list)
@@ -338,6 +339,7 @@ class CameraSync:
 
     def _copy_new(self, listed: dict[str, dict[str, Any]]) -> None:
         known = self.index.ids(self.camera_id)
+        self.result.held = len(known & listed.keys())
         pruned = self.index.pruned_ids(self.camera_id)
         grace_ts = int((self.now - timedelta(seconds=self.config.analysis_grace_seconds)).timestamp())
         candidates = sorted(

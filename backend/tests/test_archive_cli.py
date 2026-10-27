@@ -73,7 +73,7 @@ def test_sync_two_nodes_one_offline_exits_zero_and_syncs_the_other(data, caplog)
     assert len(list((data / "clips" / "venus").iterdir())) == 2
     assert not (data / "clips" / "officepi").exists()
     assert "officepi: error" in caplog.text
-    assert "venus: ok, copied 2" in caplog.text
+    assert "venus: ok. copied 2" in caplog.text
     assert data.joinpath("archive.db").exists()
 
 
