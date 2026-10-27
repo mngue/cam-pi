@@ -97,6 +97,7 @@ def import_app_with_fakes(monkeypatch):
 def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
     main, _, status = import_app_with_fakes(monkeypatch)
     monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
+    monkeypatch.setattr(status.db, "count_recordings", lambda: 2)
     monkeypatch.setattr(status, "get_settings", lambda: types.SimpleNamespace(inference_enabled=True))
     monkeypatch.setattr(status, "current_backend", lambda: "cpu")
 
@@ -130,6 +131,29 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
     }
 
 
+def test_status_counts_recordings_from_the_database(monkeypatch, tmp_path):
+    """recording_count is a SELECT COUNT(*), not the length of every row loaded
+    into Python: the live view polls /status every 2s and the index holds
+    thousands of rows."""
+    from catcam.recordings import repository as db
+
+    main, _, status = import_app_with_fakes(monkeypatch)
+    monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
+    monkeypatch.setattr(status, "get_settings", lambda: types.SimpleNamespace(inference_enabled=False))
+    db.close_db()
+    db.init_db(tmp_path / "recordings.db")
+    try:
+        for n in range(3):
+            db.insert_recording(f"2026-06-10_08-14-0{n}", f"2026-06-10 08:14:0{n}", 1, False)
+
+        response = loopback_client(main.app).get("/status")
+
+        assert response.status_code == 200
+        assert response.json()["recording_count"] == 3
+    finally:
+        db.close_db()
+
+
 @pytest.mark.parametrize(
     ("enabled", "loaded", "expected"),
     [(True, "edgetpu", "edgetpu"), (True, None, None), (False, "cpu", "disabled")],
@@ -137,6 +161,7 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
 def test_status_reports_inference_backend(monkeypatch, enabled, loaded, expected):
     main, _, status = import_app_with_fakes(monkeypatch)
     monkeypatch.setattr(status, "get_state_machine", lambda: FakeStateMachine())
+    monkeypatch.setattr(status.db, "count_recordings", lambda: 0)
     monkeypatch.setattr(status, "get_settings", lambda: types.SimpleNamespace(inference_enabled=enabled))
     monkeypatch.setattr(status, "current_backend", lambda: loaded)
 
@@ -311,6 +336,7 @@ def test_state_machine_records_resource_sample(monkeypatch, tmp_path):
     fake_repository = types.ModuleType("repository")
     fake_repository.init_db = lambda path: None
     fake_repository.list_recordings = lambda limit=0, **kwargs: [{"timestamp": "2026-06-10 08:14:00"}]
+    fake_repository.count_recordings = lambda: 1
 
     fake_resource_repository = types.ModuleType("resource_repository")
     fake_resource_repository.insert_resource_sample = inserted.append

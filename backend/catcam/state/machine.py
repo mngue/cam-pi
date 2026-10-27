@@ -292,7 +292,7 @@ class CameraStateMachine:
             timestamp=timestamp,
             mode=self.state.value,
             viewer_count=self.viewer_count,
-            recording_count=len(self.get_recordings()),
+            recording_count=db.count_recordings(),
             health=health,
         )
         resource_repository.insert_resource_sample(sample)
