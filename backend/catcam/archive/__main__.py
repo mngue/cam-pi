@@ -40,6 +40,9 @@ def _configure_logging() -> None:
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
+    # One line per GET is most of a run's output and none of its signal; the
+    # archive logs what it copied, and failures come through as warnings.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
