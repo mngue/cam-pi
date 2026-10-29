@@ -26,11 +26,11 @@ relayed to the Pi under `/cameras/<id>/`. jupiter hides the Edit/Delete controls
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Delete on jupiter | `DELETE /cameras/{id}/recordings` with an id list, the same request and response as the Pi's route (`{deleted, skipped}`). Saved clips are skipped | The frontend's existing delete hook and Edit mode work unchanged against it, and saved clips are never deleted, as on the Pi. |
-| What delete does | For each id, in the threadpool: tombstone the clip (`index.prune(reason="user")`), delete its folder, then forward the same delete to the Pi as a best effort | The tombstone makes phase 4's ingest decline the clip if it is ever pushed again, and keeps the safety-net pull from copying it back while it still runs. The forward frees the Pi's copy. If the Pi is off, its copy goes in its own cleanup, and jupiter never re-copies it. |
-| Delete racing an arriving clip | Every path that indexes a new clip, phase 4's ingest commit and the pull while it still runs, uses `ArchiveIndex.insert_unless_pruned`: one `INSERT … WHERE NOT EXISTS (SELECT 1 FROM pruned WHERE camera_id = ? AND id = ?)`. If nothing is inserted, the writer deletes the folder it just renamed into place. A tombstone always wins, with no saved exception | `upsert` clears tombstones and the sync reads its tombstone set once per run, so a recheck would leave a window between the check and the write. One statement leaves none. The pull's "re-copy if saved on the node" rule is what could still bring a deleted clip back, so it goes (phase 4 Task 1), and once phase 4 retires the pull, ingest is the only writer. |
-| Which clips count as saved | The index's `saved` column, the effective flag: the Pi's value mirrored by the sync, or jupiter's own once a user saved or unsaved there (`saved_by_server`) | It's the same flag the list's star shows and `?saved=true` filters on, so what you see starred is exactly what Delete skips. The forwarded delete is then checked again by the Pi's own saved rule. |
+| What delete does | For each id, in the threadpool: tombstone the clip (`index.prune(reason="user")`), delete its folder, then forward the same delete to the Pi as a best effort | The tombstone makes phase 4's ingest decline the clip if it is ever pushed again. The forward frees the Pi's copy. If the Pi is off, its copy goes in its own cleanup, and jupiter never re-copies it. |
+| Delete racing an arriving clip | Phase 4's ingest commit, the only path that indexes a new clip once the pull is deleted, uses `ArchiveIndex.insert_unless_pruned`: one `INSERT … WHERE NOT EXISTS (SELECT 1 FROM pruned WHERE camera_id = ? AND id = ?)`. If nothing is inserted, the commit deletes the folder it just renamed into place and answers `410`. A tombstone always wins, with no saved exception | A recheck before the write would leave a window; one statement leaves none. With the pull gone there is no second writer and no "re-copy if saved on the node" rule to bring a deleted clip back. |
+| Which clips count as saved | The index's `saved` column. Phase 4 makes jupiter its only writer (a push carries the Pi's flag once, at commit) | It's the same flag the list's star shows and `?saved=true` filters on, so what you see starred is exactly what Delete skips. The forwarded delete is then checked again by the Pi's own saved rule. |
 | The "All cameras" feed | Edit mode works there too. The frontend groups the selected rows by `camera_id` and sends one delete per camera to that camera's prefix | Ids are only unique per camera, so a single delete at jupiter's root would be ambiguous. Grouping keeps the server API per camera. |
-| The Pi's :8000 | No static frontend and no hub. `GET /` answers a one-line text page saying the camera is managed by jupiter. The routes jupiter uses stay: stream, stream/stop, snapshot, status, settings, recordings/start, resources, the recordings listing, video, thumbnail, detections and frames, plus `DELETE /recordings` and `POST /recordings/{id}/saved` for jupiter's forwards | A Pi becomes an API-only camera node. Nothing jupiter relays or pulls changes. |
+| The Pi's :8000 | No static frontend and no hub. `GET /` answers a one-line text page saying the camera is managed by jupiter. The routes jupiter uses stay: stream, stream/stop, snapshot, status, settings, recordings/start, resources, the recordings listing, video, thumbnail, detections and frames, plus `DELETE /recordings` for jupiter's forward and `POST /recordings/{id}/saved` | A Pi becomes an API-only camera node. Nothing jupiter relays changes. The read routes go unused once phase 4 deletes the pull, and stay because removing them is another Pi change for no gain. |
 | Hub mode | Removed from the Pi: the `cameras` block, `GET /cameras`, and `camera_registry`'s health checks at startup. jupiter's `config.json` is the only camera registry | Two registries invite drift, and jupiter is the hub. |
 | Frontend | Drop the Pi-or-jupiter branching: `canDelete`, the local fallback camera, and the `role` gating on the dashboard. The "All cameras" card is always shown when there is more than one camera | There is one deployment target. jupiter's `/status` keeps `role: "archive"` for compatibility but nothing branches on it. |
 | Deploy | `deploy.sh` builds the frontend once and stages it for jupiter only. Pis get code and `make update` with no frontend copy. `update.sh` loses the `dist.new` swap, and `frontend/*` stays in its restart-free list | Pis need no frontend build. A frontend-only change no longer restarts the Pis. |
@@ -42,11 +42,10 @@ relayed to the Pi under `/cameras/<id>/`. jupiter hides the Edit/Delete controls
 ## Testing
 
 - Server delete: deletes and tombstones, skips saved clips, forwards to the Pi (a fake Pi records
-  it), still succeeds when the Pi is offline, refuses unknown cameras and bad ids. A deleted clip
-  isn't re-copied by the next sync. A delete during a copy (a fake node that blocks mid-download)
-  leaves the clip tombstoned and its folder absent.
-- Pi app: `GET /` is the text page, unknown paths are 404, and every route jupiter relays or
-  pulls still answers (one smoke test per route through `loopback_client`). `GET /cameras` is
+  it), still succeeds when the Pi is offline, refuses unknown cameras and bad ids. A deleted
+  clip pushed again is declined (phase 4's ingest tests cover the delete-mid-upload race).
+- Pi app: `GET /` is the text page, unknown paths are 404, and every route jupiter relays
+  or phase 4 uses still answers (one smoke test per route through `loopback_client`). `GET /cameras` is
   gone.
 - Frontend: lint and build pass. Selecting rows across two cameras in the feed sends two deletes
   to the two prefixes (a hook-level test, or a manual check in the plan's rollout).
@@ -55,7 +54,7 @@ relayed to the Pi under `/cameras/<id>/`. jupiter hides the Edit/Delete controls
 ## Rollout
 
 This change ships inside phase 4 (`2026-10-29-jupiter-push-design.md`): step 1 is part of phase 4's
-jupiter step and step 2 is part of its Pi deploy. Only the frontend clean-up (plan Task 2, minus
+jupiter step (its rollout step 2) and step 2 is part of its Pi deploy (its rollout step 3). Only the frontend clean-up (plan Task 2, minus
 showing Delete) can go out earlier.
 
 1. Merge, then `make update-jupiter BUILD=1`. jupiter's recordings lists gain Edit/Delete.
