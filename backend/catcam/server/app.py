@@ -41,6 +41,7 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
         # One client for every relayed request; streams need an unbounded
         # read timeout, the rest a short one, so each call sets its own.
         app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
+        app.state.forward_delete = lambda camera, ids: relay.forward_delete(app.state.http, camera, ids)
         # A server restart kills any upload mid-file; its staging is junk.
         ingest.remove_stale_staging(config)
         logger.info("serving %d camera(s) from %s", len(cameras), config.data_dir)

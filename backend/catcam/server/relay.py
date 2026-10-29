@@ -82,6 +82,17 @@ async def forward(
     )
 
 
+async def forward_delete(http: httpx.AsyncClient, camera: dict[str, Any], ids: list[str]) -> None:
+    """The hook archive_routes calls after deleting clips on jupiter, so the
+    Pi frees its copies and never uploads them. Best effort: the Pi's own
+    saved rule still applies, and a Pi that's off keeps its copies until
+    its own cleanup."""
+    response = await http.request(
+        "DELETE", _upstream_url(camera, "/recordings"), json=ids, timeout=REQUEST_TIMEOUT
+    )
+    response.raise_for_status()
+
+
 @router.get("/cameras/{camera_id}/stream")
 async def stream(request: Request, camera_id: str):
     camera = _camera(request, camera_id)

@@ -58,11 +58,18 @@ export function useDeleteRecordings(
   void filters;
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) => deleteRecordings(baseUrl, ids),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.recordingsRoot(baseUrl),
-      });
+    // One batch per camera prefix: the all-cameras feed deletes each row
+    // under its own camera, since ids are only unique per camera.
+    mutationFn: (batches: { baseUrl: string; ids: string[] }[]) =>
+      Promise.all(batches.map((b) => deleteRecordings(b.baseUrl, b.ids))),
+    onSuccess: (_result, batches) => {
+      // The list it was clicked in, and every camera list it touched, so
+      // the feed and the per-camera views agree.
+      for (const url of new Set([baseUrl, ...batches.map((b) => b.baseUrl)])) {
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.recordingsRoot(url),
+        });
+      }
     },
   });
 }

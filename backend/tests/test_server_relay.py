@@ -136,6 +136,19 @@ async def test_saved_stays_on_jupiter(rig):
     assert pi.saved == []
 
 
+async def test_delete_is_forwarded_to_the_pi(rig):
+    browser, pi, app = rig
+    from catcam.server.relay import forward_delete
+
+    app.state.forward_delete = lambda camera, ids: forward_delete(app.state.http, camera, ids)
+    rid = NOW.strftime("%Y-%m-%d_%H-%M-%S")
+
+    response = await browser.request("DELETE", "/cameras/venus/recordings", json=[rid])
+
+    assert response.status_code == 200 and response.json()["deleted"] == [rid]
+    assert pi.deleted == [[rid]]
+
+
 async def test_unreachable_pi_is_502_but_archive_routes_still_work(rig):
     browser, pi, _ = rig
     pi.offline = True

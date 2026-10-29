@@ -9,7 +9,9 @@ before=<timestamp>, so RecordingList works against jupiter unchanged and
 the all-cameras feed can use the cursor.
 
 Saving writes jupiter only: since phase 4 jupiter owns the flag, and the
-Pi's copy is temporary. Delete is 405: retention is the delete policy here.
+Pi's copy is temporary. Delete tombstones each unsaved clip and removes its
+folder, then forwards the ids to the Pi; ingest declines a tombstoned clip,
+so a deleted clip never comes back.
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +31,7 @@ from pydantic import BaseModel
 
 from catcam.api.range_response import IMMUTABLE_CACHE, range_file_response
 from catcam.archive.index import epoch
-from catcam.archive.layout import DETECTIONS_NAME, FRAME_NAME, THUMBNAIL_NAME
+from catcam.archive.layout import DETECTIONS_NAME, FRAME_NAME, THUMBNAIL_NAME, is_valid_id
 from catcam.recordings.storage import safe_recording_dir
 
 logger = logging.getLogger(__name__)
@@ -171,11 +175,46 @@ def list_camera_recordings(
 
 
 @router.delete("/cameras/{camera_id}/recordings")
-def delete_recordings(camera_id: str):
-    return JSONResponse(
-        status_code=405,
-        content={"error": "The archive keeps clips by retention; delete them on the camera instead"},
-    )
+async def delete_recordings(request: Request, camera_id: str, ids: list[str]):
+    """The node's DELETE /recordings, on the archive: {deleted, skipped}.
+    Saved clips are skipped, as on the Pi. Unknown or malformed ids are
+    neither deleted nor skipped."""
+    camera = _camera(request, camera_id)
+    if camera is None:
+        return _not_found("Camera")
+    camera_dir = request.app.state.config.clips_dir / camera_id
+    at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+    def delete() -> tuple[list[str], list[str]]:
+        deleted: list[str] = []
+        skipped: list[str] = []
+        with request.app.state.open_index() as index:
+            for rid in dict.fromkeys(ids):
+                clip_dir = safe_recording_dir(camera_dir, rid) if is_valid_id(rid) else None
+                row = index.get(camera_id, rid) if clip_dir is not None else None
+                if row is None:
+                    continue
+                if row["saved"]:
+                    skipped.append(rid)
+                    continue
+                # The tombstone first: if the folder removal fails or is
+                # killed, reconcile removes a tombstoned leftover. It takes
+                # no archive.lock, which analyze may hold for minutes.
+                index.prune(camera_id, rid, reason="user", at=at)
+                shutil.rmtree(clip_dir, ignore_errors=True)
+                deleted.append(rid)
+        return deleted, skipped
+
+    deleted, skipped = await run_in_threadpool(delete)
+    if deleted:
+        logger.info("%s: deleted %d clip(s) by request", camera_id, len(deleted))
+        forward = getattr(request.app.state, "forward_delete", None)
+        if forward is not None:
+            try:
+                await forward(camera, deleted)
+            except Exception as exc:  # noqa: BLE001 - best effort by design
+                logger.warning("%s: could not forward the delete of %d clip(s): %s", camera_id, len(deleted), exc)
+    return {"deleted": deleted, "skipped": skipped}
 
 
 @router.post("/cameras/{camera_id}/recordings/{recording_id}/saved")

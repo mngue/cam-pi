@@ -24,6 +24,7 @@ class FakePi:
         self.stream_opened = 0
         self.stop_calls = 0
         self.saved: list[tuple[str, bool]] = []
+        self.deleted: list[list[str]] = []
         self.requests: list[tuple[str, str]] = []
         #: How many frames /stream emits before ending (None: until closed).
         self.frames: int | None = None
@@ -68,6 +69,11 @@ class FakePi:
             return
         if path == "/recordings/start" and method == "POST":
             await self._json(send, 202, {"status": "recording"})
+            return
+        if path == "/recordings" and method == "DELETE":
+            ids = json.loads(await self._read_body(receive))
+            self.deleted.append(ids)
+            await self._json(send, 200, {"deleted": ids, "skipped": []})
             return
         if path.endswith("/saved") and method == "POST":
             body = json.loads(await self._read_body(receive))

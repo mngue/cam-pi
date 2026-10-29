@@ -66,8 +66,6 @@ function CameraView({
   // adds an observer rather than a second request.
   const panelStatusQuery = useStatus(baseUrl, 5000);
   const panelMode = panelStatusQuery.data?.mode;
-  // On jupiter clips are kept by retention; the Pi UI is where you delete.
-  const canDelete = panelStatusQuery.data?.role !== "archive";
   // A feed row's media lives under its own camera's prefix, not the feed's.
   const cameraUrlFor = isFeed
     ? (rec: Recording) =>
@@ -127,7 +125,6 @@ function CameraView({
             })
           }
           baseUrl={baseUrl}
-          canDelete={canDelete}
           cameraUrlFor={cameraUrlFor}
         />
       )}
