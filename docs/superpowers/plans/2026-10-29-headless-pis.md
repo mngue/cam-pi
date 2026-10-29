@@ -6,7 +6,7 @@
 
 Spec: `docs/superpowers/specs/2026-10-29-headless-pis-design.md`.
 
-**Order:** Tasks 1–2 are jupiter-only and ship first. Tasks 3–4 change Pi code, so they're held back and go out in the same Pi deploy as phase 4, keeping Pi changes last and to a single deploy. Until then the Pi UI keeps working, and its delete stays available alongside jupiter's.
+**Order:** this ships inside phase 4 (`2026-10-29-jupiter-push.md`), where push becomes the only way clips reach jupiter. Task 2 is jupiter-only and can ship any time, except showing Delete. Task 1 is built right after phase 4's Task 1 (which adds `insert_unless_pruned`) and ships in phase 4's jupiter step, with Delete shown. Tasks 3–4 change Pi code and go out in phase 4's Pi deploy, so Pi changes stay last and in one deploy.
 
 ## Global Constraints
 
@@ -17,18 +17,19 @@ Spec: `docs/superpowers/specs/2026-10-29-headless-pis-design.md`.
 
 ### Task 1: Delete on jupiter
 
-**Files:** `backend/catcam/server/archive_routes.py`, `relay.py` (`forward_delete`), `app.py` (`app.state.forward_delete`), `backend/catcam/archive/sync.py`. Tests: `test_server_recordings.py`, `test_archive_sync.py`.
+**Files:** `backend/catcam/server/archive_routes.py`, `relay.py` (`forward_delete`), `app.py` (`app.state.forward_delete`). Tests: `test_server_recordings.py`.
 
 - [ ] `DELETE /cameras/{id}/recordings` with a body `list[str]`. Unknown camera: 404. Valid ids only. In the threadpool, for each id: skip saved clips, otherwise `prune(reason="user")` then delete the folder. Return `{deleted, skipped}`, then await `forward_delete(camera, deleted)`, logging and ignoring a failure.
-- [ ] `ArchiveIndex.insert_unless_pruned(row) -> bool`: a single `INSERT … SELECT … WHERE NOT EXISTS (SELECT 1 FROM pruned …)`, no read-then-write. In `_copy_clip` (and the phase 4 ingest commit later), a new clip is indexed this way unless the node lists it as saved, which keeps today's `upsert` and its tombstone clearing. If it returns False, delete the just-renamed folder and count the clip as skipped.
+- [ ] Depends on phase 4 Task 1: `insert_unless_pruned` is how the pull and ingest index a new clip, with no saved exception, so the tombstone written here always wins.
 - [ ] "Saved" means the index's effective `saved` column (the Pi's mirrored flag, or jupiter's once `saved_by_server`).
-- [ ] Tests: the spec's server delete cases, plus the delete-during-copy race.
+- [ ] Remove `canDelete` from the frontend (Task 2's first item) in this change, so Delete appears only once the route exists.
+- [ ] Tests: the spec's server delete cases. The delete-during-copy race is tested in phase 4 Task 1, and the delete-before-commit race in its Task 3.
 
 ### Task 2: Frontend parity and simplification
 
 **Files:** `frontend/src/App.tsx`, `components/RecordingList.tsx`, `components/CameraDashboard.tsx`, `hooks/useRecordings.ts`.
 
-- [ ] Remove `canDelete`, so Edit/Delete always shows.
+- [ ] Remove `canDelete`, so Edit/Delete always shows. This item ships with Task 1; the rest of this task can ship earlier.
 - [ ] In the feed, `useDeleteRecordings` groups the selected rows by `camera_id` and sends one request per camera URL (through `cameraUrlFor`), then invalidates the feed and each camera's lists.
 - [ ] Remove the local fallback camera and the `isArchive` gating. Show the feed card whenever there are two or more cameras.
 - [ ] Lint, Prettier and build.
