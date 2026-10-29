@@ -25,7 +25,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA_V1 = """
 CREATE TABLE recordings (
@@ -73,9 +73,37 @@ _SCHEMA_V2 = """
 ALTER TABLE recordings ADD COLUMN saved_by_server INTEGER NOT NULL DEFAULT 0;
 """
 
+#: Schema v3 (phase 3): detections live here, not only in detections.json,
+#: and a row records which detector produced them.
+_SCHEMA_V3 = """
+ALTER TABLE recordings ADD COLUMN analyzed_at TEXT;
+ALTER TABLE recordings ADD COLUMN analyzed_by TEXT;
+
+CREATE TABLE detection_frames (
+  camera_id      TEXT NOT NULL,
+  id             TEXT NOT NULL,
+  frame_index    INTEGER NOT NULL,
+  timestamp_sec  REAL NOT NULL,
+  thumbnail      TEXT NOT NULL,
+  PRIMARY KEY (camera_id, id, frame_index)
+);
+CREATE TABLE detections (
+  camera_id    TEXT NOT NULL,
+  id           TEXT NOT NULL,
+  frame_index  INTEGER NOT NULL,
+  class_name   TEXT NOT NULL,
+  confidence   REAL NOT NULL,
+  x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+  FOREIGN KEY (camera_id, id, frame_index)
+    REFERENCES detection_frames(camera_id, id, frame_index) ON DELETE CASCADE
+);
+CREATE INDEX det_clip  ON detections(camera_id, id);
+CREATE INDEX det_class ON detections(class_name, camera_id, id);
+"""
+
 _ROW_COLUMNS = (
     "camera_id, id, ts, timestamp, size, analyzed, has_cat, has_human, saved, archived_at, "
-    "last_seen_at, saved_by_server"
+    "last_seen_at, saved_by_server, analyzed_at, analyzed_by"
 )
 
 
@@ -118,6 +146,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "archived_at": row["archived_at"],
         "last_seen_at": row["last_seen_at"],
         "saved_by_server": bool(row["saved_by_server"]),
+        "analyzed_at": row["analyzed_at"],
+        "analyzed_by": row["analyzed_by"],
     }
 
 
@@ -153,10 +183,14 @@ class ArchiveIndex:
         if version < 1:
             # A fresh database gets every step at once.
             self.conn.executescript(
-                f"BEGIN;{_SCHEMA_V1}{_SCHEMA_V2}PRAGMA user_version = {SCHEMA_VERSION};COMMIT;"
+                f"BEGIN;{_SCHEMA_V1}{_SCHEMA_V2}{_SCHEMA_V3}PRAGMA user_version = {SCHEMA_VERSION};COMMIT;"
             )
-        elif version < 2:
-            self.conn.executescript(f"BEGIN;{_SCHEMA_V2}PRAGMA user_version = 2;COMMIT;")
+        else:
+            if version < 2:
+                self.conn.executescript(f"BEGIN;{_SCHEMA_V2}PRAGMA user_version = 2;COMMIT;")
+            if version < 3:
+                self.conn.executescript(f"BEGIN;{_SCHEMA_V3}PRAGMA user_version = 3;COMMIT;")
+        self.conn.execute("PRAGMA foreign_keys = ON")
         logger.info("archive.db schema at version %d", SCHEMA_VERSION)
 
     # -- recordings -------------------------------------------------------
@@ -175,29 +209,40 @@ class ArchiveIndex:
             # A re-upsert (analysis refresh, reconcile) must not drop a flag
             # the server set: a server-saved row keeps its saved value.
             existing = self.conn.execute(
-                "SELECT saved, saved_by_server FROM recordings WHERE camera_id = ? AND id = ?",
+                "SELECT saved, saved_by_server, has_cat, has_human, analyzed_at, analyzed_by "
+                "FROM recordings WHERE camera_id = ? AND id = ?",
                 (row["camera_id"], row["id"]),
             ).fetchone()
             saved = int(bool(row["saved"]))
             by_server = int(bool(row.get("saved_by_server", False)))
             if existing is not None and existing["saved_by_server"]:
                 saved, by_server = existing["saved"], 1
+            # Likewise an analysis jupiter did survives a re-upsert from the
+            # node's listing (which never knows about it).
+            analyzed = int(bool(row["analyzed"]))
+            has_cat, has_human = int(bool(row["has_cat"])), int(bool(row["has_human"]))
+            analyzed_at, analyzed_by = row.get("analyzed_at"), row.get("analyzed_by")
+            if existing is not None and existing["analyzed_by"] == "jupiter":
+                analyzed, has_cat, has_human = 1, existing["has_cat"], existing["has_human"]
+                analyzed_at, analyzed_by = existing["analyzed_at"], "jupiter"
             self.conn.execute(
                 f"INSERT OR REPLACE INTO recordings ({_ROW_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     row["camera_id"],
                     row["id"],
                     int(row["ts"]),
                     row["timestamp"],
                     int(row["size"]),
-                    int(bool(row["analyzed"])),
-                    int(bool(row["has_cat"])),
-                    int(bool(row["has_human"])),
+                    analyzed,
+                    has_cat,
+                    has_human,
                     saved,
                     row["archived_at"],
                     row["last_seen_at"],
                     by_server,
+                    analyzed_at,
+                    analyzed_by,
                 ),
             )
             self.conn.execute(
@@ -242,12 +287,140 @@ class ArchiveIndex:
         rows = self.conn.execute("SELECT id FROM recordings WHERE camera_id = ?", (camera_id,))
         return {r["id"] for r in rows}
 
-    def unanalyzed(self, camera_id: str) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            f"SELECT {_ROW_COLUMNS} FROM recordings WHERE camera_id = ? AND analyzed = 0",
-            (camera_id,),
+    def unanalyzed(self, camera_id: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
+        """Clips with no analysis yet, oldest first so a backlog drains in order."""
+        sql = f"SELECT {_ROW_COLUMNS} FROM recordings WHERE analyzed = 0"
+        params: list[Any] = []
+        if camera_id is not None:
+            sql += " AND camera_id = ?"
+            params.append(camera_id)
+        sql += " ORDER BY ts, camera_id, id"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        return [_row_to_dict(r) for r in self.conn.execute(sql, params)]
+
+    def pending_count(self) -> int:
+        return int(self.conn.execute("SELECT COUNT(*) FROM recordings WHERE analyzed = 0").fetchone()[0])
+
+    def analyzed_since(self, at: str, *, by: str = "jupiter") -> int:
+        return int(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM recordings WHERE analyzed_by = ? AND analyzed_at >= ?", (by, at)
+            ).fetchone()[0]
         )
-        return [_row_to_dict(r) for r in rows]
+
+    # -- detections -------------------------------------------------------
+
+    def record_analysis(
+        self,
+        camera_id: str,
+        rid: str,
+        *,
+        has_cat: bool,
+        has_human: bool,
+        analyzed_at: str,
+        analyzed_by: str,
+        frames: list[dict[str, Any]],
+    ) -> bool:
+        """Store a clip's detections and mark it analyzed, in one transaction.
+
+        `frames` has the shape detections.json uses: each item carries
+        frame_index, timestamp_sec, thumbnail and a detections list of
+        {class, confidence, box: {x, y, w, h}}. Replaces any prior analysis
+        for the clip. False if the clip isn't indexed.
+        """
+        self.conn.execute("BEGIN")
+        try:
+            cur = self.conn.execute(
+                "UPDATE recordings SET analyzed = 1, has_cat = ?, has_human = ?, analyzed_at = ?, "
+                "analyzed_by = ? WHERE camera_id = ? AND id = ?",
+                (int(has_cat), int(has_human), analyzed_at, analyzed_by, camera_id, rid),
+            )
+            if cur.rowcount == 0:
+                self.conn.execute("ROLLBACK")
+                return False
+            self.conn.execute(
+                "DELETE FROM detection_frames WHERE camera_id = ? AND id = ?", (camera_id, rid)
+            )
+            for frame in frames:
+                self.conn.execute(
+                    "INSERT INTO detection_frames (camera_id, id, frame_index, timestamp_sec, thumbnail) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (camera_id, rid, int(frame["frame_index"]), float(frame["timestamp_sec"]), str(frame["thumbnail"])),
+                )
+                for det in frame.get("detections", []):
+                    box = det.get("box", {})
+                    self.conn.execute(
+                        "INSERT INTO detections (camera_id, id, frame_index, class_name, confidence, x, y, w, h) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            camera_id, rid, int(frame["frame_index"]), str(det["class"]), float(det["confidence"]),
+                            float(box.get("x", 0.0)), float(box.get("y", 0.0)),
+                            float(box.get("w", 0.0)), float(box.get("h", 0.0)),
+                        ),
+                    )
+            self.conn.execute("COMMIT")
+            return True
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def has_detection_rows(self, camera_id: str, rid: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM detection_frames WHERE camera_id = ? AND id = ? LIMIT 1", (camera_id, rid)
+        ).fetchone()
+        return row is not None
+
+    def get_detections(self, camera_id: str, rid: str) -> dict[str, Any] | None:
+        """The node's /detections payload, from the tables. None if unanalyzed."""
+        rec = self.conn.execute(
+            "SELECT analyzed, has_cat, has_human, analyzed_at FROM recordings WHERE camera_id = ? AND id = ?",
+            (camera_id, rid),
+        ).fetchone()
+        if rec is None or not rec["analyzed"]:
+            return None
+        frame_rows = self.conn.execute(
+            "SELECT frame_index, timestamp_sec, thumbnail FROM detection_frames "
+            "WHERE camera_id = ? AND id = ? ORDER BY frame_index",
+            (camera_id, rid),
+        ).fetchall()
+        det_rows = self.conn.execute(
+            "SELECT frame_index, class_name, confidence, x, y, w, h FROM detections "
+            "WHERE camera_id = ? AND id = ? ORDER BY frame_index",
+            (camera_id, rid),
+        ).fetchall()
+        by_frame: dict[int, list[dict[str, Any]]] = {}
+        for d in det_rows:
+            by_frame.setdefault(d["frame_index"], []).append(
+                {
+                    "class": d["class_name"],
+                    "confidence": d["confidence"],
+                    "box": {"x": d["x"], "y": d["y"], "w": d["w"], "h": d["h"]},
+                }
+            )
+        return {
+            "has_human": bool(rec["has_human"]),
+            "has_cat": bool(rec["has_cat"]),
+            "analyzed_at": rec["analyzed_at"] or "",
+            "frames": [
+                {
+                    "frame_index": f["frame_index"],
+                    "timestamp_sec": f["timestamp_sec"],
+                    "thumbnail": f["thumbnail"],
+                    "detections": by_frame.get(f["frame_index"], []),
+                }
+                for f in frame_rows
+            ],
+        }
+
+    def last_cat_at(self, camera_id: str) -> int | None:
+        """Epoch of the newest clip on this camera with a cat, for the
+        notification cooldown."""
+        row = self.conn.execute(
+            "SELECT MAX(ts) FROM recordings WHERE camera_id = ? AND has_cat = 1", (camera_id,)
+        ).fetchone()
+        return int(row[0]) if row and row[0] is not None else None
 
     def oldest_unsaved(self, limit: int) -> list[dict[str, Any]]:
         rows = self.conn.execute(
@@ -294,6 +467,10 @@ class ArchiveIndex:
                 "INSERT OR REPLACE INTO pruned (camera_id, id, ts, reason, pruned_at) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (camera_id, rid, row["ts"], reason, at),
+            )
+            # Detections cascade from detection_frames.
+            self.conn.execute(
+                "DELETE FROM detection_frames WHERE camera_id = ? AND id = ?", (camera_id, rid)
             )
             self.conn.execute(
                 "DELETE FROM recordings WHERE camera_id = ? AND id = ?", (camera_id, rid)

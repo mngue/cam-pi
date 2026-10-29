@@ -221,3 +221,57 @@ def node_with_clips(count: int, *, start: datetime | None = None, step_minutes: 
     for index in range(count):
         node.add(start - timedelta(minutes=step_minutes * index), has_cat=index % 3 == 0)
     return node
+
+
+# -- phase 3: synthetic clips and a fake detector ----------------------------
+
+
+def synthetic_clip(path, *, frames: int = 30, fps: float = 10.0, size: tuple[int, int] = (320, 240)) -> "Path":
+    """Write a real MP4 of drawn frames so cv2 can decode it: a filled
+    rectangle that moves across a flat background. Never camera footage."""
+    from pathlib import Path
+
+    import cv2
+    import numpy as np
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    w, h = size
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    try:
+        for i in range(frames):
+            frame = np.full((h, w, 3), (40, 60, 80), dtype=np.uint8)
+            x = int((i / max(frames - 1, 1)) * (w - 60))
+            cv2.rectangle(frame, (x, h // 3), (x + 60, h // 3 + 60), (200, 220, 240), -1)
+            # Some texture so sharpness isn't zero everywhere.
+            cv2.putText(frame, f"f{i}", (10, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+            writer.write(frame)
+    finally:
+        writer.release()
+    return path
+
+
+class FakeDetector:
+    """Stands in for SubjectDetector: returns configured hits by call index."""
+
+    backend = "fake"
+
+    def __init__(self, hits: dict[int, list] | None = None):
+        self.hits = hits or {}
+        self.calls = 0
+        self.annotated = 0
+
+    def detect(self, frame: bytes) -> list:
+        result = self.hits.get(self.calls, [])
+        self.calls += 1
+        return result
+
+    def annotate(self, frame: bytes, detections: list) -> bytes:
+        self.annotated += 1
+        return frame + b"<annotated>"
+
+
+def detection(class_name: str, confidence: float = 0.9, *, w: float = 0.3, h: float = 0.3):
+    from catcam.monitoring.detection import Detection
+
+    return Detection(class_name=class_name, confidence=confidence, x=0.1, y=0.1, w=w, h=h)
