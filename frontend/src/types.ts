@@ -92,6 +92,9 @@ export interface Status {
   mode: string;
   viewer_count: number;
   recording_count: number;
+  // "archive" when the base URL is jupiter serving from its archive rather
+  // than a camera node. Absent on a Pi.
+  role?: "camera" | "archive";
   health?: HealthStatus;
   // null while the model is loading or when it could not be loaded
   inference_backend?: "edgetpu" | "cpu" | "disabled" | null;
@@ -142,6 +145,9 @@ export interface DetectionResult {
 export interface RecordingsResponse {
   recordings: Recording[];
   has_more: boolean;
+  // Keyset cursor for the next page. Only the archive sends it; a Pi pages
+  // by the last row's timestamp.
+  next_cursor?: string | null;
 }
 
 /** Rectangle in normalized 0-1 frame coordinates. */

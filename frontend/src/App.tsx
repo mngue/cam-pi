@@ -40,14 +40,23 @@ function Clock() {
 
 // Keyed by camera id in App, so switching cameras starts back on Live with
 // no recording open.
+// The all-cameras feed jupiter serves: a synthetic camera whose "recordings"
+// are every camera's, interleaved. It has no live view.
+export const ALL_CAMERAS_ID = "all";
+
 function CameraView({
   camera,
+  cameras,
   streamTimeout,
 }: {
   camera: Camera;
+  cameras: Camera[];
   streamTimeout: number;
 }) {
-  const [activeView, setActiveView] = useState<AppView>("live");
+  const isFeed = camera.id === ALL_CAMERAS_ID;
+  const [activeView, setActiveView] = useState<AppView>(
+    isFeed ? "recordings" : "live",
+  );
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(
     null,
   );
@@ -57,6 +66,16 @@ function CameraView({
   // adds an observer rather than a second request.
   const panelStatusQuery = useStatus(baseUrl, 5000);
   const panelMode = panelStatusQuery.data?.mode;
+  // On jupiter clips are kept by retention; the Pi UI is where you delete.
+  const canDelete = panelStatusQuery.data?.role !== "archive";
+  // A feed row's media lives under its own camera's prefix, not the feed's.
+  const cameraUrlFor = isFeed
+    ? (rec: Recording) =>
+        cameras.find((c) => c.id === rec.camera_id)?.url ?? baseUrl
+    : undefined;
+  const playbackBaseUrl = selectedRecording
+    ? (cameraUrlFor?.(selectedRecording) ?? baseUrl)
+    : baseUrl;
 
   return (
     <div>
@@ -69,9 +88,11 @@ function CameraView({
           }}
         >
           <TabsList aria-label="Camera views">
-            <TabsTrigger value="live" className={ACTIVE_TAB}>
-              Live
-            </TabsTrigger>
+            {!isFeed && (
+              <TabsTrigger value="live" className={ACTIVE_TAB}>
+                Live
+              </TabsTrigger>
+            )}
             <TabsTrigger value="recordings" className={ACTIVE_TAB}>
               Recordings
             </TabsTrigger>
@@ -91,7 +112,7 @@ function CameraView({
       </div>
       {/* Rendered conditionally, not via TabsContent: an inactive
           LiveFeed must unmount so its MJPEG connection closes. */}
-      {activeView === "live" ? (
+      {activeView === "live" && !isFeed ? (
         <LiveFeed
           active={!selectedRecording}
           baseUrl={baseUrl}
@@ -100,16 +121,21 @@ function CameraView({
       ) : (
         <RecordingList
           onSelect={(rec) =>
-            setSelectedRecording({ ...rec, camera_id: camera.id })
+            setSelectedRecording({
+              ...rec,
+              camera_id: rec.camera_id ?? camera.id,
+            })
           }
           baseUrl={baseUrl}
+          canDelete={canDelete}
+          cameraUrlFor={cameraUrlFor}
         />
       )}
       {selectedRecording && (
         <ClipPlaybackModal
-          key={selectedRecording.id}
+          key={`${selectedRecording.camera_id}/${selectedRecording.id}`}
           recording={selectedRecording}
-          baseUrl={baseUrl}
+          baseUrl={playbackBaseUrl}
           onClose={() => setSelectedRecording(null)}
         />
       )}
@@ -127,6 +153,10 @@ function App() {
   });
 
   const cameraRegistryQuery = useCameraRegistry(LOCAL_BASE);
+  // Whoever served the page: a Pi, or jupiter (role "archive"), which also
+  // offers every camera's clips as one feed.
+  const localStatusQuery = useStatus(LOCAL_BASE, 30_000);
+  const isArchive = localStatusQuery.data?.role === "archive";
   const fallbackCamera = useMemo<Camera>(
     () => ({ id: "local", name: "Camera", url: LOCAL_BASE }),
     [],
@@ -142,11 +172,22 @@ function App() {
     cameraRegistryQuery.isLoading,
     fallbackCamera,
   ]);
+  // Kept out of `cameras`: the dashboard's per-camera queries (status, last
+  // cat sighting) must not run against the feed, whose answers would
+  // double-count every camera's.
+  const feedCamera = useMemo<Camera | null>(
+    () =>
+      isArchive && cameras.length > 0
+        ? { id: ALL_CAMERAS_ID, name: "All cameras", url: LOCAL_BASE }
+        : null,
+    [isArchive, cameras.length],
+  );
 
   // No camera in the hash (or one that left the registry) means the
   // dashboard: nothing streams until a camera is picked.
   const activeCamera: Camera | null =
-    cameras.find((camera) => camera.id === hashCameraId) ?? null;
+    cameras.find((camera) => camera.id === hashCameraId) ??
+    (feedCamera && feedCamera.id === hashCameraId ? feedCamera : null);
   const baseUrl = activeCamera?.url ?? "";
 
   return (
@@ -201,11 +242,13 @@ function App() {
           <CameraView
             key={activeCamera.id}
             camera={activeCamera}
+            cameras={cameras}
             streamTimeout={streamTimeout}
           />
         ) : (
           <CameraDashboard
             cameras={cameras}
+            feedCamera={feedCamera}
             loading={cameraRegistryQuery.isLoading}
           />
         )}

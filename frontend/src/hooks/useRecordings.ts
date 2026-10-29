@@ -12,19 +12,34 @@ import { queryKeys } from "../api/queryKeys";
 import type { RecordingFilters } from "../api/cameraApi";
 import type { Recording, RecordingsResponse } from "../types";
 
+type PageParam =
+  | { kind: "cursor"; value: string }
+  | { kind: "before"; value: string }
+  | undefined;
+
 export function useRecordings(baseUrl: string, filters: RecordingFilters) {
   return useInfiniteQuery({
     queryKey: queryKeys.recordings(baseUrl, filters),
-    queryFn: ({ pageParam }) =>
-      getRecordings(baseUrl, {
+    // The page param is either the archive's opaque cursor or, on a Pi, the
+    // last row's timestamp for `before=`. Tagged so the two can't be mixed.
+    queryFn: ({ pageParam }) => {
+      const param = pageParam as PageParam;
+      return getRecordings(baseUrl, {
         ...filters,
-        before: (pageParam as string | undefined) ?? filters.before,
-      }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) => {
+        cursor: param?.kind === "cursor" ? param.value : undefined,
+        before: param?.kind === "before" ? param.value : filters.before,
+      });
+    },
+    initialPageParam: undefined as PageParam,
+    getNextPageParam: (lastPage): PageParam => {
       if (!lastPage.has_more || lastPage.recordings.length === 0)
         return undefined;
-      return lastPage.recordings[lastPage.recordings.length - 1].timestamp;
+      if (lastPage.next_cursor)
+        return { kind: "cursor", value: lastPage.next_cursor };
+      return {
+        kind: "before",
+        value: lastPage.recordings[lastPage.recordings.length - 1].timestamp,
+      };
     },
     refetchInterval: 30_000,
   });

@@ -16,11 +16,14 @@ export interface RecordingFilters {
   after?: string;
   subject?: "human" | "cat";
   saved?: boolean;
+  // The archive's keyset cursor; a Pi ignores it.
+  cursor?: string;
 }
 
 function recordingSearchParams(filters: RecordingFilters = {}): string {
   const params = new URLSearchParams();
   if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+  if (filters.cursor) params.set("cursor", filters.cursor);
   if (filters.before) params.set("before", filters.before);
   if (filters.after) params.set("after", filters.after);
   if (filters.subject) params.set("subject", filters.subject);
