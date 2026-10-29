@@ -4,7 +4,9 @@
 
 **Goal:** jupiter's UI reaches parity with the Pi UI (bulk Delete), and the Pis stop serving a UI or acting as a hub.
 
-Spec: `docs/superpowers/specs/2026-10-29-headless-pis-design.md`. Ships before phase 4.
+Spec: `docs/superpowers/specs/2026-10-29-headless-pis-design.md`.
+
+**Order:** Tasks 1–2 are jupiter-only and ship first. Tasks 3–4 change Pi code, so they're held back and go out in the same Pi deploy as phase 4, keeping Pi changes last and to a single deploy. Until then the Pi UI keeps working, and its delete stays available alongside jupiter's.
 
 ## Global Constraints
 
@@ -18,7 +20,8 @@ Spec: `docs/superpowers/specs/2026-10-29-headless-pis-design.md`. Ships before p
 **Files:** `backend/catcam/server/archive_routes.py`, `relay.py` (`forward_delete`), `app.py` (`app.state.forward_delete`), `backend/catcam/archive/sync.py`. Tests: `test_server_recordings.py`, `test_archive_sync.py`.
 
 - [ ] `DELETE /cameras/{id}/recordings` with a body `list[str]`. Unknown camera: 404. Valid ids only. In the threadpool, for each id: skip saved clips, otherwise `prune(reason="user")` then delete the folder. Return `{deleted, skipped}`, then await `forward_delete(camera, deleted)`, logging and ignoring a failure.
-- [ ] Sync: before the final rename in `_copy_clip`, and before any upsert of a clip not already indexed, check `index.is_pruned()`. If it's tombstoned and the node doesn't list it as saved, discard the copy.
+- [ ] `ArchiveIndex.insert_unless_pruned(row) -> bool`: a single `INSERT … SELECT … WHERE NOT EXISTS (SELECT 1 FROM pruned …)`, no read-then-write. In `_copy_clip` (and the phase 4 ingest commit later), a new clip is indexed this way unless the node lists it as saved, which keeps today's `upsert` and its tombstone clearing. If it returns False, delete the just-renamed folder and count the clip as skipped.
+- [ ] "Saved" means the index's effective `saved` column (the Pi's mirrored flag, or jupiter's once `saved_by_server`).
 - [ ] Tests: the spec's server delete cases, plus the delete-during-copy race.
 
 ### Task 2: Frontend parity and simplification
@@ -34,7 +37,7 @@ Spec: `docs/superpowers/specs/2026-10-29-headless-pis-design.md`. Ships before p
 
 **Files:** `backend/catcam/app.py`, `backend/catcam/api/routes/cameras.py` (delete), `backend/catcam/config/camera_registry.py` (delete or reduce), `catcam/config/store.py` (`cameras` stays a passthrough key so an existing block isn't lost on save). Tests: `test_package_boundaries.py`, a new `test_pi_api_surface.py`, and remove or adjust the hub tests.
 
-- [ ] Drop `mount_static_frontend`, `check_camera_health` and the cameras router. Add a plain-text `GET /`.
+- [ ] Drop the `mount_static_frontend` call, `check_camera_health` and the cameras router from the Pi app. Keep `catcam/api/static.py`, which jupiter's server still uses. Add a plain-text `GET /`.
 - [ ] One smoke test per route jupiter relays or pulls, through `loopback_client` with the existing fakes.
 
 ### Task 4: Deploy, Makefile, dev server
