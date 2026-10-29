@@ -1,13 +1,14 @@
-"""ntfy alerts for a sync that keeps failing.
+"""ntfy alerts for an archive that keeps failing.
 
 Two kinds, each at most once a day per cause:
 
-- A camera that hasn't synced for alert_after_hours. Its alert time lives
-  in archive.db's sync_state.
+- A camera that hasn't been archiving for alert_after_hours: unreachable,
+  or not pushing (catcam.archive.maintain). Its alert time lives in
+  archive.db's sync_state.
 - A run that fails as a whole: a bad config, or an unexpected exception.
   Its alert time lives in alert-state.json beside the index, because a bad
   config is found before the index is opened and the alert would otherwise
-  repeat every 10 minutes.
+  repeat on every timer run.
 
 Same ntfy topic and message shape as the Pi's motion notifications, sent
 through httpx so tests can fake the transport. Deliberately not importing
@@ -63,8 +64,8 @@ def camera_alerts(
     sent = 0
     for state in index.due_alerts(now, after_hours, camera_ids=camera_ids):
         since = state["failing_since"]
-        message = f"{state['camera_id']} hasn't synced since {since}: {state['last_error']}"
-        if send(topic, "Archive: camera not syncing", message, http=http):
+        message = f"{state['camera_id']} isn't archiving since {since}: {state['last_error']}"
+        if send(topic, "Archive: camera not archiving", message, http=http):
             sent += 1
         # Mark it even if the send failed: a broken ntfy shouldn't turn into
         # a retry storm, and the next day's attempt will try again.
@@ -104,7 +105,7 @@ def run_alert(
                 return False
         except (ValueError, TypeError):
             pass
-    sent = send(topic, "Archive: sync failing", message, http=http)
+    sent = send(topic, "Archive: failing", message, http=http)
     state[cause] = now.isoformat(timespec="seconds")
     try:
         _save_state(state_path, state)

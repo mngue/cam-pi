@@ -10,7 +10,7 @@ for a DESC query; a ts DESC index with an ascending tiebreak forced a temp
 B-tree sort in testing (27 ms vs 0.03 ms per page at 500k rows).
 
 Unlike catcam.recordings.repository this is a class, not module globals: the
-sync job, the CLI and (later) the web app each open their own connection.
+maintain, analyze, the CLI and the web app each open their own connection.
 """
 
 from __future__ import annotations
@@ -256,6 +256,41 @@ class ArchiveIndex:
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+
+    def insert_unless_pruned(self, row: dict[str, Any]) -> bool:
+        """Index a newly arrived clip unless it is tombstoned or already
+        indexed. True if it inserted.
+
+        One statement, so a delete that lands while a clip is being written
+        can't be undone by the write: either the tombstone exists when this
+        runs and nothing is inserted, or the row is inserted first and the
+        delete then removes it. Unlike upsert it never clears a tombstone.
+        """
+        cur = self.conn.execute(
+            f"INSERT INTO recordings ({_ROW_COLUMNS}) "
+            "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
+            "WHERE NOT EXISTS (SELECT 1 FROM pruned WHERE camera_id = ? AND id = ?) "
+            "ON CONFLICT (camera_id, id) DO NOTHING",
+            (
+                row["camera_id"],
+                row["id"],
+                int(row["ts"]),
+                row["timestamp"],
+                int(row["size"]),
+                int(bool(row["analyzed"])),
+                int(bool(row["has_cat"])),
+                int(bool(row["has_human"])),
+                int(bool(row["saved"])),
+                row["archived_at"],
+                row["last_seen_at"],
+                int(bool(row.get("saved_by_server", False))),
+                row.get("analyzed_at"),
+                row.get("analyzed_by"),
+                row["camera_id"],
+                row["id"],
+            ),
+        )
+        return cur.rowcount == 1
 
     def update_flags(self, camera_id: str, rid: str, *, saved: bool, last_seen_at: str) -> None:
         """Mirror what the node still says about a clip we hold. Only the

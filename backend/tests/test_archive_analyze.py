@@ -17,7 +17,7 @@ NOW = datetime(2026, 10, 29, 12, 0, 0, tzinfo=TZ)
 def env(tmp_path):
     config = ArchiveConfig(
         data_dir=tmp_path, clips_dir=tmp_path / "clips", max_age_days=14, max_bytes=100 * GIB,
-        min_free_bytes=0, analysis_grace_seconds=0, page_size=200, alert_after_hours=6, ntfy_topic="",
+        min_free_bytes=0, alert_after_hours=6, ntfy_topic="",
     )
     with ArchiveIndex(config.db_path) as index:
         yield config, index

@@ -6,8 +6,7 @@ shared httpx.AsyncClient so the browser has a single origin.
 
 The stream relay is one upstream connection per browser viewer, with no
 fan-out: the Pi counts viewers by open /stream connections, and that count
-drives both its own idle-to-monitoring transition and the archive's
-download pause. A shared upstream would report one viewer for any number
+drives both its own idle-to-monitoring transition and its upload pause. A shared upstream would report one viewer for any number
 of browsers. Bytes pass through untouched, chunk by chunk, and the upstream
 is closed in `finally` the moment the browser goes.
 
@@ -81,14 +80,6 @@ async def forward(
         status_code=upstream.status_code,
         headers=_passed_headers(upstream),
     )
-
-
-async def forward_saved(http: httpx.AsyncClient, camera: dict[str, Any], rid: str, saved: bool) -> None:
-    """The hook archive_routes calls after writing jupiter's flag."""
-    response = await http.post(
-        _upstream_url(camera, f"/recordings/{rid}/saved"), json={"saved": saved}, timeout=REQUEST_TIMEOUT
-    )
-    response.raise_for_status()
 
 
 @router.get("/cameras/{camera_id}/stream")

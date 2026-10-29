@@ -1,6 +1,6 @@
 """Keep the archive inside its window and its disk budget.
 
-Runs once per sync run after every camera has been visited. The age rule
+Runs once per maintain run after every camera has been visited. The age rule
 does the real work: unsaved clips older than max_age_days go. The size
 rules are a backstop for the OS SSD: while total size exceeds max_bytes or
 free space is below min_free_bytes, the oldest unsaved clips go, across

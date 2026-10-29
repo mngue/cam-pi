@@ -408,3 +408,24 @@ def test_reopened_file_database_still_cascades_and_replaces(tmp_path):
         idx.prune("venus", r["id"], reason="age", at="z")
         assert idx.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 0
         assert idx.conn.execute("SELECT COUNT(*) FROM detection_frames").fetchone()[0] == 0
+
+
+# -- phase 4: insert_unless_pruned ---------------------------------------------
+
+
+def test_insert_unless_pruned_inserts_a_new_clip_once(index):
+    r = row("venus", datetime(2026, 10, 27, 10, 0, tzinfo=EDT))
+    assert index.insert_unless_pruned(r) is True
+    assert index.insert_unless_pruned({**r, "size": 999, "saved": True}) is False
+    stored = index.get("venus", r["id"])
+    assert stored["size"] == 1000 and stored["saved"] is False  # the existing row is untouched
+
+
+def test_insert_unless_pruned_never_clears_a_tombstone(index):
+    r = row("venus", datetime(2026, 10, 27, 10, 0, tzinfo=EDT))
+    index.insert_unless_pruned(r)
+    index.prune("venus", r["id"], reason="user", at="x")
+
+    assert index.insert_unless_pruned({**r, "saved": True}) is False
+    assert index.get("venus", r["id"]) is None
+    assert index.is_pruned("venus", r["id"])

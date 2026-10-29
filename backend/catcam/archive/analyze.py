@@ -26,7 +26,7 @@ import onnxruntime as ort
 
 from catcam.archive.config import ArchiveConfig
 from catcam.archive.index import ArchiveIndex
-from catcam.archive.sync import DETECTIONS_NAME, META_NAME, THUMBNAIL_NAME
+from catcam.archive.layout import DETECTIONS_NAME, META_NAME, THUMBNAIL_NAME
 from catcam.monitoring.detection import SubjectDetector, _OnnxBackend
 from catcam.recordings.storage import directory_size
 from catcam.recordings.thumbnails import (
@@ -270,7 +270,7 @@ def _refresh_meta(clip_dir: Path, **fields: Any) -> None:
 
 
 def migrate_json(clips_dir: Path, index: ArchiveIndex) -> int:
-    """Fill the detection tables from the detections.json files the sync
+    """Fill the detection tables from the detections.json files the old pull
     copied before phase 3. Idempotent: only clips with no rows. Returns
     how many were migrated."""
     migrated = 0

@@ -56,74 +56,87 @@ def run(argv, nodes: dict[str, FakeNode], *, now=NOW, ntfy=None, disk_free=None)
     )
 
 
-def test_sync_two_nodes_one_offline_exits_zero_and_syncs_the_other(data, caplog):
+VENUS = {"id": "venus", "name": "Venus", "url": "http://fake"}
+
+
+def held_clip(data, rid, *, video: bytes | None = None, analyzed=False, saved=False, ts=None):
+    """A clip as ingest leaves it: on disk and indexed."""
+    from catcam.archive.index import ArchiveIndex
+    from catcam.archive.layout import index_row
+
+    d = data / "clips" / "venus" / rid
+    d.mkdir(parents=True)
+    if video is not None:
+        (d / "video.mp4").write_bytes(video)
+    (d / "meta.json").write_text("{}")
+    when = ts or datetime.strptime(rid, "%Y-%m-%d_%H-%M-%S").replace(tzinfo=TZ).isoformat()
+    with ArchiveIndex(data / "archive.db") as index:
+        assert index.insert_unless_pruned(index_row(
+            "venus", {"id": rid, "timestamp": when, "analyzed": analyzed, "saved": saved},
+            size=len(video or b""), archived_at=when, seen_at=when,
+        ))
+    return d
+
+
+def test_maintain_two_nodes_one_offline_exits_zero_and_checks_the_other(data, caplog):
     venus, office = FakeNode(), FakeNode()
-    venus.add(NOW - timedelta(hours=1))
-    venus.add(NOW - timedelta(hours=2))
     office.offline = True
-    write_config(data, [
-        {"id": "venus", "name": "Venus", "url": "http://fake"},
-        {"id": "officepi", "name": "Office", "url": "http://fake"},
-    ])
+    write_config(data, [VENUS, {"id": "officepi", "name": "Office", "url": "http://fake"}])
 
     with caplog.at_level("INFO"):
-        code = run(["sync"], {"venus": venus, "officepi": office})
+        code = run(["maintain"], {"venus": venus, "officepi": office})
 
     assert code == EXIT_OK
-    assert len(list((data / "clips" / "venus").iterdir())) == 2
-    assert not (data / "clips" / "officepi").exists()
-    assert "officepi: error" in caplog.text
-    assert "venus: ok. copied 2" in caplog.text
+    assert "officepi: error" in caplog.text and "camera unreachable" in caplog.text
+    assert "venus: ok. reconciled 0, removed 0, 0 waiting to upload" in caplog.text
+    assert venus.requests == ["/status"]
     assert data.joinpath("archive.db").exists()
 
 
-def test_dry_run_writes_nothing(data, caplog):
-    venus = FakeNode()
-    venus.add(NOW - timedelta(hours=1))
-    write_config(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+def test_maintain_runs_retention(data):
+    from catcam.archive.index import ArchiveIndex
 
-    with caplog.at_level("INFO"):
-        code = run(["sync", "--dry-run"], {"venus": venus})
+    old = (NOW - timedelta(days=40)).strftime("%Y-%m-%d_%H-%M-%S")
+    held_clip(data, old, video=b"v")
+    write_config(data, [VENUS], archive={"max_age_days": 14})
 
-    assert code == EXIT_OK
-    assert not (data / "clips").exists()
-    assert "would copy venus/" in caplog.text
-    assert "dry run, nothing written" in caplog.text
-    assert not data.joinpath("archive.lock").exists()
+    assert run(["maintain"], {"venus": FakeNode()}) == EXIT_OK
+    with ArchiveIndex(data / "archive.db") as index:
+        assert index.get("venus", old) is None
+        assert index.is_pruned("venus", old)
+    assert not (data / "clips" / "venus" / old).exists()
 
 
 def test_missing_archive_block_exits_2_and_alerts_once_a_day(data):
     data.joinpath("config.json").write_text(json.dumps({"cameras": [], "settings": {}}))
     ntfy = FakeNtfy()
 
-    assert run(["sync"], {}, ntfy=ntfy) == EXIT_CONFIG
-    assert run(["sync"], {}, ntfy=ntfy, now=NOW + timedelta(minutes=10)) == EXIT_CONFIG
-    assert run(["sync"], {}, ntfy=ntfy, now=NOW + timedelta(hours=23)) == EXIT_CONFIG
+    assert run(["maintain"], {}, ntfy=ntfy) == EXIT_CONFIG
+    assert run(["maintain"], {}, ntfy=ntfy, now=NOW + timedelta(minutes=10)) == EXIT_CONFIG
+    assert run(["maintain"], {}, ntfy=ntfy, now=NOW + timedelta(hours=23)) == EXIT_CONFIG
     assert len(ntfy.posts) == 1
     assert ntfy.posts[0][0] == "/env-topic"
     assert 'no "archive" block' in ntfy.posts[0][2]
 
-    assert run(["sync"], {}, ntfy=ntfy, now=NOW + timedelta(hours=25)) == EXIT_CONFIG
+    assert run(["maintain"], {}, ntfy=ntfy, now=NOW + timedelta(hours=25)) == EXIT_CONFIG
     assert len(ntfy.posts) == 2
     assert not data.joinpath("archive.db").exists()
 
 
-def test_a_held_lock_makes_sync_exit_without_touching_anything(data, caplog):
+def test_a_held_lock_makes_maintain_exit_without_touching_anything(data, caplog):
     venus = FakeNode()
-    venus.add(NOW - timedelta(hours=1))
-    write_config(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+    write_config(data, [VENUS])
     holder = data.joinpath("archive.lock").open("a+")
     fcntl.flock(holder, fcntl.LOCK_EX)
     try:
         with caplog.at_level("INFO"):
-            code = run(["sync"], {"venus": venus})
+            code = run(["maintain"], {"venus": venus})
     finally:
         fcntl.flock(holder, fcntl.LOCK_UN)
         holder.close()
 
     assert code == EXIT_OK
-    assert "another sync holds" in caplog.text
-    assert not (data / "clips").exists()
+    assert "another run holds" in caplog.text
     assert venus.requests == []
 
 
@@ -134,41 +147,47 @@ def test_camera_alert_fires_once_after_the_threshold(data):
                  settings={"ntfy_topic": "settings-topic"})
     ntfy = FakeNtfy()
 
-    for minutes in (0, 10, 20):
-        run(["sync"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(minutes=minutes))
+    for minutes in (0, 30, 60):
+        run(["maintain"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(minutes=minutes))
     assert ntfy.posts == []
 
-    run(["sync"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(hours=6, minutes=1))
+    run(["maintain"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(hours=6, minutes=1))
     assert len(ntfy.posts) == 1
     assert ntfy.posts[0][0] == "/settings-topic"
-    assert "officepi hasn't synced since" in ntfy.posts[0][2]
+    assert "officepi isn't archiving since" in ntfy.posts[0][2]
 
-    run(["sync"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(hours=12))
+    run(["maintain"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(hours=12))
     assert len(ntfy.posts) == 1
+
+
+def test_a_camera_that_stopped_pushing_alerts_after_the_threshold(data):
+    venus = FakeNode()
+    venus.upload = {"enabled": True, "pending": 12, "last_success_at": (NOW - timedelta(hours=2)).isoformat()}
+    write_config(data, [VENUS], settings={"ntfy_topic": "t"})
+    ntfy = FakeNtfy()
+
+    run(["maintain"], {"venus": venus}, ntfy=ntfy)
+    assert ntfy.posts == []
+    run(["maintain"], {"venus": venus}, ntfy=ntfy, now=NOW + timedelta(hours=6, minutes=1))
+    assert len(ntfy.posts) == 1
+    assert "12 clip(s) waiting to upload" in ntfy.posts[0][2]
 
 
 def test_camera_filter_and_unknown_camera(data):
     venus, pi4 = FakeNode(), FakeNode()
-    venus.add(NOW - timedelta(hours=1))
-    pi4.add(NOW - timedelta(hours=1))
-    write_config(data, [
-        {"id": "venus", "name": "Venus", "url": "http://fake"},
-        {"id": "pi4cam", "name": "Pi4", "url": "http://fake"},
-    ])
+    write_config(data, [VENUS, {"id": "pi4cam", "name": "Pi4", "url": "http://fake"}])
 
-    assert run(["sync", "--camera", "pi4cam"], {"venus": venus, "pi4cam": pi4}) == EXIT_OK
-    assert (data / "clips" / "pi4cam").exists()
-    assert not (data / "clips" / "venus").exists()
-    assert run(["sync", "--camera", "nope"], {"venus": venus, "pi4cam": pi4}) == 1
+    assert run(["maintain", "--camera", "pi4cam"], {"venus": venus, "pi4cam": pi4}) == EXIT_OK
+    assert pi4.requests == ["/status"] and venus.requests == []
+    assert run(["maintain", "--camera", "nope"], {"venus": venus, "pi4cam": pi4}) == 1
 
 
 def test_stats_prints_a_table(data, capsys):
-    venus = FakeNode()
-    venus.add(NOW - timedelta(hours=1), saved=True)
-    write_config(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
-    run(["sync"], {"venus": venus})
+    held_clip(data, (NOW - timedelta(hours=1)).strftime("%Y-%m-%d_%H-%M-%S"), video=b"v", saved=True)
+    write_config(data, [VENUS])
+    run(["maintain"], {"venus": FakeNode()})
 
-    assert run(["stats"], {"venus": venus}) == EXIT_OK
+    assert run(["stats"], {}) == EXIT_OK
     out = capsys.readouterr().out
     assert "venus" in out
     assert " 1 " in out  # clips and saved columns
@@ -188,6 +207,12 @@ def test_main_module_does_not_import_the_camera_stack():
     assert result.stdout.strip() == "[]"
 
 
+def test_sync_is_gone(data):
+    write_config(data, [VENUS])
+    with pytest.raises(SystemExit):
+        run(["sync"], {"venus": FakeNode()})
+
+
 # -- regressions from the review ------------------------------------------
 
 
@@ -196,12 +221,12 @@ def test_removed_camera_stops_alerting(data):
     office.offline = True
     write_config(data, [{"id": "officepi", "name": "Office", "url": "http://fake"}])
     ntfy = FakeNtfy()
-    run(["sync"], {"officepi": office}, ntfy=ntfy)
-    run(["sync"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(hours=7))
+    run(["maintain"], {"officepi": office}, ntfy=ntfy)
+    run(["maintain"], {"officepi": office}, ntfy=ntfy, now=NOW + timedelta(hours=7))
     assert len(ntfy.posts) == 1
 
     write_config(data, [])
-    run(["sync"], {}, ntfy=ntfy, now=NOW + timedelta(hours=40))
+    run(["maintain"], {}, ntfy=ntfy, now=NOW + timedelta(hours=40))
     assert len(ntfy.posts) == 1
 
 
@@ -210,24 +235,15 @@ def test_junk_alert_state_does_not_break_the_config_error_path(data):
     data.joinpath("alert-state.json").write_text(json.dumps({"config": 5}))
 
     ntfy = FakeNtfy()
-    assert run(["sync"], {}, ntfy=ntfy) == EXIT_CONFIG
+    assert run(["maintain"], {}, ntfy=ntfy) == EXIT_CONFIG
     assert len(ntfy.posts) == 1
 
 
-def test_dry_run_does_not_create_the_index(data):
-    venus = FakeNode()
-    venus.add(NOW - timedelta(hours=1))
-    write_config(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
-
-    assert run(["sync", "--dry-run"], {"venus": venus}) == EXIT_OK
-    assert not data.joinpath("archive.db").exists()
+# -- analyze -----------------------------------------------------------------
 
 
-# -- phase 3 -----------------------------------------------------------------
-
-
-def _write_config_with_topic(data, cameras, topic="t"):
-    write_config(data, cameras, archive={"analysis_grace_seconds": 0}, settings={"ntfy_topic": topic})
+def _write_config_with_topic(data, cameras, topic="t", archive=None):
+    write_config(data, cameras, archive=archive or {}, settings={"ntfy_topic": topic})
 
 
 class _StubDetector:
@@ -248,25 +264,23 @@ class _StubDetector:
         return frame
 
 
-def test_sync_analyzes_fresh_clips_and_notifies_once_per_cooldown(data, tmp_path):
+def _analyze(data, *, now=NOW, ntfy=None, factory=None, argv=("analyze",)):
+    return main(list(argv), now=now, ntfy=(ntfy or FakeNtfy()).client(),
+                detector_factory=factory or (lambda cfg: _StubDetector()))
+
+
+def test_analyze_pending_and_notify_once_per_cooldown(data, tmp_path):
+    from catcam.archive.index import ArchiveIndex
     from tests.archive_fakes import synthetic_clip
 
-    venus = FakeNode()
     # Two cats 2 minutes apart: one notification.
     for mins in (10, 12):
-        rid = venus.add(NOW - timedelta(minutes=mins), analyzed=False)
-        venus.files[rid]["video.mp4"] = synthetic_clip(tmp_path / f"{rid}.mp4", frames=12).read_bytes()
-        venus.rows[rid]["size"] = len(venus.files[rid]["video.mp4"])
-    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+        rid = (NOW - timedelta(minutes=mins)).strftime("%Y-%m-%d_%H-%M-%S")
+        held_clip(data, rid, video=synthetic_clip(tmp_path / f"{rid}.mp4", frames=12).read_bytes())
+    _write_config_with_topic(data, [VENUS])
     ntfy = FakeNtfy()
-    stub = _StubDetector()
 
-    code = main(["sync"], now=NOW, http_for=lambda c: venus.client(), ntfy=ntfy.client(),
-                disk_free=lambda p: 10**12, detector_factory=lambda cfg: stub)
-
-    assert code == EXIT_OK
-    assert stub.calls > 0
-    from catcam.archive.index import ArchiveIndex
+    assert _analyze(data, ntfy=ntfy) == EXIT_OK
 
     with ArchiveIndex(data / "archive.db") as index:
         assert index.pending_count() == 0
@@ -276,32 +290,57 @@ def test_sync_analyzes_fresh_clips_and_notifies_once_per_cooldown(data, tmp_path
     assert "Venus" in cat_posts[0][2]
 
 
-def test_sync_without_a_model_leaves_clips_unanalyzed(data, tmp_path, caplog):
-    venus = FakeNode()
-    venus.add(NOW - timedelta(minutes=30), analyzed=False)
-    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+def test_an_old_cat_is_analyzed_but_not_announced(data, tmp_path):
+    from catcam.archive.index import ArchiveIndex
+    from tests.archive_fakes import synthetic_clip
 
-    with caplog.at_level("WARNING"):
-        code = main(["sync"], now=NOW, http_for=lambda c: venus.client(), ntfy=FakeNtfy().client(),
-                    disk_free=lambda p: 10**12, detector_factory=lambda cfg: None)
+    rid = (NOW - timedelta(hours=2)).strftime("%Y-%m-%d_%H-%M-%S")
+    held_clip(data, rid, video=synthetic_clip(tmp_path / "c.mp4", frames=12).read_bytes())
+    _write_config_with_topic(data, [VENUS])
+    ntfy = FakeNtfy()
+
+    assert _analyze(data, ntfy=ntfy) == EXIT_OK
+
+    with ArchiveIndex(data / "archive.db") as index:
+        assert index.get("venus", rid)["has_cat"] is True
+    assert ntfy.posts == []
+
+
+def test_analyze_with_nothing_pending_never_builds_the_detector(data, caplog):
+    _write_config_with_topic(data, [VENUS])
+    built = []
+
+    with caplog.at_level("INFO"):
+        code = _analyze(data, factory=lambda cfg: built.append(1))
 
     assert code == EXIT_OK
+    assert built == []
+    assert "nothing to analyze" in caplog.text
+
+
+def test_analyze_without_a_model_exits_zero_and_leaves_clips_pending(data):
     from catcam.archive.index import ArchiveIndex
 
+    held_clip(data, (NOW - timedelta(minutes=5)).strftime("%Y-%m-%d_%H-%M-%S"), video=b"v")
+    _write_config_with_topic(data, [VENUS])
+
+    assert _analyze(data, factory=lambda cfg: None) == EXIT_OK
     with ArchiveIndex(data / "archive.db") as index:
         assert index.pending_count() == 1
 
 
-def test_dry_run_builds_no_detector(data):
-    venus = FakeNode()
-    venus.add(NOW - timedelta(minutes=30), analyzed=False)
-    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
-    built = []
+def test_analyze_takes_a_bounded_batch(data, tmp_path):
+    from catcam.archive.index import ArchiveIndex
+    from tests.archive_fakes import synthetic_clip
 
-    main(["sync", "--dry-run"], now=NOW, http_for=lambda c: venus.client(), ntfy=FakeNtfy().client(),
-         disk_free=lambda p: 10**12, detector_factory=lambda cfg: built.append(1))
+    video = synthetic_clip(tmp_path / "c.mp4", frames=12).read_bytes()
+    for mins in range(5):
+        held_clip(data, (NOW - timedelta(hours=3, minutes=mins)).strftime("%Y-%m-%d_%H-%M-%S"), video=video)
+    _write_config_with_topic(data, [VENUS], archive={"analysis_batch": 2})
 
-    assert built == []
+    assert _analyze(data) == EXIT_OK
+    with ArchiveIndex(data / "archive.db") as index:
+        assert index.pending_count() == 3
 
 
 def test_analyze_compare_writes_nothing_and_reports(data, tmp_path, capsys):
@@ -353,23 +392,6 @@ def test_analyze_force_reanalyzes(data, tmp_path):
     with ArchiveIndex(data / "archive.db") as index:
         row = index.get("venus", rid)
         assert row["analyzed_by"] == "jupiter" and row["has_cat"] is True
-
-
-def test_a_detector_that_fails_to_load_does_not_stop_the_copy(data, caplog):
-    venus = FakeNode()
-    venus.add(NOW - timedelta(minutes=30), analyzed=False)
-    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
-
-    def broken(cfg):
-        raise RuntimeError("corrupt model")
-
-    with caplog.at_level("ERROR"):
-        code = main(["sync"], now=NOW, http_for=lambda c: venus.client(), ntfy=FakeNtfy().client(),
-                    disk_free=lambda p: 10**12, detector_factory=broken)
-
-    assert code == EXIT_OK
-    assert "copying without detection" in caplog.text
-    assert len(list((data / "clips" / "venus").iterdir())) == 1
 
 
 def test_analyze_respects_the_lock(data):

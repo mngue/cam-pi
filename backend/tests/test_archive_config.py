@@ -44,8 +44,6 @@ def test_empty_archive_block_gives_defaults(data):
     assert config.max_age_days == 30
     assert config.max_bytes == 100 * GIB
     assert config.min_free_bytes == 20 * GIB
-    assert config.analysis_grace_seconds == 900
-    assert config.page_size == 200
     assert config.alert_after_hours == 6
     assert config.ntfy_topic == ""
     assert cameras == []
@@ -60,7 +58,7 @@ def test_overrides_are_applied(data):
                 "max_age_days": 45,
                 "max_bytes": 5,
                 "min_free_bytes": 6,
-                "analysis_grace_seconds": 0,
+                "analysis_grace_seconds": 0,  # the pull's keys: still load, ignored
                 "page_size": 50,
                 "alert_after_hours": 12,
             }
@@ -73,8 +71,7 @@ def test_overrides_are_applied(data):
     assert config.max_age_days == 45
     assert config.max_bytes == 5
     assert config.min_free_bytes == 6
-    assert config.analysis_grace_seconds == 0
-    assert config.page_size == 50
+    assert not hasattr(config, "page_size")
     assert config.alert_after_hours == 12
 
 

@@ -24,14 +24,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 GIB = 1024**3
 
 #: Keys the archive block accepts, with their defaults. Anything else in the
-#: block is ignored, so a typo can't silently change behavior.
+#: block is ignored, so a typo can't silently change behavior, and the pull's
+#: old keys (page_size, analysis_grace_seconds) still load after phase 4.
 DEFAULTS: dict[str, Any] = {
     "clips_dir": None,  # resolved to data_dir() / "clips"
     "max_age_days": 30,
     "max_bytes": 100 * GIB,
     "min_free_bytes": 20 * GIB,
-    "analysis_grace_seconds": 900,
-    "page_size": 200,
     "alert_after_hours": 6,
     # Phase 3: detection on jupiter.
     "detection_confidence": 0.5,
@@ -62,8 +61,6 @@ class ArchiveConfig:
     max_age_days: int
     max_bytes: int
     min_free_bytes: int
-    analysis_grace_seconds: int
-    page_size: int
     alert_after_hours: int
     ntfy_topic: str
     # Phase 3. Defaults here so the many test constructions needn't name them.
@@ -155,8 +152,6 @@ def load_archive_config() -> tuple[ArchiveConfig, list[dict[str, Any]]]:
         max_age_days=_int_setting(block, "max_age_days"),
         max_bytes=_int_setting(block, "max_bytes"),
         min_free_bytes=_int_setting(block, "min_free_bytes"),
-        analysis_grace_seconds=_int_setting(block, "analysis_grace_seconds"),
-        page_size=_int_setting(block, "page_size"),
         alert_after_hours=_int_setting(block, "alert_after_hours"),
         ntfy_topic=topic,
         detection_confidence=_float_setting(block, "detection_confidence", 0.0, 1.0),

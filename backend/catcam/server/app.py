@@ -41,9 +41,6 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
         # One client for every relayed request; streams need an unbounded
         # read timeout, the rest a short one, so each call sets its own.
         app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
-        app.state.forward_saved = lambda camera, rid, saved: relay.forward_saved(
-            app.state.http, camera, rid, saved
-        )
         logger.info("serving %d camera(s) from %s", len(cameras), config.data_dir)
         yield
         await app.state.http.aclose()
@@ -57,7 +54,7 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
     def open_index():
         # A connection per request: SQLite connections aren't shared across
         # threads, and FastAPI runs sync routes in a thread pool. Opening is
-        # cheap and the WAL lets the archive sync write underneath.
+        # cheap and the WAL lets maintain and analyze write underneath.
         index = ArchiveIndex(config.db_path)
         try:
             yield index

@@ -8,9 +8,8 @@ Paging accepts both the archive's keyset cursor and the frontend's
 before=<timestamp>, so RecordingList works against jupiter unchanged and
 the all-cameras feed can use the cursor.
 
-Saving writes jupiter first and then forwards to the Pi so its cleanup
-keeps the copy; a Pi failure is logged, not surfaced. Delete is 405:
-retention is the delete policy here.
+Saving writes jupiter only: since phase 4 jupiter owns the flag, and the
+Pi's copy is temporary. Delete is 405: retention is the delete policy here.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from pydantic import BaseModel
 
 from catcam.api.range_response import IMMUTABLE_CACHE, range_file_response
 from catcam.archive.index import epoch
-from catcam.archive.sync import DETECTIONS_NAME, FRAME_NAME, THUMBNAIL_NAME
+from catcam.archive.layout import DETECTIONS_NAME, FRAME_NAME, THUMBNAIL_NAME
 from catcam.recordings.storage import safe_recording_dir
 
 logger = logging.getLogger(__name__)
@@ -65,7 +64,7 @@ def _clip_dir(request: Request, camera_id: str, rid: str) -> Path | None:
 
 def _api_row(row: dict[str, Any], camera_name: str, clips_dir: Path) -> dict[str, Any]:
     """An archive row in the node's /recordings shape, plus the camera."""
-    # The sync tolerates a 404 thumbnail (a clip from before thumbnails), so
+    # A clip can arrive without a thumbnail (one from before thumbnails), so
     # say so rather than hand the list a broken <img>.
     has_thumbnail = (clips_dir / row["camera_id"] / row["id"] / THUMBNAIL_NAME).is_file()
     return {
@@ -189,19 +188,11 @@ async def set_recording_saved(request: Request, camera_id: str, recording_id: st
         with request.app.state.open_index() as index:
             return index.set_saved(camera_id, recording_id, body.saved)
 
-    # A SQLite write can wait busy_timeout (5 s) behind the sync's
+    # A SQLite write can wait busy_timeout (5 s) behind another writer's
     # transaction; off the event loop so every relayed stream doesn't stall.
     row = await run_in_threadpool(write)
     if row is None:
         return _not_found()
-    # Forward so the Pi's own cleanup keeps (or releases) its copy. The
-    # archive's flag is already written; a Pi that's off just misses it.
-    forward = getattr(request.app.state, "forward_saved", None)
-    if forward is not None:
-        try:
-            await forward(camera, recording_id, body.saved)
-        except Exception as exc:  # noqa: BLE001 - best effort by design
-            logger.warning("%s: could not forward saved=%s for %s: %s", camera_id, body.saved, recording_id, exc)
     return _api_row(row, camera.get("name", camera_id), request.app.state.config.clips_dir)
 
 
@@ -222,14 +213,14 @@ def get_detections(request: Request, camera_id: str, recording_id: str):
     if clip_dir is None:
         return _not_found()
     # From the tables (phase 3). A clip analyzed on the node and copied
-    # before the migration ran has rows only after the next sync; until
+    # before the migration ran has rows only after the next analyze run; until
     # then its detections.json is what there is.
     with request.app.state.open_index() as index:
         has_rows = index.has_detection_rows(camera_id, recording_id)
         payload = index.get_detections(camera_id, recording_id) if has_rows else None
     if payload is not None:
         return JSONResponse(content=payload)
-    # No rows: the file, if the sync copied one (a node-analyzed clip not yet
+    # No rows: the file, if the old pull copied one (a node-analyzed clip not yet
     # migrated, or a clip the index doesn't know). Else whatever the tables
     # say (an analyzed clip with no detections), else not analyzed.
     path = clip_dir / DETECTIONS_NAME

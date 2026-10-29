@@ -169,7 +169,7 @@ def test_unanalyzed_clip_has_no_detections_and_may_lack_a_thumbnail(server):
     assert client.get(f"/cameras/venus/recordings/{rid}/thumbnail").status_code == 404
 
 
-def test_saved_writes_the_archive_and_forwards(server):
+def test_saved_writes_the_archive(server):
     client, config, forwarded = server
     r = index_row("venus", NOW)
     seed(config, [r])
@@ -178,23 +178,11 @@ def test_saved_writes_the_archive_and_forwards(server):
 
     assert response.status_code == 200
     assert response.json()["saved"] is True
-    assert forwarded == [("venus", r["id"], True)]
     with ArchiveIndex(config.db_path) as index:
         row = index.get("venus", r["id"])
         assert row["saved"] is True and row["saved_by_server"] is True
 
     assert client.post("/cameras/venus/recordings/2020-01-01_00-00-00/saved", json={"saved": True}).status_code == 404
-
-
-def test_saved_still_succeeds_when_the_pi_is_off(server):
-    client, config, forwarded = server
-    r = index_row("pi4cam", NOW)
-    seed(config, [r])
-
-    response = client.post(f"/cameras/pi4cam/recordings/{r['id']}/saved", json={"saved": True})
-
-    assert response.status_code == 200 and response.json()["saved"] is True
-    assert forwarded == []
 
 
 def test_delete_is_not_allowed(server):
