@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from fastapi.responses import FileResponse, JSONResponse
 
+from catcam.api.range_response import IMMUTABLE_CACHE as range_response_cache
 from catcam.api.range_response import range_file_response
 from catcam.recordings import repository as db
 from catcam.recordings.storage import safe_recording_dir
@@ -19,12 +20,9 @@ router = APIRouter()
 class SavedUpdate(BaseModel):
     saved: bool
 
-#: Thumbnails and detection frames are immutable at a given URL. The thumbnail
-#: URL carries a ?v= key that flips exactly once, when analysis promotes a
-#: better frame (see recordingThumbnailUrl in frontend/src/api/mediaUrls.ts), and
-#: frames/*.jpg are named for their frame index and never rewritten. Without
-#: this the list pays a revalidation round trip per thumbnail on every load.
-IMMUTABLE_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
+#: Re-exported from range_response, where it is defined (see the comment
+#: there); kept here because tests and scripts import it from this module.
+IMMUTABLE_CACHE = range_response_cache
 
 
 @router.get("/recordings")

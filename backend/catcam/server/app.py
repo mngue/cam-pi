@@ -20,7 +20,7 @@ from catcam.api.middleware import IPAllowlistMiddleware
 from catcam.api.static import mount_static_frontend
 from catcam.archive.config import ArchiveConfig, load_archive_config
 from catcam.archive.index import ArchiveIndex
-from catcam.server import status
+from catcam.server import archive_routes, relay, status
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,9 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
         # One client for every relayed request; streams need an unbounded
         # read timeout, the rest a short one, so each call sets its own.
         app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
+        app.state.forward_saved = lambda camera, rid, saved: relay.forward_saved(
+            app.state.http, camera, rid, saved
+        )
         logger.info("serving %d camera(s) from %s", len(cameras), config.data_dir)
         yield
         await app.state.http.aclose()
@@ -64,6 +67,8 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
     )
 
     app.include_router(status.router)
+    app.include_router(archive_routes.router)
+    app.include_router(relay.router)
 
     mount_static_frontend(app)
     return app
