@@ -46,12 +46,12 @@ deploy.
 | --- | --- | --- |
 | What a Pi uploads | `video.mp4` and `thumbnail_sm.jpg` plus a metadata body (`id`, offset-aware `timestamp`, `saved`). No detections or frames | Detection belongs to jupiter since phase 3; both Pis have inference off. |
 | Protocol | One raw `PUT` per file, then a `commit`. No multipart | `python-multipart` isn't installed and isn't needed. Per-file PUTs keep each request small, and each file is verified against its own SHA-256 before the commit. |
-| Staging and commit | Files land in `clips/<camera>/<id>.incoming/` via `.part` + `os.replace()`. `commit` checks every declared file's hash and size, writes `meta.json`, renames the folder into place without replacing an existing one, then indexes the row (`analyzed = 0`) | The same "build aside, rename, index" order the pull used, so the reconcile and crash-recovery rules from phase 1 still cover it. |
+| Staging and commit | Files land in `clips/<camera>/<id>.incoming/` via a per-request `<name>.<random>.part` + `os.replace()`, so a retry that overlaps a request jupiter is still reading never shares a part file. `commit` checks every declared file's hash and size, writes `meta.json`, renames the folder into place without replacing an existing one, then indexes the row (`analyzed = 0`) | The same "build aside, rename, index" order the pull used, so the reconcile and crash-recovery rules from phase 1 still cover it. |
 | Idempotency | `commit` for a clip already indexed answers `200 {"status": "stored"}` and discards the staging folder. If the final folder already exists, the clip counts as stored | A retry after a lost response ends with one copy and one row. |
-| Deleted clips | A tombstone always wins. `check` declines the id, a `PUT` answers `410`, and `commit` indexes with `ArchiveIndex.insert_unless_pruned`, one `INSERT … WHERE NOT EXISTS (SELECT 1 FROM pruned …)`. If that inserts nothing, the commit deletes the folder it just renamed into place and answers `410`. The Pi marks the clip `declined` | A retry, or a clip still queued on a Pi that was off when the delete was forwarded, must not bring a deleted clip back. A separate check before the write would leave a window; one statement leaves none. |
+| Deleted clips | A tombstone always wins. `check` declines the id, a `PUT` answers `410`, and `commit` indexes with `ArchiveIndex.insert_unless_pruned`, one `INSERT … WHERE NOT EXISTS (SELECT 1 FROM pruned …)`. If that inserts nothing, the commit deletes the folder it just renamed into place and answers `410`. The Pi marks the clip `declined`. `PUT` and `commit` apply `check`'s whole decline rule (tombstoned, or outside the window and not saved), so `410` always means declined. Reconcile re-indexes through the same statement, so nothing on jupiter clears a tombstone any more | A retry, or a clip still queued on a Pi that was off when the delete was forwarded, must not bring a deleted clip back. A separate check before the write would leave a window; one statement leaves none. |
 | Saved flag | jupiter owns it. A push carries the Pi's flag once, at commit, which covers clips saved on a Pi before it went headless. After that only jupiter's UI changes it. Forwarding saves to the Pi and `saved_by_server` go with the pull (the column stays, unused) | One writer for the flag as well as the clip. |
 | Order | New clips first (the worker is woken when a recording finishes), then the backlog newest first | Freshness is the point of this phase. An un-uploaded clip is protected from pi4cam's cleanup (see "Pi deletion"), so the order costs nothing. |
-| Backlog | `POST /ingest/{camera}/check` with up to 200 ids (and each one's saved flag) per call. jupiter answers `have`, `want` or `decline` for each. The Pi marks `have` and `decline` without sending bytes | venus has ~12k clips in its DB and jupiter already holds every one inside the window. Checking in batches is 60 requests, not 12k uploads. `decline` means tombstoned (saved or not), or outside jupiter's window and not saved. Clips recorded between the pull's removal and a Pi's first push are simply part of this backlog. |
+| Check before upload | Every clip goes through `POST /ingest/{camera}/check` before any bytes: up to 200 ids (and each one's saved flag) per call. jupiter answers `have`, `want` or `decline` for each. The Pi marks `have` and `decline`, and uploads only `want`. A fresh clip is a check of one id | venus has ~12k clips in its DB and jupiter already holds every one inside the window. Checking in batches is 60 requests, not 12k uploads, and one path for new and old clips means no PUT of 8 MB is ever answered `409`. `decline` means tombstoned (saved or not), or outside jupiter's window and not saved. Clips recorded between the pull's removal and a Pi's first push are simply part of this backlog. |
 | Queue | Two columns on the Pi's `recordings` table: `uploaded_at TEXT` and `upload_result TEXT` (`stored`, `have`, `declined` or `rejected`). A clip is pending while `uploaded_at IS NULL` | The queue survives restarts, jupiter outages and Wi-Fi drops with no new file. `repository._migrate()` adds the columns the same way it added `saved`. |
 | Viewer pause | The worker checks `viewer_count` before each clip and between 256 KB chunks while uploading. With a viewer present it aborts the upload and waits | A Pi 4's MJPEG stream needs ~30 Mbit/s. An aborted upload just stays pending. |
 | Retry | Exponential backoff from 30 s up to 10 min on connection errors, 5xx and `507`. `401`/`403` stop the worker and log loudly until restart. Another `4xx` for one clip (bad id, hash mismatch twice) marks it `rejected` and moves on | A wrong token must not hammer jupiter. One bad clip must not block the queue. |
@@ -59,10 +59,10 @@ deploy.
 | Token tooling | `python -m catcam.archive token <camera_id>` prints a new token and the matching `upload_token_sha256` line. The token is shown once and never logged | Avoids hand-computing hashes. |
 | Ingest endpoint | A new `catcam/server/ingest.py` router on jupiter's existing :8100 app, under `/ingest/{camera_id}/...` | The server already runs as `catcam` with `ReadWritePaths=/srv/catcam`, is tailnet-only and is allowlisted. No new unit or port. |
 | Size and disk limits | Reject a file over 256 MB (`413`). Refuse with `507` when free space on the clips disk is below `min_free_bytes` | A runaway body can't fill the SSD. The Pi treats `507` like a 5xx and backs off. |
-| Analysis | A new `catcam-analyze.timer` runs `python -m catcam.archive analyze` (pending clips only) every minute under the same hardened, low-priority unit, and sends the cat notification the sync sends today | Badges and "Cat on Venus" follow a push within about a minute without putting the detector into the web server. |
-| The pull | Deleted. `sync` becomes `maintain`: reconcile, retention, upload health and alerts, every 30 minutes. `client.py` keeps only `status()` | One writer. Reconcile and retention don't depend on how a clip arrived. |
-| Upload health | `maintain` reads each camera's `/status` `upload` block and alerts through `alerts.py`, once a day per cause, when `pending > 0` and `last_success_at` is over an hour old, when `last_error` is `unauthorized`, or when the Pi is unreachable (the existing cause) | A few lines that tell you a Pi stopped pushing, rather than finding out from an empty list. |
-| Pi deletion | `upload.delete_after_upload` (default false) and `upload.keep_local_days` (default 2). When both are set, the Pi's cleanup deletes clips older than `keep_local_days` whose `upload_result` is `stored`, `have` or `declined`. The low-disk rule deletes uploaded clips first and touches an un-uploaded unsaved clip only when free space is under 256 MB, logging each one as lost-before-upload. Saved clips are never deleted | Only the free-space emergency can ever lose a clip jupiter doesn't have, and it says so. |
+| Analysis | A new `catcam-analyze.timer` runs `python -m catcam.archive analyze` every minute under the same hardened, low-priority unit. With no flags it takes at most `analysis_batch` pending clips, counts them before loading the model (nothing pending is a one-line no-op), exits 0 with a warning when the model is missing, and sends the cat notification, but only for clips recorded in the last hour | Badges and "Cat on Venus" follow a push within about a minute without putting the detector into the web server. The batch cap leaves `maintain` a turn at the lock after an outage, and the age cap stops a drained backlog announcing a cat from 3 a.m. |
+| The pull | Deleted. `sync` becomes `maintain`: reconcile, retention, upload health and alerts, every 30 minutes. `client.py` keeps only `status()`. The clip layout (`META_NAME`, `THUMBNAIL_NAME`, `FRAME_NAME`, `_is_valid_id`, `_meta`, `_index_row`, `_atomic_write_json`) moves to `catcam/archive/layout.py`, shared by ingest, reconcile and the server's routes | One writer. Reconcile and retention don't depend on how a clip arrived. |
+| Upload health | `maintain` reads each camera's `/status` once and records the camera as failing in `sync_state` (the phase 1 table) when the Pi is unreachable, its `upload` block is missing or disabled, `last_error` is `unauthorized`, or `pending > 0` with `last_success_at` over an hour old; otherwise as succeeding. The existing `camera_alerts` then alerts after `alert_after_hours` (6), once a day | It reuses the alert jupiter already has, with its grace period, so the minutes between the jupiter and Pi deploys never alert. |
+| Pi deletion | With upload enabled, the Pi's `retention_days` rule (30 on both Pis) deletes only uploaded clips (`stored`, `have` or `declined`), so a stalled uploader never ages a clip out before jupiter has it. Beyond that, `upload.delete_after_upload` (default false) and `upload.keep_local_days` (default 2). When both are set, the Pi's cleanup deletes clips older than `keep_local_days` whose `upload_result` is `stored`, `have` or `declined`. The low-disk rule deletes uploaded clips first and touches an un-uploaded unsaved clip only when free space is under 256 MB, logging each one as lost-before-upload. Saved clips are never deleted | Only the free-space emergency can ever lose a clip jupiter doesn't have, and it says so. |
 | Pi `/status` | Gains `upload: {enabled, pending, last_success_at, last_error, paused}`, relayed by jupiter as today | Visible in the Stats dialog through the relay, and read by `maintain`. |
 | Pi analyzer, index, read routes | Stay. `recordings.db` is this phase's upload queue | Removing them is another Pi change for no gain. |
 
@@ -109,14 +109,15 @@ On a Pi with `upload.enabled`:
 
 1. `_record()` finishes, inserts the row as today (`uploaded_at = NULL`) and wakes the upload
    worker.
-2. The worker takes the newest pending clip. If `viewer_count > 0` it waits. Otherwise it hashes
-   the files, PUTs each one (aborting between chunks if a viewer appears), then commits.
-3. On `200`/`201` it sets `uploaded_at = now` and `upload_result = 'stored'`. On `409` it records
+2. The worker takes up to 200 pending clips, newest first, and sends them through `check`. It
+   marks `have` and `decline` straight away.
+3. For each `want`, newest first: if `viewer_count > 0` it waits. Otherwise it hashes the files,
+   PUTs each one (aborting between chunks if a viewer appears), then commits.
+4. On `200`/`201` it sets `uploaded_at = now` and `upload_result = 'stored'`. On `409` it records
    `have`, on `410` `declined`. On a backoff error it sleeps and retries the same clip.
-4. With the queue empty it sleeps until woken or for 60 s. Every 60 s it also batches up to 200
-   pending ids through `check`, so a backlog of clips jupiter already has drains without uploads.
-5. The cleanup that already runs after each recording (`_free_disk_space`) applies the deletion
-   rules above when `delete_after_upload` is on.
+5. With the queue empty it sleeps until woken or for 60 s.
+6. The cleanup that already runs after each recording (`_free_disk_space`) applies the deletion
+   rules above.
 
 On jupiter:
 
@@ -136,9 +137,14 @@ On jupiter:
 - `client.py`: everything but `status()`.
 - `config.py`: `max_age_days` stays (retention and `check`'s window). `page_size` and
   `analysis_grace_seconds` are ignored if present, so an existing config still loads.
-- `reconcile` leaves `*.incoming/` folders alone unless they're older than an hour, because
-  staging has no `meta.json`. The ingest router also deletes its own stale staging on startup.
-- The server stops forwarding saves to the Pi and stops writing `saved_by_server`.
+- `reconcile` already skips `*.incoming/` (not a valid id), so an upload in progress is safe.
+  It gains the job of removing `*.incoming/` folders older than an hour, which the ingest router
+  also does on startup. Its re-index of a complete folder with no row goes through
+  `insert_unless_pruned`, so a commit it races or a delete it races both end consistent.
+- The server stops forwarding saves to the Pi. `set_saved` keeps writing `saved_by_server`,
+  which is harmless and saves a migration; `update_flags` loses its only caller.
+- `/ingest/{rest:path}` joins the server's unknown-API-path guard, so a bad ingest path is a
+  JSON 404, not the SPA.
 - `make archive-sync` becomes `make archive-maintain`, and `install-jupiter.sh` rewrites
   `catcam-archive.service` to run `maintain`.
 
@@ -184,6 +190,10 @@ it gets `401` from every ingest route.
   after an hour. The clip is still pending on the Pi and is sent again.
 - **The response to a commit is lost.** The retry's commit or PUT answers `200`/`409` and the Pi
   marks the clip stored.
+- **A clip deleted on jupiter while `analyze` is working on it.** The delete doesn't take the
+  archive lock (it would wait out a long analysis). `record_analysis` finds no row and writes
+  nothing, and any `frames/` it recreated is a tombstoned leftover that the next reconcile
+  removes.
 - **A clip deleted on jupiter is pushed again.** `check` declines it, a `PUT` answers `410`, and
   a commit that races the delete inserts nothing and removes its folder.
 - **A wrong or rotated token.** `401`. The worker stops and logs, `/status` reports
@@ -205,19 +215,26 @@ All with generated bytes and synthetic clips, never footage.
   `PUT` for a tombstoned clip, a commit after a delete that landed mid-upload (nothing indexed,
   no folder left, `410`), and stale staging cleanup.
 - `insert_unless_pruned`: inserts a new row, inserts nothing for a tombstoned id, and leaves an
-  existing row alone.
+  existing row alone. Reconcile racing a commit (folder renamed, row not yet written) ends with
+  one row and a `200`.
+- `PUT` and `commit` for an unsaved clip outside the window answer `410`. Two overlapping PUTs of
+  the same file both succeed and leave one verified file.
+- `analyze` with nothing pending never loads the model, a missing model exits 0, the batch cap
+  holds, and a cat clip recorded two hours ago is analyzed but not notified.
 - A streamed 64 MB PUT through the full middleware stack. Peak RSS growth stays well under the
   body size, so nothing buffered it.
 - Pi worker against the real ingest app over `httpx.ASGITransport`: a new clip uploads and is
   marked stored, the backlog drains via `check`, the viewer pause aborts mid-file and resumes,
   `401` stops the worker, `410` marks `declined`, backoff on `503`, one rejected clip doesn't
   block the next, and a restart mid-upload resends.
-- Pi deletion rules with a fake disk: deletion off deletes nothing, deletion on keeps
+- Pi deletion rules with a fake disk: with upload on, `retention_days` skips un-uploaded clips
+  (and with no upload block it behaves exactly as today); deletion off deletes nothing beyond that, deletion on keeps
   `keep_local_days`, the low-disk rule prefers uploaded clips, the emergency rule logs
   lost-before-upload, and saved clips are never deleted.
 - `maintain`: reconciles (an `.incoming/` under an hour survives, an older one is removed),
-  prunes, makes no listing or download request to any node, and each upload-health cause alerts
-  once a day while a healthy block alerts nothing.
+  prunes, makes no listing or download request to any node, records a failure for each
+  upload-health cause and a success for a healthy block, and alerts only after
+  `alert_after_hours`.
 - The package boundary: `catcam.upload` imports neither `catcam.camera` nor `catcam.state`, and
   takes `viewer_count` as a callable.
 
@@ -228,7 +245,9 @@ All with generated bytes and synthetic clips, never footage.
    running code ignores both until the next step.
 2. **jupiter.** Merge, then `make update-jupiter BUILD=1`. The pull stops, ingest and
    `catcam-analyze` start, and the recordings lists gain Edit/Delete. Clips recorded from here
-   wait in the Pis' databases.
+   wait in the Pis' databases, so run step 3 straight after: until it lands, pi4cam's old
+   cleanup still deletes its oldest clips when it's low on disk, without knowing about uploads
+   (those are days old and already on jupiter, so a few minutes' gap costs nothing).
 3. **Pis.** `make deploy` from the laptop. Each Pi restarts API-only and starts pushing. Within a
    few minutes both Pis' `/status` show `upload.pending` falling to 0, new clips appear in
    jupiter's UI within seconds, and badges follow within a minute.
