@@ -71,7 +71,9 @@ recordings from the archive, live streams relayed from the Pis, and an "All came
 frontend to it from the laptop with `make deploy HOSTS=jupiter`; code-only updates are
 `make update-jupiter` on jupiter. The design, config keys and rollout steps are in
 `docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md` (the archive) and
-`docs/superpowers/specs/2026-10-29-jupiter-server-design.md` (the UI).
+`docs/superpowers/specs/2026-10-29-jupiter-server-design.md` (the UI) and
+`docs/superpowers/specs/2026-10-29-jupiter-detection-design.md` (detection on jupiter, so the Pis
+can turn `inference_enabled` off).
 
 ## Development
 

@@ -108,6 +108,14 @@ log "Syncing dependencies (numpy builds from source the first time; a few minute
 as_catcam env UV_CACHE_DIR="$SERVICE_HOME/.cache/uv" "$UV" sync --python "$PYTHON_VERSION" \
     --project "$CHECKOUT/backend" --no-dev
 
+# Phase 3: detection on jupiter needs the YOLO model (~10 MB, public). The
+# archive unit's ProtectSystem=strict leaves the checkout readable, which
+# is all the analyzer needs. Skipped when already present.
+if [[ ! -f "$CHECKOUT/backend/models/yolo11n.onnx" ]]; then
+    log "Downloading the detection model"
+    as_catcam env PATH="/usr/local/bin:/usr/bin:/bin" bash "$CHECKOUT/scripts/download_models.sh"
+fi
+
 # -- systemd ---------------------------------------------------------------------------
 
 log "Writing catcam-archive.service and .timer"

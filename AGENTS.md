@@ -104,7 +104,18 @@ make deploy HOSTS=jupiter   # from the laptop: build the frontend, stage it on j
 make archive-stats     # clips, bytes and sync state per camera
 make archive-logs      # journalctl -u catcam-archive -f
 make server-logs       # journalctl -u catcam-server -f
+make archive-analyze   # detection by hand: ARGS="--compare --since <day>" before a Pi turns inference off
 ```
+
+Phase 3 (`docs/superpowers/specs/2026-10-29-jupiter-detection-design.md`): jupiter runs the same
+YOLO11n detector on every clip it stores, inside the sync right after the copy (`archive/analyze.py`,
+48 ms a frame on the i5 against ~600 ms on a Pi 4), writes detections to `archive.db` tables
+(`detection_frames`, `detections`, migrated once from the copied `detections.json` files), promotes
+`thumbnail_sm.jpg` under the same `?v=` contract, and posts "Cat on <camera>" to ntfy with the Pi's
+cooldown. `recordings.analyzed_by` is `node` or `jupiter`; the node's later analysis never overwrites
+jupiter's. The Pis' only change is `inference_enabled: false`, a setting flipped per Pi from the UI
+after a day of `--compare` agreement. It builds its own `ArchiveOnnxBackend` (model path, 2-thread
+cap): `detection.get_detector()` reads the Pi's settings and is never called here.
 
 `/srv/catcam` is `catcam:catcam` mode 750 and `michael` is not in the group, so footage there is
 unreadable to dev sessions by design. Edit `/srv/catcam/config.json` with `sudoedit`.

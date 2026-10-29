@@ -293,3 +293,38 @@ def test_has_thumbnail_reflects_the_file(server):
 
     assert rows[with_thumb["id"]]["has_thumbnail"] is True
     assert rows[without["id"]]["has_thumbnail"] is False
+
+
+# -- phase 3 -----------------------------------------------------------------
+
+
+def test_detections_come_from_the_tables(server):
+    client, config, _ = server
+    r = index_row("venus", NOW, analyzed=False)
+    seed(config, [r])
+    write_clip(config, "venus", r["id"])
+    with ArchiveIndex(config.db_path) as index:
+        index.record_analysis("venus", r["id"], has_cat=True, has_human=False, analyzed_at="2026-10-29T12:00:00-04:00",
+                              analyzed_by="jupiter", frames=[{"frame_index": 9, "timestamp_sec": 0.9, "thumbnail": "00009.jpg",
+                                                              "detections": [{"class": "cat", "confidence": 0.95, "box": {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}}]}])
+
+    body = client.get(f"/cameras/venus/recordings/{r['id']}/detections").json()
+
+    assert body["has_cat"] is True and body["analyzed_at"] == "2026-10-29T12:00:00-04:00"
+    assert body["frames"][0]["thumbnail"] == "00009.jpg"
+    assert body["frames"][0]["detections"][0]["confidence"] == 0.95
+
+
+def test_detections_fall_back_to_the_file_before_migration(server):
+    """A node-analyzed clip copied before phase 3 has analyzed=1 and a
+    detections.json but no rows until the next sync migrates it."""
+    client, config, _ = server
+    r = index_row("venus", NOW, analyzed=True, has_cat=True)
+    seed(config, [r])
+    write_clip(config, "venus", r["id"], detections={"has_cat": True, "has_human": False, "analyzed_at": "n",
+                                                       "frames": [{"frame_index": 3, "timestamp_sec": 0.3, "thumbnail": "00003.jpg", "detections": []}]})
+
+    body = client.get(f"/cameras/venus/recordings/{r['id']}/detections").json()
+
+    assert body["frames"][0]["frame_index"] == 3
+    assert client.get(f"/cameras/venus/recordings/{index_row('venus', NOW - timedelta(minutes=1))['id']}/detections").status_code == 404
