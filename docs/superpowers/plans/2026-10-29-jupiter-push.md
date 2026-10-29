@@ -47,7 +47,7 @@ Spec: `docs/superpowers/specs/2026-10-29-jupiter-push-design.md`.
 
 ### Task 2: Tokens on jupiter
 
-**Files:** Create `backend/catcam/server/tokens.py`. Modify `backend/catcam/archive/__main__.py`. Tests: `backend/tests/test_server_tokens.py`, `test_archive_cli.py`.
+**Files:** Create `backend/catcam/archive/tokens.py` (in the archive package so the CLI needn't import the server). Modify `backend/catcam/archive/__main__.py`. Tests: `backend/tests/test_archive_tokens.py`.
 
 - [ ] `hash_token(token) -> str` (sha256 hex) and `camera_for_token(cameras, camera_id, authorization_header) -> dict | None`: parse `Bearer <token>` and find the camera by id. Return it only if it has `upload_token_sha256` and `hmac.compare_digest` matches.
 - [ ] `python -m catcam.archive token <camera_id>`: print a new `secrets.token_urlsafe(32)` and the line `"upload_token_sha256": "<hex>"`. It writes no file, and refuses an id that isn't in `config.json`.

@@ -56,7 +56,7 @@ deploy.
 | Viewer pause | The worker checks `viewer_count` before each clip and between 256 KB chunks while uploading. With a viewer present it aborts the upload and waits | A Pi 4's MJPEG stream needs ~30 Mbit/s. An aborted upload just stays pending. |
 | Retry | Exponential backoff from 30 s up to 10 min on connection errors, 5xx and `507`. `401`/`403` stop the worker and log loudly until restart. Another `4xx` for one clip (bad id, hash mismatch twice) marks it `rejected` and moves on | A wrong token must not hammer jupiter. One bad clip must not block the queue. |
 | Auth | A bearer token per camera. The Pi keeps it in a new top-level `upload` block of its `config.json`. jupiter keeps only `upload_token_sha256` on that camera's entry in its own `config.json` and compares in constant time | The tailnet allowlist admits every tailnet device, which is too broad for writes. `settings` is returned by `GET /settings` to the browser (and relayed by jupiter), so the token must not live there. `store.py` already preserves unknown top-level blocks. |
-| Token tooling | `python -m catcam.archive token <camera_id>` prints a new token and the matching `upload_token_sha256` line. The token is shown once and never logged | Avoids hand-computing hashes. |
+| Token tooling | `python -m catcam.archive token <camera_id>` (`catcam/archive/tokens.py`, so the CLI never imports the web app) prints a new token and the matching `upload_token_sha256` line. The token is shown once and never logged | Avoids hand-computing hashes. |
 | Ingest endpoint | A new `catcam/server/ingest.py` router on jupiter's existing :8100 app, under `/ingest/{camera_id}/...` | The server already runs as `catcam` with `ReadWritePaths=/srv/catcam`, is tailnet-only and is allowlisted. No new unit or port. |
 | Size and disk limits | Reject a file over 256 MB (`413`). Refuse with `507` when free space on the clips disk is below `min_free_bytes` | A runaway body can't fill the SSD. The Pi treats `507` like a 5xx and backs off. |
 | Analysis | A new `catcam-analyze.timer` runs `python -m catcam.archive analyze` every minute under the same hardened, low-priority unit. With no flags it takes at most `analysis_batch` pending clips, counts them before loading the model (nothing pending is a one-line no-op), exits 0 with a warning when the model is missing, and sends the cat notification, but only for clips recorded in the last hour | Badges and "Cat on Venus" follow a push within about a minute without putting the detector into the web server. The batch cap leaves `maintain` a turn at the lock after an outage, and the age cap stops a drained backlog announcing a cat from 3 a.m. |
@@ -79,6 +79,7 @@ POST /ingest/{camera_id}/check
 
 PUT  /ingest/{camera_id}/{id}/files/{name}               # name ∈ {video.mp4, thumbnail_sm.jpg}
   header X-Content-SHA256: <hex>
+  header X-Recording-Saved: true      # only for a saved clip, so the window rule can want it
   body   raw bytes, streamed
   204    stored in <id>.incoming/
   409    the clip is already indexed (the Pi marks it `have`)

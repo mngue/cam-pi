@@ -22,7 +22,7 @@ from catcam.api.static import mount_static_frontend
 from catcam.archive.config import ArchiveConfig, load_archive_config
 from catcam.archive.index import ArchiveIndex
 from catcam.monitoring.health import recent_error_handler
-from catcam.server import archive_routes, relay, status
+from catcam.server import archive_routes, ingest, relay, status
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,8 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
         # One client for every relayed request; streams need an unbounded
         # read timeout, the rest a short one, so each call sets its own.
         app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
+        # A server restart kills any upload mid-file; its staging is junk.
+        ingest.remove_stale_staging(config)
         logger.info("serving %d camera(s) from %s", len(cameras), config.data_dir)
         yield
         await app.state.http.aclose()
@@ -74,6 +76,7 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
     app.include_router(status.router)
     app.include_router(archive_routes.router)
     app.include_router(relay.router)
+    app.include_router(ingest.router)
 
     # An API path no router claimed must not fall through to the SPA
     # catch-all below and come back as index.html with a 200: the frontend
@@ -81,6 +84,7 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
     # Every path a node serves and jupiter doesn't at its root (/settings,
     # /resources/*, /stream...) is listed too: the feed view's Stats and
     # Settings buttons call them on jupiter's root.
+    @app.api_route("/ingest/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     @app.api_route("/cameras/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
     @app.api_route("/recordings/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
     @app.api_route("/settings", methods=["GET", "PATCH"])
