@@ -147,10 +147,19 @@ ARCHIVE := $(AS_CATCAM) 'cd $(JUPITER_CHECKOUT)/backend && exec $(JUPITER_PY) -m
 install-jupiter:
 	sudo ./scripts/install-jupiter.sh
 
-# DIST_STAGING: a frontend build to install, as shipped by `make deploy
-# HOSTS=jupiter` into the deploy user's home. Moved into the checkout as
-# root (catcam can't read the deploy user's home), then owned by catcam.
+# A frontend build to install comes from one of two places: DIST_STAGING, as
+# shipped by `make deploy HOSTS=jupiter` from the laptop into the deploy
+# user's home (consumed after install), or BUILD=1, which builds it here in
+# the dev checkout (jupiter has pnpm; the Pis don't) and installs that.
+# Either way it is copied in as root (catcam can't read the caller's home)
+# and then owned by catcam.
+ifdef BUILD
+DIST_STAGING := $(CURDIR)/frontend/dist
+endif
 update-jupiter:
+ifdef BUILD
+	cd frontend && $(PNPM) install --frozen-lockfile && $(PNPM) run build
+endif
 	@$(AS_CATCAM) 'cd /var/lib/catcam \
 		&& old=$$(git -C $(JUPITER_CHECKOUT) rev-parse HEAD) \
 		&& git -C $(JUPITER_CHECKOUT) pull --ff-only \
@@ -164,7 +173,7 @@ update-jupiter:
 		&& sudo chown -R catcam:catcam $(JUPITER_CHECKOUT)/frontend/dist.new \
 		&& sudo rm -rf $(JUPITER_CHECKOUT)/frontend/dist \
 		&& sudo mv $(JUPITER_CHECKOUT)/frontend/dist.new $(JUPITER_CHECKOUT)/frontend/dist \
-		&& rm -rf "$(DIST_STAGING)"; \
+		&& if [ -z "$(BUILD)" ]; then rm -rf "$(DIST_STAGING)"; fi; \
 	fi
 	@if systemctl is-enabled --quiet catcam-server 2>/dev/null; then \
 		echo "restarting catcam-server"; sudo systemctl restart catcam-server; \
