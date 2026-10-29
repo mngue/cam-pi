@@ -25,7 +25,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA_V1 = """
 CREATE TABLE recordings (
@@ -68,8 +68,14 @@ CREATE TABLE sync_state (
 );
 """
 
+#: Schema v2 (phase 2): a saved flag the server set wins over the Pi's listing.
+_SCHEMA_V2 = """
+ALTER TABLE recordings ADD COLUMN saved_by_server INTEGER NOT NULL DEFAULT 0;
+"""
+
 _ROW_COLUMNS = (
-    "camera_id, id, ts, timestamp, size, analyzed, has_cat, has_human, saved, archived_at, last_seen_at"
+    "camera_id, id, ts, timestamp, size, analyzed, has_cat, has_human, saved, archived_at, "
+    "last_seen_at, saved_by_server"
 )
 
 
@@ -111,6 +117,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "saved": bool(row["saved"]),
         "archived_at": row["archived_at"],
         "last_seen_at": row["last_seen_at"],
+        "saved_by_server": bool(row["saved_by_server"]),
     }
 
 
@@ -144,7 +151,12 @@ class ArchiveIndex:
         # carries its own BEGIN/COMMIT and bumps user_version inside it: a
         # crash mid-step leaves the version unchanged and the step reruns.
         if version < 1:
-            self.conn.executescript(f"BEGIN;{_SCHEMA_V1}PRAGMA user_version = 1;COMMIT;")
+            # A fresh database gets every step at once.
+            self.conn.executescript(
+                f"BEGIN;{_SCHEMA_V1}{_SCHEMA_V2}PRAGMA user_version = {SCHEMA_VERSION};COMMIT;"
+            )
+        elif version < 2:
+            self.conn.executescript(f"BEGIN;{_SCHEMA_V2}PRAGMA user_version = 2;COMMIT;")
         logger.info("archive.db schema at version %d", SCHEMA_VERSION)
 
     # -- recordings -------------------------------------------------------
@@ -160,9 +172,19 @@ class ArchiveIndex:
         """Insert or replace a clip's row, and clear any tombstone for it."""
         self.conn.execute("BEGIN")
         try:
+            # A re-upsert (analysis refresh, reconcile) must not drop a flag
+            # the server set: a server-saved row keeps its saved value.
+            existing = self.conn.execute(
+                "SELECT saved, saved_by_server FROM recordings WHERE camera_id = ? AND id = ?",
+                (row["camera_id"], row["id"]),
+            ).fetchone()
+            saved = int(bool(row["saved"]))
+            by_server = int(bool(row.get("saved_by_server", False)))
+            if existing is not None and existing["saved_by_server"]:
+                saved, by_server = existing["saved"], 1
             self.conn.execute(
                 f"INSERT OR REPLACE INTO recordings ({_ROW_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     row["camera_id"],
                     row["id"],
@@ -172,9 +194,10 @@ class ArchiveIndex:
                     int(bool(row["analyzed"])),
                     int(bool(row["has_cat"])),
                     int(bool(row["has_human"])),
-                    int(bool(row["saved"])),
+                    saved,
                     row["archived_at"],
                     row["last_seen_at"],
+                    by_server,
                 ),
             )
             self.conn.execute(
@@ -188,12 +211,26 @@ class ArchiveIndex:
 
     def update_flags(self, camera_id: str, rid: str, *, saved: bool, last_seen_at: str) -> None:
         """Mirror what the node still says about a clip we hold. Only the
-        saved flag: analyzed/has_cat/has_human describe what the directory
-        holds and are set by the upsert that stores the detections."""
+        saved flag, and only while the server hasn't set it: once a user
+        saves through jupiter, jupiter owns the decision. analyzed/has_cat/
+        has_human describe what the directory holds and are set by the
+        upsert that stores the detections."""
         self.conn.execute(
-            "UPDATE recordings SET saved = ?, last_seen_at = ? WHERE camera_id = ? AND id = ?",
+            "UPDATE recordings SET saved = CASE WHEN saved_by_server THEN saved ELSE ? END, "
+            "last_seen_at = ? WHERE camera_id = ? AND id = ?",
             (int(saved), last_seen_at, camera_id, rid),
         )
+
+    def set_saved(self, camera_id: str, rid: str, saved: bool) -> dict[str, Any] | None:
+        """A user saved or unsaved a clip through the server. From now on the
+        Pi's listing no longer overrides it. Returns the row, or None."""
+        cur = self.conn.execute(
+            "UPDATE recordings SET saved = ?, saved_by_server = 1 WHERE camera_id = ? AND id = ?",
+            (int(saved), camera_id, rid),
+        )
+        if cur.rowcount == 0:
+            return None
+        return self.get(camera_id, rid)
 
     def update_size(self, camera_id: str, rid: str, size: int) -> None:
         self.conn.execute(
@@ -273,6 +310,7 @@ class ArchiveIndex:
         self,
         *,
         cursor: str | None = None,
+        before_ts: int | None = None,
         camera_id: str | None = None,
         subject: str | None = None,
         saved: bool | None = None,
@@ -281,7 +319,9 @@ class ArchiveIndex:
         """One page newest first, and the cursor for the next page or None.
 
         Keyset on (ts, camera_id, id): every row is visited exactly once even
-        when rows are added or pruned between pages.
+        when rows are added or pruned between pages. before_ts serves the
+        frontend's before=<timestamp> paging and is strict, like the node's
+        filter: the bound row itself is excluded.
         """
         clauses: list[str] = []
         params: list[Any] = []
@@ -289,6 +329,9 @@ class ArchiveIndex:
             ts, cam, rid = decode_cursor(cursor)
             clauses.append("(ts, camera_id, id) < (?, ?, ?)")
             params.extend([ts, cam, rid])
+        if before_ts is not None:
+            clauses.append("ts < ?")
+            params.append(int(before_ts))
         if camera_id is not None:
             clauses.append("camera_id = ?")
             params.append(camera_id)
@@ -318,6 +361,9 @@ class ArchiveIndex:
         if kwargs.get("cursor"):
             clauses.append("(ts, camera_id, id) < (?, ?, ?)")
             params.extend([0, "", ""])
+        if kwargs.get("before_ts") is not None:
+            clauses.append("ts < ?")
+            params.append(0)
         if kwargs.get("camera_id") is not None:
             clauses.append("camera_id = ?")
             params.append(kwargs["camera_id"])
