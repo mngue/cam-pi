@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 
-from catcam.archive import alerts, retention
+from catcam.archive import alerts, analyze, notify, retention
 from catcam.archive.client import NodeClient, make_http_client
 from catcam.archive.config import ArchiveConfig, ArchiveConfigError, data_dir, load_archive_config
 from catcam.archive.index import ArchiveIndex
@@ -56,6 +56,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     run.add_argument("--verbose", action="store_true", help="with --dry-run: list every clip, not just the first few")
 
     sub.add_parser("stats", help="clips, bytes and sync state per camera")
+
+    an = sub.add_parser("analyze", help="run detection over stored clips")
+    an.add_argument("--camera", metavar="ID", help="only this camera")
+    an.add_argument("--since", metavar="YYYY-MM-DD", help="only clips recorded on or after this day")
+    an.add_argument("--force", action="store_true", help="re-analyze clips that already have detections")
+    an.add_argument("--compare", action="store_true",
+                    help="re-run detection on node-analyzed clips without writing; report has_cat agreement")
+    an.add_argument("--limit", type=int, metavar="N", help="at most N clips")
     return parser.parse_args(argv)
 
 
@@ -119,15 +127,28 @@ def cmd_sync(
         db_path = Path(":memory:")
     try:
         with ArchiveIndex(db_path) as index:
-            totals = {"copied": 0, "skipped": 0, "refreshed": 0, "bytes": 0}
+            totals = {"copied": 0, "skipped": 0, "refreshed": 0, "bytes": 0, "analyzed": 0}
             retention_ran = False
+            analyzer = None
+            if not args.dry_run:
+                # The first run after the v3 schema fills the detection
+                # tables from the copied detections.json files.
+                analyze.migrate_json(config.clips_dir, index)
+                detector = _DETECTOR_FACTORY(config)
+                if detector is not None:
+                    analyzer = lambda clip_dir, cam, rid: analyze.analyze_clip(  # noqa: E731
+                        clip_dir, cam, rid, index=index, detector=detector, now=now
+                    )
             for camera in cameras:
                 with http_for(camera) as http:
                     client = NodeClient(camera["url"], http)
                     result = sync_camera(
                         camera, client, index, config,
                         now=now, dry_run=args.dry_run, limit=args.limit, disk_free=disk_free,
+                        analyzer=analyzer,
                     )
+                if result.cats:
+                    notify.cat_detected(config, index, camera, result.cats, now=now, http=ntfy)
                 for key in totals:
                     totals[key] += getattr(result, key)
                 verb = "would copy" if args.dry_run else "copied"
@@ -138,9 +159,9 @@ def cmd_sync(
                 else:
                     state = "ok"
                 logger.info(
-                    "%s: %s. %s %d (%d MB), already held %d, refreshed %d, skipped %d, reconciled %d%s",
+                    "%s: %s. %s %d (%d MB), already held %d, refreshed %d, analyzed %d, skipped %d, reconciled %d%s",
                     camera["id"], state, verb, result.copied, result.bytes // 1_048_576, result.held,
-                    result.refreshed, result.skipped, result.reconciled,
+                    result.refreshed, result.analyzed, result.skipped, result.reconciled,
                     f": {result.error}" if result.error else "",
                 )
                 if args.dry_run:
@@ -178,6 +199,100 @@ def cmd_sync(
     return EXIT_OK
 
 
+def detector_factory(config: ArchiveConfig) -> Any | None:
+    """The real detector, or None (logged) when the model file is absent.
+    Tests replace this through main(detector_factory=...)."""
+    if not analyze.inference_available(config):
+        logger.warning("no model at %s; clips will stay unanalyzed", config.model_path)
+        return None
+    return analyze.build_detector(config)
+
+
+def cmd_analyze(args: argparse.Namespace, config: ArchiveConfig, *, now: datetime) -> int:
+    detector = _DETECTOR_FACTORY(config)
+    if detector is None:
+        return EXIT_FAILURE
+    since_ts = None
+    if args.since:
+        try:
+            since_ts = int(datetime.fromisoformat(args.since).astimezone().timestamp())
+        except ValueError:
+            logger.error("--since must be YYYY-MM-DD")
+            return EXIT_FAILURE
+    with ArchiveIndex(config.db_path) as index:
+        analyze.migrate_json(config.clips_dir, index)
+        if args.compare:
+            sql = "SELECT camera_id, id, ts, has_cat FROM recordings WHERE analyzed = 1 AND analyzed_by = 'node'"
+        elif args.force:
+            sql = "SELECT camera_id, id, ts, has_cat FROM recordings WHERE 1 = 1"
+        else:
+            sql = "SELECT camera_id, id, ts, has_cat FROM recordings WHERE analyzed = 0"
+        params: list[Any] = []
+        if args.camera:
+            sql += " AND camera_id = ?"
+            params.append(args.camera)
+        if since_ts is not None:
+            sql += " AND ts >= ?"
+            params.append(since_ts)
+        sql += " ORDER BY ts, camera_id, id"
+        if args.limit:
+            sql += " LIMIT ?"
+            params.append(int(args.limit))
+        rows = [dict(r) for r in index.conn.execute(sql, params)]
+        logger.info("%s %d clip(s)", "comparing" if args.compare else "analyzing", len(rows))
+
+        if args.compare:
+            # Detection only, no writes: count has_cat agreement per camera.
+            agree: dict[str, list[int]] = {}
+            for row in rows:
+                clip_dir = config.clips_dir / row["camera_id"] / row["id"]
+                found = _detect_has_cat(clip_dir, detector)
+                if found is None:
+                    continue
+                tally = agree.setdefault(row["camera_id"], [0, 0])
+                tally[0 if found == bool(row["has_cat"]) else 1] += 1
+            for cam, (same, diff) in sorted(agree.items()):
+                total = same + diff
+                print(f"{cam:<12} agree {same:>5}  disagree {diff:>5}  ({100 * same / total:.1f}% of {total})")
+            return EXIT_OK
+
+        done = 0
+        for row in rows:
+            clip_dir = config.clips_dir / row["camera_id"] / row["id"]
+            if not (clip_dir / "video.mp4").is_file():
+                continue
+            analyze.analyze_clip(clip_dir, row["camera_id"], row["id"], index=index, detector=detector, now=now)
+            done += 1
+        logger.info("analyzed %d clip(s)", done)
+    return EXIT_OK
+
+
+def _detect_has_cat(clip_dir: Path, detector: Any) -> bool | None:
+    """Detection over a clip's sampled frames without touching the archive.
+    None if the clip can't be decoded."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(clip_dir / "video.mp4"))
+    try:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if cap.isOpened() else 0
+        if total <= 0:
+            return None
+        for idx in analyze._sample_indices(total):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, bgr = cap.read()
+            if not ok:
+                continue
+            ok, buf = cv2.imencode(".jpg", bgr)
+            if ok and any(d.class_name == "cat" for d in detector.detect(bytes(buf))):
+                return True
+        return False
+    finally:
+        cap.release()
+
+
+_DETECTOR_FACTORY: Callable[[ArchiveConfig], Any | None] = detector_factory
+
+
 def cmd_stats(config: ArchiveConfig, *, disk_free: Callable[[Path], int]) -> int:
     with ArchiveIndex(config.db_path) as index:
         rows = index.stats()
@@ -206,6 +321,7 @@ def main(
     http_for: Callable[[dict[str, Any]], httpx.Client] | None = None,
     ntfy: httpx.Client | None = None,
     disk_free: Callable[[Path], int] | None = None,
+    detector_factory: Callable[[ArchiveConfig], Any | None] | None = None,
 ) -> int:
     """Entry point. The keyword arguments exist for tests."""
     _configure_logging()
@@ -214,6 +330,8 @@ def main(
     http_for = http_for or (lambda camera: make_http_client())
     ntfy = ntfy or httpx.Client()
     disk_free = disk_free or (lambda p: shutil.disk_usage(p).free)
+    global _DETECTOR_FACTORY
+    _DETECTOR_FACTORY = detector_factory or globals()["detector_factory"]
 
     try:
         config, cameras = load_archive_config()
@@ -234,6 +352,8 @@ def main(
             return cmd_sync(args, config, cameras, now=now, http_for=http_for, ntfy=ntfy, disk_free=disk_free)
         if args.command == "stats":
             return cmd_stats(config, disk_free=disk_free)
+        if args.command == "analyze":
+            return cmd_analyze(args, config, now=now)
         return EXIT_FAILURE
     except Exception as exc:  # noqa: BLE001 - the timer needs a non-zero exit, not a traceback alone
         logger.exception("sync failed")

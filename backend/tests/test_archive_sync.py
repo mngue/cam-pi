@@ -529,3 +529,91 @@ def test_paused_run_still_reports_what_is_held(env):
 
     assert result.paused is True
     assert result.held == 2
+
+
+# -- phase 3: detection in the sync ----------------------------------------
+
+
+class _Outcome:
+    def __init__(self, has_cat):
+        self.has_cat = has_cat
+
+
+def test_copied_unanalyzed_clips_are_analyzed_in_the_same_run(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=1), analyzed=False)
+    seen = []
+
+    def analyzer(clip_dir, camera_id, clip_id):
+        seen.append((camera_id, clip_id, clip_dir.name))
+        env[1].record_analysis(camera_id, clip_id, has_cat=True, has_human=False,
+                               analyzed_at="x", analyzed_by="jupiter", frames=[])
+        return _Outcome(True)
+
+    config, index = env
+    grace0 = ArchiveConfig(**{**config.__dict__, "analysis_grace_seconds": 0})
+    result = sync_camera(CAMERA, NodeClient("http://fake", node.client()), index, grace0,
+                         now=NOW, disk_free=lambda p: 10**12, analyzer=analyzer)
+
+    assert result.copied == 1 and result.analyzed == 1
+    assert seen == [("venus", rid, rid)]
+    assert result.cats == [rid]
+    assert index.get("venus", rid)["analyzed_by"] == "jupiter"
+
+
+def test_analysis_runs_even_when_a_viewer_paused_downloads(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=3), analyzed=False)
+    run(env, node)  # copied unanalyzed (past the grace period)
+    assert env[1].get("venus", rid)["analyzed"] is False
+    node.viewer_count = 1
+    calls = []
+
+    def analyzer(clip_dir, camera_id, clip_id):
+        calls.append(clip_id)
+        env[1].record_analysis(camera_id, clip_id, has_cat=False, has_human=False,
+                               analyzed_at="x", analyzed_by="jupiter", frames=[])
+        return _Outcome(False)
+
+    result = run(env, node, now=NOW + timedelta(minutes=10), analyzer=analyzer)
+
+    assert result.paused is True and result.analyzed == 1 and calls == [rid]
+
+
+def test_node_refresh_does_not_overwrite_a_jupiter_analysis(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=3), analyzed=False)
+    run(env, node)
+    env[1].record_analysis("venus", rid, has_cat=True, has_human=False,
+                           analyzed_at="j", analyzed_by="jupiter", frames=[])
+    node.analyze(rid, has_cat=False, has_human=True, frames=1)
+
+    result = run(env, node, now=NOW + timedelta(minutes=10))
+
+    assert result.refreshed == 0
+    row = env[1].get("venus", rid)
+    assert row["has_cat"] is True and row["has_human"] is False and row["analyzed_by"] == "jupiter"
+    assert not clip_dir(env, rid).joinpath("frames").exists()
+
+
+def test_analysis_batch_bounds_a_backlog(env):
+    node = FakeNode()
+    for hour in range(5):
+        node.add(NOW - timedelta(hours=hour + 3), analyzed=False)
+    run(env, node)
+    config, index = env
+    small = ArchiveConfig(**{**config.__dict__, "analysis_batch": 2})
+    calls = []
+
+    def analyzer(clip_dir, camera_id, clip_id):
+        calls.append(clip_id)
+        index.record_analysis(camera_id, clip_id, has_cat=False, has_human=False,
+                              analyzed_at="x", analyzed_by="jupiter", frames=[])
+        return _Outcome(False)
+
+    result = sync_camera(CAMERA, NodeClient("http://fake", node.client()), index, small,
+                         now=NOW + timedelta(minutes=10), disk_free=lambda p: 10**12, analyzer=analyzer)
+
+    assert result.analyzed == 2 and len(calls) == 2
+    assert calls == sorted(calls)  # oldest first
+    assert index.pending_count() == 3

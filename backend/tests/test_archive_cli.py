@@ -221,3 +221,135 @@ def test_dry_run_does_not_create_the_index(data):
 
     assert run(["sync", "--dry-run"], {"venus": venus}) == EXIT_OK
     assert not data.joinpath("archive.db").exists()
+
+
+# -- phase 3 -----------------------------------------------------------------
+
+
+def _write_config_with_topic(data, cameras, topic="t"):
+    write_config(data, cameras, archive={"analysis_grace_seconds": 0}, settings={"ntfy_topic": topic})
+
+
+class _StubDetector:
+    """Says every sampled frame has a cat."""
+
+    backend = "stub"
+
+    def __init__(self):
+        self.calls = 0
+
+    def detect(self, frame):
+        from tests.archive_fakes import detection
+
+        self.calls += 1
+        return [detection("cat")]
+
+    def annotate(self, frame, dets):
+        return frame
+
+
+def test_sync_analyzes_fresh_clips_and_notifies_once_per_cooldown(data, tmp_path):
+    from tests.archive_fakes import synthetic_clip
+
+    venus = FakeNode()
+    # Two cats 2 minutes apart: one notification.
+    for mins in (10, 12):
+        rid = venus.add(NOW - timedelta(minutes=mins), analyzed=False)
+        venus.files[rid]["video.mp4"] = synthetic_clip(tmp_path / f"{rid}.mp4", frames=12).read_bytes()
+        venus.rows[rid]["size"] = len(venus.files[rid]["video.mp4"])
+    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+    ntfy = FakeNtfy()
+    stub = _StubDetector()
+
+    code = main(["sync"], now=NOW, http_for=lambda c: venus.client(), ntfy=ntfy.client(),
+                disk_free=lambda p: 10**12, detector_factory=lambda cfg: stub)
+
+    assert code == EXIT_OK
+    assert stub.calls > 0
+    from catcam.archive.index import ArchiveIndex
+
+    with ArchiveIndex(data / "archive.db") as index:
+        assert index.pending_count() == 0
+        assert all(r["has_cat"] for r in index.page(camera_id="venus")[0])
+    cat_posts = [p for p in ntfy.posts if p[1] and p[1].startswith("Cat on")]
+    assert len(cat_posts) == 1
+    assert "Venus" in cat_posts[0][2]
+
+
+def test_sync_without_a_model_leaves_clips_unanalyzed(data, tmp_path, caplog):
+    venus = FakeNode()
+    venus.add(NOW - timedelta(minutes=30), analyzed=False)
+    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+
+    with caplog.at_level("WARNING"):
+        code = main(["sync"], now=NOW, http_for=lambda c: venus.client(), ntfy=FakeNtfy().client(),
+                    disk_free=lambda p: 10**12, detector_factory=lambda cfg: None)
+
+    assert code == EXIT_OK
+    from catcam.archive.index import ArchiveIndex
+
+    with ArchiveIndex(data / "archive.db") as index:
+        assert index.pending_count() == 1
+
+
+def test_dry_run_builds_no_detector(data):
+    venus = FakeNode()
+    venus.add(NOW - timedelta(minutes=30), analyzed=False)
+    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+    built = []
+
+    main(["sync", "--dry-run"], now=NOW, http_for=lambda c: venus.client(), ntfy=FakeNtfy().client(),
+         disk_free=lambda p: 10**12, detector_factory=lambda cfg: built.append(1))
+
+    assert built == []
+
+
+def test_analyze_compare_writes_nothing_and_reports(data, tmp_path, capsys):
+    from catcam.archive.index import ArchiveIndex, epoch
+    from tests.archive_fakes import synthetic_clip
+
+    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+    ts = NOW.isoformat(timespec="seconds")
+    rid = NOW.strftime("%Y-%m-%d_%H-%M-%S")
+    d = data / "clips" / "venus" / rid
+    synthetic_clip(d / "video.mp4", frames=12)
+    (d / "detections.json").write_text(json.dumps({"has_cat": False, "has_human": False, "analyzed_at": ts, "frames": []}))
+    with ArchiveIndex(data / "archive.db") as index:
+        index.upsert({"camera_id": "venus", "id": rid, "ts": epoch(ts), "timestamp": ts, "size": 1,
+                      "analyzed": True, "has_cat": False, "has_human": False, "saved": False,
+                      "archived_at": ts, "last_seen_at": ts})
+
+    # The stub says cat; the node said no cat: one disagreement, nothing written.
+    code = main(["analyze", "--compare"], now=NOW, ntfy=FakeNtfy().client(),
+                detector_factory=lambda cfg: _StubDetector())
+
+    assert code == EXIT_OK
+    out = capsys.readouterr().out
+    assert "venus" in out and "disagree     1" in out
+    with ArchiveIndex(data / "archive.db") as index:
+        row = index.get("venus", rid)
+        assert row["has_cat"] is False and row["analyzed_by"] == "node"  # migrated, untouched by compare
+
+
+def test_analyze_force_reanalyzes(data, tmp_path):
+    from catcam.archive.index import ArchiveIndex, epoch
+    from tests.archive_fakes import synthetic_clip
+
+    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+    ts = NOW.isoformat(timespec="seconds")
+    rid = NOW.strftime("%Y-%m-%d_%H-%M-%S")
+    d = data / "clips" / "venus" / rid
+    synthetic_clip(d / "video.mp4", frames=12)
+    with ArchiveIndex(data / "archive.db") as index:
+        index.upsert({"camera_id": "venus", "id": rid, "ts": epoch(ts), "timestamp": ts, "size": 1,
+                      "analyzed": True, "has_cat": False, "has_human": False, "saved": False,
+                      "archived_at": ts, "last_seen_at": ts, "analyzed_by": "node"})
+
+    assert main(["analyze"], now=NOW, ntfy=FakeNtfy().client(), detector_factory=lambda cfg: _StubDetector()) == EXIT_OK
+    with ArchiveIndex(data / "archive.db") as index:
+        assert index.get("venus", rid)["analyzed_by"] == "node"  # default: only unanalyzed
+
+    assert main(["analyze", "--force"], now=NOW, ntfy=FakeNtfy().client(), detector_factory=lambda cfg: _StubDetector()) == EXIT_OK
+    with ArchiveIndex(data / "archive.db") as index:
+        row = index.get("venus", rid)
+        assert row["analyzed_by"] == "jupiter" and row["has_cat"] is True

@@ -70,6 +70,8 @@ class SyncResult:
     bytes: int = 0
     paused: bool = False
     held: int = 0  # clips the archive already had for this camera at the start
+    analyzed: int = 0  # clips jupiter ran detection on this run
+    cats: list[str] = field(default_factory=list)  # ids of clips found to have a cat
     disk_low: bool = False
     error: str | None = None
     planned: list[dict[str, Any]] = field(default_factory=list)
@@ -135,6 +137,7 @@ class CameraSync:
         disk_free: Callable[[Path], int] = lambda p: shutil.disk_usage(p).free,
         dry_run: bool = False,
         limit: int | None = None,
+        analyzer: Callable[[Path, str, str], Any] | None = None,
     ):
         self.camera_id = camera["id"]
         self.client = client
@@ -145,6 +148,10 @@ class CameraSync:
         self.disk_free = disk_free
         self.dry_run = dry_run
         self.limit = limit
+        # Phase 3: called as analyzer(clip_dir, camera_id, rid) for each
+        # clip that needs detection, after the copies. None means the node
+        # still analyzes, or there is no model: clips stay analyzed = 0.
+        self.analyzer = analyzer
         self.camera_dir = config.clips_dir / self.camera_id
         self.result = SyncResult(camera_id=self.camera_id)
         self._last_status_at: float | None = None
@@ -172,8 +179,12 @@ class CameraSync:
             if not r.paused:
                 self._refresh_analysis(listed)
                 self._copy_new(listed)
+            # Detection needs no bandwidth from the Pi, so it runs even when a
+            # viewer paused the downloads.
+            self._analyze_pending()
         except ViewerPresent:
             r.paused = True
+            self._analyze_pending()
         except DiskLow as exc:
             r.disk_low = True
             r.error = str(exc)
@@ -305,12 +316,29 @@ class CameraSync:
                 self.camera_id, rid, saved=bool(listed[rid].get("saved")), last_seen_at=seen_at
             )
 
+    def _analyze_pending(self) -> None:
+        """Run detection on this camera's clips that have none yet, oldest
+        first, bounded per run so a backlog never crowds out copying."""
+        if self.analyzer is None or self.dry_run:
+            return
+        for stored in self.index.unanalyzed(self.camera_id, limit=self.config.analysis_batch):
+            clip_dir = safe_recording_dir(self.camera_dir, stored["id"])
+            if clip_dir is None or not (clip_dir / "video.mp4").is_file():
+                continue
+            outcome = self.analyzer(clip_dir, self.camera_id, stored["id"])
+            self.result.analyzed += 1
+            if getattr(outcome, "has_cat", False):
+                self.result.cats.append(stored["id"])
+
     def _refresh_analysis(self, listed: dict[str, dict[str, Any]]) -> None:
         """Fetch detections, frames and the promoted thumbnail for clips that
-        were copied before the node had analyzed them."""
+        were copied before the node had analyzed them. Skipped once jupiter
+        has analyzed a clip itself: its result stands."""
         for stored in self.index.unanalyzed(self.camera_id):
             row = listed.get(stored["id"])
             if row is None or not row.get("analyzed"):
+                continue
+            if stored.get("analyzed_by") == "jupiter":
                 continue
             if self.dry_run:
                 self.result.planned.append({"action": "refresh", "id": stored["id"]})
