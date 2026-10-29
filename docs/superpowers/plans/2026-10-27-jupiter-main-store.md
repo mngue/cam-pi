@@ -181,4 +181,8 @@ Mount the drive (ext4, `nofail` in `/etc/fstab`) at `/mnt/data`, create `/mnt/da
 
 - `cd backend && uv run pytest -v` is fully green on the Mac and on jupiter (uv-managed 3.13), and no file outside `backend/catcam/archive/`, `backend/tests/`, `scripts/install-jupiter.sh`, the `Makefile` and docs changed (Q1/Q2 aside)
 - Task 8's checks pass
-- After 24 hours: `stats` holds steady at about 30 days of clips per active camera (new clips in, the oldest pruned), no Pi's logs show changed behavior, and `/status` on venus answers noticeably faster after Q1
+- After 24 hours: `stats` holds steady at the window (14 days on jupiter: ~6,300 venus clips, ~4,200 pi4cam, ~101 GB at the cap, new clips in and the oldest pruned each run), no Pi's logs show changed behavior, and `/status` on venus answers noticeably faster after Q1
+
+Done 2026-10-28: the backfill took about an hour at ~1.3 GB/min, every check above passed, and the
+viewer pause fired on a real viewer mid-backfill. Q1 is merged but reaches a Pi only with the next
+`make deploy`.

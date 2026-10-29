@@ -116,7 +116,7 @@ a { color: var(--accent); }
   </header>
 
   <section>
-    <span class="eyebrow">Phase 1 · being built now</span>
+    <span class="eyebrow">Phase 1 · running since 2026-10-28</span>
     <h2>Pis serve, jupiter copies</h2>
     <p class="prose">Nothing changes on the Pis. Each one still records, analyzes, serves its own UI and keeps its own recordings. jupiter adds a timer job that reads each Pi's existing API every 10 minutes and copies the last 30 days of clips, plus every saved clip, into its own store. It only ever sends GET requests.</p>
     <figure>
@@ -263,8 +263,9 @@ a { color: var(--accent); }
           <tr><td class="host">Pi → ntfy.sh</td><td>Motion notification</td><td>On motion, at most every 5 minutes</td><td><span class="phase now">today</span></td></tr>
           <tr><td class="host">jupiter → ntfy.sh</td><td>Sync alert</td><td>6 hours without a successful sync, at most once a day</td><td><span class="phase now">1</span></td></tr>
           <tr><td class="host">LAN devices → jupiter :53</td><td>DNS lookups through Pi-hole, with the router (192.168.0.1) as fallback</td><td>Always</td><td><span class="phase now">today</span></td></tr>
-          <tr><td class="host">Browser → jupiter :8100</td><td>The UI, <code>/api/recordings?cursor=…</code> across all cameras, clip media</td><td>While the UI is open</td><td><span class="phase">2</span></td></tr>
-          <tr><td class="host">jupiter → Pi :8000</td><td>Relayed <code>/stream</code> (one upstream per viewer), <code>/snapshot</code>, <code>/settings</code>, <code>/recordings/start</code></td><td>When a browser asks jupiter for them</td><td><span class="phase">2</span></td></tr>
+          <tr><td class="host">Browser → jupiter :8100</td><td>The UI, <code>/cameras</code> (each camera's <code>url</code> is <code>/cameras/&lt;id&gt;</code> on jupiter), <code>/recordings?cursor=…</code> across cameras, and under <code>/cameras/&lt;id&gt;/</code> the listing, MP4 with Range, thumbnails, detections and frames, all from the archive</td><td>While the UI is open; same polling as against a Pi</td><td><span class="phase now">2</span></td></tr>
+          <tr><td class="host">jupiter → Pi :8000</td><td>Relayed under <code>/cameras/&lt;id&gt;/</code>: <code>/stream</code> (one upstream per browser viewer, so the Pi's count stays true), <code>/stream/stop</code>, <code>/snapshot</code>, <code>/status</code>, <code>/settings</code>, <code>/recordings/start</code>, <code>/resources/*</code>. An off Pi is a 502; its recordings still list</td><td>When a browser asks jupiter for them</td><td><span class="phase now">2</span></td></tr>
+          <tr><td class="host">Browser → jupiter → Pi</td><td>Saving: <code>POST …/saved</code> writes <code>archive.db</code> (jupiter's flag wins from then on) and is forwarded to the Pi so its cleanup keeps the copy. Delete is 405 on jupiter; retention is the policy</td><td>On a star click</td><td><span class="phase now">2</span></td></tr>
           <tr><td class="host">Pi → jupiter :8100</td><td><code>PUT /api/ingest/{camera}/{id}</code> with a SHA-256, then the Pi deletes its copy</td><td>After each clip, paused while someone watches</td><td><span class="phase">4</span></td></tr>
         </tbody>
       </table>
@@ -272,7 +273,7 @@ a { color: var(--accent); }
   </section>
 
   <section>
-    <span class="eyebrow">Phases 2 to 4 · the end state</span>
+    <span class="eyebrow">Phase 2 running since 2026-10-29 · phases 3 and 4 planned</span>
     <h2>jupiter serves, Pis capture</h2>
     <p class="prose">Later phases move the UI, detection and storage to jupiter. The browser talks only to jupiter, which relays the live stream from the Pi. Each Pi records, detects motion and keeps a small buffer until jupiter confirms it has the clip.</p>
     <figure>
@@ -341,7 +342,7 @@ a { color: var(--accent); }
           <text class="t-edge" x="590" y="260">writes</text>
         </svg>
       </div>
-      <figcaption>End state (phases 2 to 4). The browser's arrow now ends at jupiter instead of the Pis, and the clip arrow reverses: the Pi pushes each finished clip (teal) instead of jupiter pulling it. Motion alerts still go from each Pi to ntfy, so they work when jupiter is down.</figcaption>
+      <figcaption>Phase 2 is live: the browser's arrow ends at jupiter, which serves recordings from the archive and relays the live stream. Phases 3 and 4 are still planned: detection moves to jupiter, and the clip arrow reverses so the Pi pushes each finished clip (teal) instead of jupiter pulling it. Motion alerts still go from each Pi to ntfy, so they work when jupiter is down.</figcaption>
     </figure>
   </section>
 
