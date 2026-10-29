@@ -95,8 +95,18 @@ export function useSetRecordingSaved(baseUrl: string) {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.recordingsRoot(baseUrl);
   return useMutation({
-    mutationFn: ({ id, saved }: { id: string; saved: boolean }) =>
-      setRecordingSaved(baseUrl, id, saved),
+    // A row in jupiter's all-cameras feed saves under its own camera's
+    // prefix, not the feed's base; the optimistic patch still targets the
+    // list it was clicked in.
+    mutationFn: ({
+      id,
+      saved,
+      baseUrl: rowBaseUrl,
+    }: {
+      id: string;
+      saved: boolean;
+      baseUrl?: string;
+    }) => setRecordingSaved(rowBaseUrl ?? baseUrl, id, saved),
     // Flip the star immediately; roll back if the request fails.
     onMutate: async ({ id, saved }) => {
       await queryClient.cancelQueries({ queryKey });

@@ -91,12 +91,6 @@ async def forward_saved(http: httpx.AsyncClient, camera: dict[str, Any], rid: st
     response.raise_for_status()
 
 
-async def _relay_stream(http: httpx.AsyncClient, url: str, request: Request) -> AsyncIterator[bytes]:
-    async with http.stream("GET", url, timeout=STREAM_TIMEOUT) as upstream:
-        async for chunk in upstream.aiter_bytes():
-            yield chunk
-
-
 @router.get("/cameras/{camera_id}/stream")
 async def stream(request: Request, camera_id: str):
     camera = _camera(request, camera_id)
@@ -116,15 +110,24 @@ async def stream(request: Request, camera_id: str):
         await upstream_cm.__aexit__(None, None, None)
         return Response(content=body, status_code=upstream.status_code, headers=_passed_headers(upstream))
 
-    async def body() -> AsyncIterator[bytes]:
-        try:
-            async for chunk in upstream.aiter_bytes():
-                yield chunk
-        finally:
-            # The browser went away (or the Pi did): release the Pi's viewer.
-            await upstream_cm.__aexit__(None, None, None)
+    return StreamingResponse(
+        _stream_body(camera, upstream, upstream_cm), status_code=200, headers=_passed_headers(upstream)
+    )
 
-    return StreamingResponse(body(), status_code=200, headers=_passed_headers(upstream))
+
+async def _stream_body(camera: dict[str, Any], upstream: Any, upstream_cm: Any) -> AsyncIterator[bytes]:
+    """Pass the Pi's stream through, and close the upstream exactly once
+    whether the browser leaves, the Pi dies, or the stream ends."""
+    try:
+        async for chunk in upstream.aiter_bytes():
+            yield chunk
+    except httpx.HTTPError as exc:
+        # The Pi went away mid-stream. The browser's <img> sees the body
+        # end and reconnects; a traceback per occurrence helps nobody.
+        logger.info("%s: stream from the camera ended: %s", camera["id"], exc)
+    finally:
+        # The browser went away (or the Pi did): release the Pi's viewer.
+        await upstream_cm.__aexit__(None, None, None)
 
 
 @router.post("/cameras/{camera_id}/stream/stop")
@@ -157,6 +160,9 @@ async def status(request: Request, camera_id: str):
         return _unreachable(camera, exc)
     with request.app.state.open_index() as index:
         stats = {s["camera_id"]: s for s in index.stats()}.get(camera_id)
+    # The frontend's per-camera view reads *this* status to decide whether
+    # delete controls apply; it has to know it's on the archive.
+    body["role"] = "archive"
     body["archive"] = {
         "clips": stats["count"] if stats else 0,
         "last_sync_at": stats["last_success_at"] if stats else None,

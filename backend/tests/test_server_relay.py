@@ -156,3 +156,50 @@ async def test_unknown_camera_is_404_on_relayed_routes(rig):
     browser, _, _ = rig
     assert (await browser.get("/cameras/nope/stream")).status_code == 404
     assert (await browser.get("/cameras/nope/status")).status_code == 404
+
+
+async def test_relayed_status_carries_the_archive_role(rig):
+    """The per-camera view decides whether delete applies from *this*
+    status, so it must say it's the archive."""
+    browser, _, _ = rig
+    body = (await browser.get("/cameras/venus/status")).json()
+    assert body["role"] == "archive"
+
+
+async def test_pi_dying_mid_stream_ends_the_body_without_a_traceback(rig, caplog):
+    """A Pi killed mid-stream raises out of aiter_bytes(). The relay's body
+    generator must end the browser's stream cleanly and still close the
+    upstream once.
+
+    Driven directly: httpx's in-process ASGITransport buffers the whole
+    upstream reply, so a fake that dies mid-stream surfaces as a connect
+    error, never as a mid-body one. The reviewer verified the real-socket
+    path separately; this pins the generator's handling of it.
+    """
+    import logging
+
+    from catcam.server import relay
+
+    class DyingUpstream:
+        status_code = 200
+        headers = {"content-type": "multipart/x-mixed-replace; boundary=frame"}
+
+        async def aiter_bytes(self):
+            yield b"--frame\r\n"
+            raise httpx.ReadError("pi died")
+
+    class UpstreamCM:
+        exits = 0
+
+        async def __aexit__(self, *exc):
+            self.exits += 1
+
+    cm = UpstreamCM()
+    camera = {"id": "venus", "name": "Venus"}
+    with caplog.at_level(logging.INFO):
+        chunks = [c async for c in relay._stream_body(camera, DyingUpstream(), cm)]
+
+    assert chunks == [b"--frame\r\n"]
+    assert cm.exits == 1
+    assert any("stream from the camera ended" in r.getMessage() for r in caplog.records)
+    assert not any(r.exc_info for r in caplog.records)

@@ -311,6 +311,7 @@ class ArchiveIndex:
         *,
         cursor: str | None = None,
         before_ts: int | None = None,
+        after_ts: int | None = None,
         camera_id: str | None = None,
         subject: str | None = None,
         saved: bool | None = None,
@@ -332,6 +333,10 @@ class ArchiveIndex:
         if before_ts is not None:
             clauses.append("ts < ?")
             params.append(int(before_ts))
+        if after_ts is not None:
+            # The node's after= is strict too (timestamp > after).
+            clauses.append("ts > ?")
+            params.append(int(after_ts))
         if camera_id is not None:
             clauses.append("camera_id = ?")
             params.append(camera_id)

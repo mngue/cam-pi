@@ -27,6 +27,9 @@ class FakePi:
         self.requests: list[tuple[str, str]] = []
         #: How many frames /stream emits before ending (None: until closed).
         self.frames: int | None = None
+        #: Drop the connection mid-stream after this many frames, like a Pi
+        #: that was killed.
+        self.die_after_frames: int | None = None
         self.offline = False
 
     async def __call__(self, scope, receive, send):
@@ -102,6 +105,10 @@ class FakePi:
             await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"multipart/x-mixed-replace; boundary=frame")]})
             n = 0
             while self.frames is None or n < self.frames:
+                if self.die_after_frames is not None and n >= self.die_after_frames:
+                    import httpx
+
+                    raise httpx.ReadError("pi died")
                 frame = fake_bytes(f"frame{n}", 64)
                 chunk = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
                 await send({"type": "http.response.body", "body": chunk, "more_body": True})

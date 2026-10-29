@@ -200,3 +200,96 @@ def test_saved_still_succeeds_when_the_pi_is_off(server):
 def test_delete_is_not_allowed(server):
     client, _, _ = server
     assert client.request("DELETE", "/cameras/venus/recordings", json=["x"]).status_code == 405
+
+
+# -- regressions from the review ------------------------------------------
+
+
+def test_after_bound_is_honoured_and_strict(server):
+    client, config, _ = server
+    rows = [index_row("venus", NOW - timedelta(minutes=m)) for m in range(4)]
+    seed(config, rows)
+
+    body = client.get(f"/cameras/venus/recordings?after={rows[2]['timestamp']}").json()
+    assert [r["id"] for r in body["recordings"]] == [rows[0]["id"], rows[1]["id"]]
+
+    window = client.get(
+        f"/cameras/venus/recordings?after={rows[3]['timestamp']}&before={rows[0]['timestamp']}"
+    ).json()
+    assert [r["id"] for r in window["recordings"]] == [rows[1]["id"], rows[2]["id"]]
+
+    assert client.get("/cameras/venus/recordings?after=yesterday").status_code == 422
+    assert client.get("/cameras/venus/recordings?before=2030-13-45").status_code == 422
+
+
+def test_oversized_cursor_is_an_empty_page_not_a_500(server):
+    import base64
+    import json as _json
+
+    client, config, _ = server
+    seed(config, [index_row("venus", NOW)])
+    huge = base64.urlsafe_b64encode(_json.dumps([10**30, "venus", "x"]).encode()).decode().rstrip("=")
+
+    response = client.get(f"/cameras/venus/recordings?cursor={huge}")
+
+    assert response.status_code == 200
+    assert response.json()["recordings"] == []
+
+
+def test_media_routes_refuse_an_unconfigured_camera_id(server, tmp_path):
+    """Starlette's {camera_id} matches '..' and uvicorn doesn't normalise
+    dot segments, so an unchecked id could resolve beside clips/."""
+    client, config, _ = server
+    rid = "2026-10-29_11-00-00"
+    # Something recording-shaped one level up from clips/, where '..' lands.
+    decoy = config.clips_dir.parent / rid
+    decoy.mkdir(parents=True)
+    (decoy / "video.mp4").write_bytes(b"secret")
+    (decoy / "thumbnail_sm.jpg").write_bytes(b"secret")
+
+    # Hand the app a raw scope: HTTP clients normalise '..' before sending.
+    import asyncio
+
+    from catcam.server.app import create_app  # noqa: F401  (same app under test)
+
+    async def raw_get(path):
+        app = client.app
+        status = {}
+        body = b""
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            nonlocal body
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+            elif message["type"] == "http.response.body":
+                body += message.get("body", b"")
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+            "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
+            "headers": [(b"host", b"jupiter:8100")], "client": ("127.0.0.1", 4444), "server": ("jupiter", 8100),
+        }
+        await app(scope, receive, send)
+        return status.get("code"), body
+
+    for path in (f"/cameras/../recordings/{rid}", f"/cameras/../recordings/{rid}/thumbnail"):
+        code, body = asyncio.run(raw_get(path))
+        assert code == 404, path
+        assert b"secret" not in body
+
+
+def test_has_thumbnail_reflects_the_file(server):
+    client, config, _ = server
+    with_thumb = index_row("venus", NOW)
+    without = index_row("venus", NOW - timedelta(minutes=1))
+    seed(config, [with_thumb, without])
+    write_clip(config, "venus", with_thumb["id"])
+    write_clip(config, "venus", without["id"], thumbnail=False)
+
+    rows = {r["id"]: r for r in client.get("/cameras/venus/recordings").json()["recordings"]}
+
+    assert rows[with_thumb["id"]]["has_thumbnail"] is True
+    assert rows[without["id"]]["has_thumbnail"] is False

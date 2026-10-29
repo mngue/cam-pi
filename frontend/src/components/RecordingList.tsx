@@ -539,7 +539,14 @@ function RecordingList({
             </button>
             <SaveToggle
               saved={rec.saved}
-              onToggle={(saved) => saveMutation.mutate({ id: rec.id, saved })}
+              onToggle={(saved) =>
+                saveMutation.mutate({
+                  id: rec.id,
+                  saved,
+                  // A feed row saves under its own camera's prefix.
+                  baseUrl: cameraUrlFor?.(rec),
+                })
+              }
               className="mr-1 shrink-0"
             />
           </li>

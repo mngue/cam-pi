@@ -49,8 +49,11 @@ for host in "$@"; do
       continue
     fi
     out="$(mktemp)"
+    # The recipe runs from the production checkout, not ~/dev/cam-pi: the
+    # dev checkout may sit on any branch with any state, and its Makefile
+    # may not be main's. /opt/catcam is pulled to main first by the recipe.
     ssh -o BatchMode=yes "$target" \
-      "cd $REMOTE_DIR && git pull --ff-only --quiet && make update-jupiter DIST_STAGING=\$HOME/dist-staging" 2>&1 |
+      "make -C /opt/catcam update-jupiter DIST_STAGING=\$HOME/dist-staging" 2>&1 |
       while IFS= read -r l; do printf '[%s] %s\n' "$host" "$l"; done | tee "$out"
     status=${PIPESTATUS[0]}
     rm -f "$out"

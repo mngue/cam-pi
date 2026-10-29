@@ -21,9 +21,16 @@ from catcam.api.middleware import IPAllowlistMiddleware
 from catcam.api.static import mount_static_frontend
 from catcam.archive.config import ArchiveConfig, load_archive_config
 from catcam.archive.index import ArchiveIndex
+from catcam.monitoring.health import recent_error_handler
 from catcam.server import archive_routes, relay, status
 
 logger = logging.getLogger(__name__)
+
+# /status reports recent errors from this handler; the Pi app attaches it
+# the same way. Without this jupiter's list would always be empty.
+_root_logger = logging.getLogger()
+if recent_error_handler not in _root_logger.handlers:
+    _root_logger.addHandler(recent_error_handler)
 
 
 def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
@@ -74,10 +81,18 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
     # An API path no router claimed must not fall through to the SPA
     # catch-all below and come back as index.html with a 200: the frontend
     # would try to parse it as JSON, and a probe would read it as a hit.
+    # Every path a node serves and jupiter doesn't at its root (/settings,
+    # /resources/*, /stream...) is listed too: the feed view's Stats and
+    # Settings buttons call them on jupiter's root.
     @app.api_route("/cameras/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
     @app.api_route("/recordings/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
-    def _unknown_api_path(rest: str) -> JSONResponse:
-        return JSONResponse(status_code=404, content={"error": "Not found"})
+    @app.api_route("/settings", methods=["GET", "PATCH"])
+    @app.api_route("/resources/{rest:path}", methods=["GET"])
+    @app.api_route("/stream", methods=["GET"])
+    @app.api_route("/stream/stop", methods=["POST"])
+    @app.api_route("/snapshot", methods=["GET"])
+    def _unknown_api_path(rest: str = "") -> JSONResponse:
+        return JSONResponse(status_code=404, content={"error": "Not served by the archive"})
 
     mount_static_frontend(app)
     return app

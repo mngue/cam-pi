@@ -115,3 +115,26 @@ def test_unknown_api_paths_are_json_404_not_the_spa_fallback(server):
         response = client.get(path)
         assert response.status_code == 404, path
         assert response.headers["content-type"].startswith("application/json"), path
+
+
+def test_node_only_root_paths_are_json_404s(server):
+    """The feed view's Stats and Settings buttons call these on jupiter's
+    root; they must not get index.html back."""
+    client, _ = server
+    for method, path in (("GET", "/settings"), ("GET", "/resources/summary"),
+                         ("GET", "/resources/daily-report"), ("GET", "/stream"),
+                         ("POST", "/stream/stop"), ("GET", "/snapshot")):
+        response = client.request(method, path)
+        assert response.status_code == 404, path
+        assert response.headers["content-type"].startswith("application/json"), path
+
+
+def test_status_reports_recent_errors_from_the_log(server):
+    import logging
+
+    client, _ = server
+    logging.getLogger("catcam.server.test").error("something broke")
+
+    errors = client.get("/status").json()["health"]["recent_errors"]
+
+    assert any("something broke" in e["message"] for e in errors)
