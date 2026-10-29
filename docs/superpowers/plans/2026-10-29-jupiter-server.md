@@ -35,15 +35,15 @@ Spec: `docs/superpowers/specs/2026-10-29-jupiter-server-design.md`. Phase 1: `20
 - [ ] Migration step 2: `ALTER TABLE recordings ADD COLUMN saved_by_server INTEGER NOT NULL DEFAULT 0`; `user_version = 2`
 - [ ] `set_saved(camera_id, rid, saved) -> dict | None`: sets `saved` and `saved_by_server = 1`, returns the row
 - [ ] `_refresh_flags` in sync skips the `saved` mirror for rows with `saved_by_server = 1` (jupiter owns those)
-- [ ] `page()` rows gain nothing; `camera_name` is joined in the route from the config, not stored
+- [ ] `page(..., before_ts: int | None)` adds a strict `ts < ?` clause, for the frontend's `before=<timestamp>` paging; rows gain nothing, `camera_name` is joined in the route from the config
 - [ ] `stats()` is already what `/status` needs
-- [ ] Tests: migration from a v1 DB keeps every row and adds the column with 0; `set_saved` round trip; a sync no longer overwrites a server-saved flag from the Pi's listing
+- [ ] Tests: migration from a v1 DB keeps every row and adds the column with 0; `set_saved` round trip; a sync no longer overwrites a server-saved flag from the Pi's listing; `before_ts` excludes the bound row and every page shape still uses an index with no temp sort
 
 ### Task 2: The app skeleton and jupiter's own routes
 
 **Files:** Create `backend/catcam/server/__init__.py`, `backend/catcam/server/app.py`, `backend/catcam/server/status.py`. Modify `backend/tests/test_package_boundaries.py`. Test: `backend/tests/test_server_app.py`.
 
-- [ ] `app.py`: `create_app(config, cameras) -> FastAPI` plus a module-level `app` built from `load_archive_config()` (the phase 1 loader; a bad config refuses to start). Adds `IPAllowlistMiddleware`, the routers from Tasks 3 and 4, and `mount_static_frontend`.
+- [ ] `app.py`: `create_app(config, cameras) -> FastAPI` plus a module-level `app` built from `load_archive_config()` (the phase 1 loader; a bad config refuses to start). Adds `IPAllowlistMiddleware`, the routers from Tasks 3 and 4, then `mount_static_frontend` **last** (its `/{path:path}` catch-all shadows anything registered after it).
 - [ ] `GET /cameras`: the config's cameras with `url` rewritten to `{scheme}://{request host}:{port}/cameras/{id}`, built from the incoming request so `jupiter`, `jupiter.lan` and `100.x` all work
 - [ ] `GET /status`: `{role: "archive", mode: "archive", viewer_count: 0, recording_count: <sum>, cameras: stats(), disk_free_gb, inference_backend: "disabled", health: {...}}`, shaped so `HealthModal` renders it
 - [ ] Boundary test: a subprocess importing `catcam.server.app` leaves no `catcam.camera`/`catcam.state`
@@ -53,7 +53,7 @@ Spec: `docs/superpowers/specs/2026-10-29-jupiter-server-design.md`. Phase 1: `20
 
 **Files:** Create `backend/catcam/server/archive_routes.py`. Test: `backend/tests/test_server_recordings.py`.
 
-- [ ] `GET /recordings` (all cameras) and `GET /cameras/{id}/recordings`: `limit`, `subject`, `saved`, `cursor`; `before=<timestamp>` accepted and converted to a cursor `(epoch(before), "￿", "￿")` so the frontend's paging keeps working. Response `{recordings, has_more, next_cursor}`; rows are the archive row plus `camera_id`, `camera_name`, `filename: "video.mp4"`, `has_thumbnail`
+- [ ] `GET /recordings` (all cameras) and `GET /cameras/{id}/recordings`: `limit`, `subject`, `saved`, `cursor`; `before=<timestamp>` accepted as `before_ts=epoch(before)` (strict, like the node) so the frontend's paging keeps working. Response `{recordings, has_more, next_cursor}`; rows are the archive row plus `camera_id`, `camera_name`, `filename: "video.mp4"`, `has_thumbnail`
 - [ ] `GET /cameras/{id}/recordings/{rid}`: `safe_recording_dir(clips/<id>, rid)`, `video.mp4` through `range_file_response`; 404 if missing
 - [ ] `GET .../thumbnail` (`thumbnail_sm.jpg`), `GET .../detections` (`detections.json`, 404 if absent), `GET .../frames/{name}` (`Path(name).name`, must match `NNNNN.jpg`), all with `IMMUTABLE_CACHE`
 - [ ] `POST .../saved`: `index.set_saved`, then forward to the Pi via the relay; log and ignore a Pi failure; return the row
@@ -66,7 +66,7 @@ Spec: `docs/superpowers/specs/2026-10-29-jupiter-server-design.md`. Phase 1: `20
 **Files:** Create `backend/catcam/server/relay.py`, `backend/tests/server_fakes.py`. Test: `backend/tests/test_server_relay.py`.
 
 - [ ] `NodeRelay(camera, http: httpx.AsyncClient)`: `get(path, params)`, `post(path, body)`, `patch(path, body)` returning the upstream status, headers subset and body; `stream(path)` an async generator over `aiter_bytes()` that closes the upstream response in `finally`
-- [ ] Routes: `GET /cameras/{id}/stream` (StreamingResponse with the upstream `content-type`, which carries the multipart boundary), `GET .../snapshot`, `GET .../status` (merged with `archive: {clips, last_sync_at}`), `GET`/`PATCH .../settings`, `POST .../recordings/start`, `GET .../resources/summary`, `GET .../resources/daily-report`
+- [ ] Routes: `GET /cameras/{id}/stream` (StreamingResponse with the upstream `content-type`, which carries the multipart boundary), `POST .../stream/stop`, `GET .../snapshot`, `GET .../status` (merged with `archive: {clips, last_sync_at}`), `GET`/`PATCH .../settings`, `POST .../recordings/start`, `GET .../resources/summary`, `GET .../resources/daily-report`
 - [ ] One shared `httpx.AsyncClient` on the app, `timeout=Timeout(10, read=None)` for streams and `Timeout(10)` for the rest; a Pi that fails to connect or times out answers 502 `{error: "<name> is unreachable"}`
 - [ ] `tests/server_fakes.py`: a fake Pi as an ASGI app behind `httpx.ASGITransport` emitting generated multipart frames on `/stream` and counting open stream connections, so the one-upstream-per-viewer rule is testable
 - [ ] Tests: two browser viewers open two upstream connections and closing one closes exactly one; the stream passes the boundary through and bytes arrive unmodified; status merges the archive block; settings PATCH forwards the body and returns the Pi's reply; an unreachable Pi is 502 on relayed routes while `/cameras/{id}/recordings` still 200s

@@ -12,19 +12,34 @@ import { queryKeys } from "../api/queryKeys";
 import type { RecordingFilters } from "../api/cameraApi";
 import type { Recording, RecordingsResponse } from "../types";
 
+type PageParam =
+  | { kind: "cursor"; value: string }
+  | { kind: "before"; value: string }
+  | undefined;
+
 export function useRecordings(baseUrl: string, filters: RecordingFilters) {
   return useInfiniteQuery({
     queryKey: queryKeys.recordings(baseUrl, filters),
-    queryFn: ({ pageParam }) =>
-      getRecordings(baseUrl, {
+    // The page param is either the archive's opaque cursor or, on a Pi, the
+    // last row's timestamp for `before=`. Tagged so the two can't be mixed.
+    queryFn: ({ pageParam }) => {
+      const param = pageParam as PageParam;
+      return getRecordings(baseUrl, {
         ...filters,
-        before: (pageParam as string | undefined) ?? filters.before,
-      }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) => {
+        cursor: param?.kind === "cursor" ? param.value : undefined,
+        before: param?.kind === "before" ? param.value : filters.before,
+      });
+    },
+    initialPageParam: undefined as PageParam,
+    getNextPageParam: (lastPage): PageParam => {
       if (!lastPage.has_more || lastPage.recordings.length === 0)
         return undefined;
-      return lastPage.recordings[lastPage.recordings.length - 1].timestamp;
+      if (lastPage.next_cursor)
+        return { kind: "cursor", value: lastPage.next_cursor };
+      return {
+        kind: "before",
+        value: lastPage.recordings[lastPage.recordings.length - 1].timestamp,
+      };
     },
     refetchInterval: 30_000,
   });
@@ -80,8 +95,18 @@ export function useSetRecordingSaved(baseUrl: string) {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.recordingsRoot(baseUrl);
   return useMutation({
-    mutationFn: ({ id, saved }: { id: string; saved: boolean }) =>
-      setRecordingSaved(baseUrl, id, saved),
+    // A row in jupiter's all-cameras feed saves under its own camera's
+    // prefix, not the feed's base; the optimistic patch still targets the
+    // list it was clicked in.
+    mutationFn: ({
+      id,
+      saved,
+      baseUrl: rowBaseUrl,
+    }: {
+      id: string;
+      saved: boolean;
+      baseUrl?: string;
+    }) => setRecordingSaved(rowBaseUrl ?? baseUrl, id, saved),
     // Flip the star immediately; roll back if the request fails.
     onMutate: async ({ id, saved }) => {
       await queryClient.cancelQueries({ queryKey });

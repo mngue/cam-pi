@@ -37,6 +37,12 @@ type SubjectFilter = "all" | "human" | "cat" | "saved";
 interface Props {
   onSelect: (recording: Recording) => void;
   baseUrl?: string;
+  // The archive keeps clips by retention and answers DELETE with 405, so
+  // the bulk-delete controls are hidden there.
+  canDelete?: boolean;
+  // The all-cameras feed: rows carry camera_name, and the thumbnail lives
+  // under that camera's own prefix rather than baseUrl.
+  cameraUrlFor?: (recording: Recording) => string;
 }
 
 function formatSize(bytes: number): string {
@@ -76,7 +82,12 @@ function RowSkeletons({ count = 3 }: { count?: number }) {
   );
 }
 
-function RecordingList({ onSelect, baseUrl = "" }: Props) {
+function RecordingList({
+  onSelect,
+  baseUrl = "",
+  canDelete = true,
+  cameraUrlFor,
+}: Props) {
   const [visibleRecordings, setVisibleRecordings] = useState<Recording[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState(false);
@@ -437,13 +448,15 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               {deleting ? "Deleting..." : `Delete (${selectedIds.length})`}
             </Button>
           )}
-          <Button
-            variant={editing ? "secondary" : "outline"}
-            size="sm"
-            onClick={toggleEditing}
-          >
-            {editing ? "Done" : "Edit"}
-          </Button>
+          {canDelete && (
+            <Button
+              variant={editing ? "secondary" : "outline"}
+              size="sm"
+              onClick={toggleEditing}
+            >
+              {editing ? "Done" : "Edit"}
+            </Button>
+          )}
         </>,
       )}
       {filterDrawer}
@@ -482,7 +495,11 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               {rec.has_thumbnail ? (
                 <img
                   className="h-[60px] w-20 shrink-0 rounded-md border object-cover"
-                  src={recordingThumbnailUrl(baseUrl, rec.id, rec.analyzed)}
+                  src={recordingThumbnailUrl(
+                    cameraUrlFor?.(rec) ?? baseUrl,
+                    rec.id,
+                    rec.analyzed,
+                  )}
                   alt=""
                   // The list pages in 20 at a time and grows as you scroll;
                   // without this every thumbnail of every page is fetched the
@@ -502,6 +519,11 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="text-sm font-medium">
                   {formatTimestamp(rec.timestamp)}
+                  {cameraUrlFor && rec.camera_name && (
+                    <span className="ml-2 font-normal text-muted-foreground">
+                      {rec.camera_name}
+                    </span>
+                  )}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {formatTimeAgo(rec.timestamp)} · {formatSize(rec.size)}
@@ -517,7 +539,14 @@ function RecordingList({ onSelect, baseUrl = "" }: Props) {
             </button>
             <SaveToggle
               saved={rec.saved}
-              onToggle={(saved) => saveMutation.mutate({ id: rec.id, saved })}
+              onToggle={(saved) =>
+                saveMutation.mutate({
+                  id: rec.id,
+                  saved,
+                  // A feed row saves under its own camera's prefix.
+                  baseUrl: cameraUrlFor?.(rec),
+                })
+              }
               className="mr-1 shrink-0"
             />
           </li>

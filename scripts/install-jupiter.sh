@@ -149,6 +149,44 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 EOF
 
+# Phase 2: the UI, served from the archive, with the camera routes relayed.
+# Same user and hardening as the archive job; long-running, so it restarts
+# on failure. Port 8100 because `make dev` owns 8000; the firewall keeps it
+# tailnet-only. A restart mid-stream drops the viewer's <img>, which the
+# browser reconnects.
+cat > /etc/systemd/system/catcam-server.service <<EOF
+[Unit]
+Description=Cat Cam UI on jupiter, served from the recordings archive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$SERVICE_USER
+Group=$SERVICE_USER
+WorkingDirectory=$CHECKOUT/backend
+Environment=CATCAM_DATA_DIR=$DATA_DIR
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-$DATA_DIR/archive.env
+ExecStart=$CHECKOUT/backend/.venv/bin/uvicorn catcam.server.app:app --host 0.0.0.0 --port 8100
+Restart=on-failure
+RestartSec=5
+MemoryMax=2G
+
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=$DATA_DIR
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 cat > /etc/systemd/system/catcam-archive.timer <<'EOF'
 [Unit]
 Description=Run the Cat Cam archive sync every 10 minutes
@@ -165,6 +203,10 @@ EOF
 systemctl daemon-reload
 sync
 systemctl enable --now catcam-archive.timer
+# The server needs frontend/dist in the checkout, which `make deploy
+# HOSTS=jupiter` ships from the laptop; until then it serves the API only.
+systemctl enable --now catcam-server.service
+systemctl restart catcam-server.service
 
 cat <<EOF
 

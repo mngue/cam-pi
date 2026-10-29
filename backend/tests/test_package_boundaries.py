@@ -40,3 +40,25 @@ def test_archive_package_does_not_import_the_camera_stack():
         check=True,
     )
     assert result.stdout.strip() == "[]"
+
+
+def test_server_package_does_not_import_the_camera_stack():
+    """catcam.server runs on jupiter: no picamera2, no state machine."""
+    import subprocess
+    import sys
+
+    code = (
+        "import os, sys, tempfile, json; d = tempfile.mkdtemp(); "
+        "open(os.path.join(d, 'config.json'), 'w').write(json.dumps({'cameras': [], 'archive': {}})); "
+        "os.environ['CATCAM_DATA_DIR'] = d; "
+        "import catcam.server.app; "
+        "print(sorted(m for m in sys.modules if m.startswith(('catcam.camera', 'catcam.state'))))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).parent.parent,
+        check=True,
+    )
+    assert result.stdout.strip() == "[]"

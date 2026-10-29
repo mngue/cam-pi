@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from catcam.archive.index import ArchiveIndex, decode_cursor, encode_cursor, epoch
+from catcam.archive.index import SCHEMA_VERSION, ArchiveIndex, decode_cursor, encode_cursor, epoch
 
 EST = timezone(timedelta(hours=-5))
 EDT = timezone(timedelta(hours=-4))
@@ -36,7 +36,7 @@ def row(camera_id: str, when: datetime, **overrides):
 def test_schema_version_is_recorded_and_reopen_is_idempotent(tmp_path):
     path = tmp_path / "archive.db"
     with ArchiveIndex(path) as idx:
-        assert idx.conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert idx.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert idx.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     with ArchiveIndex(path) as idx:
         assert idx.total_bytes() == 0
@@ -213,3 +213,71 @@ def test_stats_covers_cameras_with_and_without_rows(index):
     assert stats["venus"]["oldest"] == "2026-10-27T11:00:00-04:00"
     assert stats["officepi"]["count"] == 0
     assert stats["officepi"]["last_error"] == "off"
+
+
+# -- phase 2: serving ------------------------------------------------------
+
+
+def test_v1_database_migrates_to_v2_keeping_rows(tmp_path):
+    import sqlite3
+
+    from catcam.archive import index as index_module
+
+    path = tmp_path / "archive.db"
+    conn = sqlite3.connect(str(path), isolation_level=None)
+    conn.executescript(f"BEGIN;{index_module._SCHEMA_V1}PRAGMA user_version = 1;COMMIT;")
+    conn.execute(
+        "INSERT INTO recordings (camera_id, id, ts, timestamp, size, analyzed, has_cat, has_human, saved, "
+        "archived_at, last_seen_at) VALUES ('venus', '2026-10-27_12-00-00', 1, 't', 5, 1, 0, 0, 1, 'a', 'l')"
+    )
+    conn.close()
+
+    with ArchiveIndex(path) as idx:
+        assert idx.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        got = idx.get("venus", "2026-10-27_12-00-00")
+        assert got["saved"] is True and got["saved_by_server"] is False
+
+
+def test_set_saved_wins_over_the_mirror_and_survives_upsert(index):
+    r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT))
+    index.upsert(r)
+    assert index.set_saved("venus", r["id"], True)["saved"] is True
+    assert index.set_saved("venus", "nope", True) is None
+
+    # The Pi's listing says unsaved; jupiter's decision stands.
+    index.update_flags("venus", r["id"], saved=False, last_seen_at="x")
+    assert index.get("venus", r["id"])["saved"] is True
+
+    # An analysis-refresh upsert carries the server's flag over.
+    index.upsert(dict(r, analyzed=True, saved=False))
+    got = index.get("venus", r["id"])
+    assert got["saved"] is True and got["saved_by_server"] is True
+
+    # Unsaving through the server sticks the same way.
+    index.set_saved("venus", r["id"], False)
+    index.update_flags("venus", r["id"], saved=True, last_seen_at="x")
+    assert index.get("venus", r["id"])["saved"] is False
+
+
+def test_before_ts_is_strict(index):
+    when = datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT)
+    rows = [row("venus", when - timedelta(minutes=m)) for m in range(3)]
+    for r in rows:
+        index.upsert(r)
+
+    page, _ = index.page(before_ts=rows[1]["ts"])
+
+    assert [r["id"] for r in page] == [rows[2]["id"]]
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [{"before_ts": 1}, {"before_ts": 1, "camera_id": "venus"}, {"before_ts": 1, "subject": "cat"}],
+)
+def test_before_ts_shapes_use_an_index(index, shape):
+    when = datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT)
+    for minute in range(50):
+        index.upsert(row("venus", when - timedelta(minutes=minute), has_cat=minute % 2 == 0))
+    index.conn.execute("ANALYZE")
+    plan = index.page_plan(**shape)
+    assert not any("TEMP B-TREE" in step for step in plan), plan

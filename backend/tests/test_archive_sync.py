@@ -505,3 +505,14 @@ def test_reconcile_rejects_a_meta_whose_id_differs_from_the_directory(env):
     assert result.reconciled == 0
     assert not d.exists()
     assert index.ids("venus") == set()
+
+
+def test_sync_does_not_overwrite_a_server_saved_flag(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=1))
+    run(env, node)
+    env[1].set_saved("venus", rid, True)
+
+    run(env, node, now=NOW + timedelta(minutes=10))  # the Pi still says unsaved
+
+    assert env[1].get("venus", rid)["saved"] is True

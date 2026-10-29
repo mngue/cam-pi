@@ -125,11 +125,37 @@ function CameraCard({ camera }: { camera: Camera }) {
   );
 }
 
+// jupiter's all-cameras feed: one card that opens the interleaved list.
+// No status or cat query of its own, those belong to the real cameras.
+function FeedCard({ camera }: { camera: Camera }) {
+  const recordingsQuery = useRecordings(camera.url, { limit: 1 });
+  const latest = flattenRecordings(recordingsQuery.data?.pages)[0];
+  return (
+    <a href={cameraHref(camera.id)} className="group/cam block">
+      <Card className="overflow-hidden transition-colors hover:border-primary/50">
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium">{camera.name}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {latest
+                ? `Newest from ${latest.camera_name ?? latest.camera_id}, ${formatTimeAgo(latest.timestamp)}`
+                : "Every camera's clips in one list"}
+            </span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+        </div>
+      </Card>
+    </a>
+  );
+}
+
 export default function CameraDashboard({
   cameras,
+  feedCamera = null,
   loading,
 }: {
   cameras: Camera[];
+  feedCamera?: Camera | null;
   loading: boolean;
 }) {
   if (loading) {
@@ -144,6 +170,7 @@ export default function CameraDashboard({
   return (
     <div className="flex flex-col gap-4">
       <LastSeenBanner cameras={cameras} />
+      {feedCamera && <FeedCard camera={feedCamera} />}
       <div className={GRID}>
         {cameras.map((camera) => (
           <CameraCard key={camera.id} camera={camera} />

@@ -6,6 +6,15 @@ from pathlib import Path
 
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
+#: Thumbnails and detection frames are immutable at a given URL. The thumbnail
+#: URL carries a ?v= key that flips exactly once, when analysis promotes a
+#: better frame (see recordingThumbnailUrl in frontend/src/api/mediaUrls.ts), and
+#: frames/*.jpg are named for their frame index and never rewritten. Without
+#: this the list pays a revalidation round trip per thumbnail on every load.
+#: Lives here, not in the recordings route, so the camera-free server on
+#: jupiter can share it without importing the state machine.
+IMMUTABLE_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
+
 
 #: Range bodies go out through a sync generator wrapped in
 #: iterate_in_threadpool, so every chunk costs a threadpool hop. Starlette's
