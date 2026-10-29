@@ -162,6 +162,10 @@ class ArchiveIndex:
             self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
+        # Per connection, never only in the migration: SQLite's default is
+        # off, and without it ON DELETE CASCADE from detection_frames to
+        # detections is a comment, not behaviour.
+        self.conn.execute("PRAGMA foreign_keys = ON")
         self._migrate()
 
     def close(self) -> None:
@@ -190,7 +194,6 @@ class ArchiveIndex:
                 self.conn.executescript(f"BEGIN;{_SCHEMA_V2}PRAGMA user_version = 2;COMMIT;")
             if version < 3:
                 self.conn.executescript(f"BEGIN;{_SCHEMA_V3}PRAGMA user_version = 3;COMMIT;")
-        self.conn.execute("PRAGMA foreign_keys = ON")
         logger.info("archive.db schema at version %d", SCHEMA_VERSION)
 
     # -- recordings -------------------------------------------------------
@@ -340,6 +343,9 @@ class ArchiveIndex:
             if cur.rowcount == 0:
                 self.conn.execute("ROLLBACK")
                 return False
+            # Explicit, not via the cascade: a connection that somehow lacks
+            # the pragma must still never double up a clip's detections.
+            self.conn.execute("DELETE FROM detections WHERE camera_id = ? AND id = ?", (camera_id, rid))
             self.conn.execute(
                 "DELETE FROM detection_frames WHERE camera_id = ? AND id = ?", (camera_id, rid)
             )
@@ -468,7 +474,7 @@ class ArchiveIndex:
                 "VALUES (?, ?, ?, ?, ?)",
                 (camera_id, rid, row["ts"], reason, at),
             )
-            # Detections cascade from detection_frames.
+            self.conn.execute("DELETE FROM detections WHERE camera_id = ? AND id = ?", (camera_id, rid))
             self.conn.execute(
                 "DELETE FROM detection_frames WHERE camera_id = ? AND id = ?", (camera_id, rid)
             )

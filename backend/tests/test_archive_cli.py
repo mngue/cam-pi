@@ -353,3 +353,34 @@ def test_analyze_force_reanalyzes(data, tmp_path):
     with ArchiveIndex(data / "archive.db") as index:
         row = index.get("venus", rid)
         assert row["analyzed_by"] == "jupiter" and row["has_cat"] is True
+
+
+def test_a_detector_that_fails_to_load_does_not_stop_the_copy(data, caplog):
+    venus = FakeNode()
+    venus.add(NOW - timedelta(minutes=30), analyzed=False)
+    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+
+    def broken(cfg):
+        raise RuntimeError("corrupt model")
+
+    with caplog.at_level("ERROR"):
+        code = main(["sync"], now=NOW, http_for=lambda c: venus.client(), ntfy=FakeNtfy().client(),
+                    disk_free=lambda p: 10**12, detector_factory=broken)
+
+    assert code == EXIT_OK
+    assert "copying without detection" in caplog.text
+    assert len(list((data / "clips" / "venus").iterdir())) == 1
+
+
+def test_analyze_respects_the_lock(data):
+    _write_config_with_topic(data, [{"id": "venus", "name": "Venus", "url": "http://fake"}])
+    holder = data.joinpath("archive.lock").open("a+")
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    built = []
+    try:
+        code = main(["analyze"], now=NOW, ntfy=FakeNtfy().client(), detector_factory=lambda cfg: built.append(1) or _StubDetector())
+    finally:
+        fcntl.flock(holder, fcntl.LOCK_UN)
+        holder.close()
+    assert code == EXIT_OK
+    assert not data.joinpath("archive.db").exists()

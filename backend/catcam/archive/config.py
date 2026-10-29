@@ -161,8 +161,9 @@ def load_archive_config() -> tuple[ArchiveConfig, list[dict[str, Any]]]:
         ntfy_topic=topic,
         detection_confidence=_float_setting(block, "detection_confidence", 0.0, 1.0),
         detection_threads=max(1, _int_setting(block, "detection_threads")),
-        analysis_batch=_int_setting(block, "analysis_batch"),
-        model_path=Path(block["model_path"]).expanduser()
+        analysis_batch=max(1, _int_setting(block, "analysis_batch")),
+        # Absolute, so a relative value can't resolve against the unit's cwd.
+        model_path=Path(block["model_path"]).expanduser().resolve()
         if isinstance(block.get("model_path"), str) and block["model_path"]
         else BACKEND_DIR / "models" / "yolo11n.onnx",
         notification_cooldown=(

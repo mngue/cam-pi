@@ -384,3 +384,27 @@ def test_unanalyzed_is_oldest_first_bounded_and_per_camera(index):
     index.record_analysis("venus", everything[1]["id"], has_cat=False, has_human=False,
                           analyzed_at="2026-10-29T12:00:00-04:00", analyzed_by="jupiter", frames=[])
     assert index.analyzed_since("2026-10-29T00:00:00-04:00") == 1
+
+
+# -- regressions from the phase 3 review --------------------------------------
+
+
+def test_reopened_file_database_still_cascades_and_replaces(tmp_path):
+    """The first open migrates; every later open must still enforce foreign
+    keys and never double a clip's detections or leave them after a prune."""
+    path = tmp_path / "archive.db"
+    r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT))
+    frames = [{"frame_index": 7, "timestamp_sec": 0.7, "thumbnail": "00007.jpg",
+               "detections": [{"class": "cat", "confidence": 0.9, "box": {"x": 0, "y": 0, "w": 0.5, "h": 0.5}}]}]
+    with ArchiveIndex(path) as idx:
+        idx.upsert(r)
+        idx.record_analysis("venus", r["id"], has_cat=True, has_human=False, analyzed_at="x", analyzed_by="jupiter", frames=frames)
+
+    with ArchiveIndex(path) as idx:
+        assert idx.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        idx.record_analysis("venus", r["id"], has_cat=True, has_human=False, analyzed_at="y", analyzed_by="jupiter", frames=frames)
+        assert idx.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 1
+        assert len(idx.get_detections("venus", r["id"])["frames"][0]["detections"]) == 1
+        idx.prune("venus", r["id"], reason="age", at="z")
+        assert idx.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 0
+        assert idx.conn.execute("SELECT COUNT(*) FROM detection_frames").fetchone()[0] == 0

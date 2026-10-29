@@ -134,7 +134,14 @@ def cmd_sync(
                 # The first run after the v3 schema fills the detection
                 # tables from the copied detections.json files.
                 analyze.migrate_json(config.clips_dir, index)
-                detector = _DETECTOR_FACTORY(config)
+                # A model that won't load (a half-downloaded file, an
+                # incompatible onnxruntime) must not hold the copy job
+                # hostage: copy without detection and say why.
+                try:
+                    detector = _DETECTOR_FACTORY(config)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("detector failed to load, copying without detection: %s", exc)
+                    detector = None
                 if detector is not None:
                     analyzer = lambda clip_dir, cam, rid: analyze.analyze_clip(  # noqa: E731
                         clip_dir, cam, rid, index=index, detector=detector, now=now
@@ -159,9 +166,11 @@ def cmd_sync(
                 else:
                     state = "ok"
                 logger.info(
-                    "%s: %s. %s %d (%d MB), already held %d, refreshed %d, analyzed %d, skipped %d, reconciled %d%s",
+                    "%s: %s. %s %d (%d MB), already held %d, refreshed %d, analyzed %d%s, skipped %d, reconciled %d%s",
                     camera["id"], state, verb, result.copied, result.bytes // 1_048_576, result.held,
-                    result.refreshed, result.analyzed, result.skipped, result.reconciled,
+                    result.refreshed, result.analyzed,
+                    f" ({result.analysis_errors} failed, retried next run)" if result.analysis_errors else "",
+                    result.skipped, result.reconciled,
                     f": {result.error}" if result.error else "",
                 )
                 if args.dry_run:
@@ -212,6 +221,20 @@ def cmd_analyze(args: argparse.Namespace, config: ArchiveConfig, *, now: datetim
     detector = _DETECTOR_FACTORY(config)
     if detector is None:
         return EXIT_FAILURE
+    # Same lock as sync: both write frames/ and the index, and sync's
+    # retention may prune a clip this is analyzing. --compare only reads
+    # clips, but takes it too so a prune can't pull a video out from under it.
+    lock = _Lock(config.lock_path)
+    if not lock.acquire():
+        logger.info("another sync or analyze holds %s; try again later", config.lock_path)
+        return EXIT_OK
+    try:
+        return _cmd_analyze_locked(args, config, detector, now=now)
+    finally:
+        lock.release()
+
+
+def _cmd_analyze_locked(args: argparse.Namespace, config: ArchiveConfig, detector: Any, *, now: datetime) -> int:
     since_ts = None
     if args.since:
         try:

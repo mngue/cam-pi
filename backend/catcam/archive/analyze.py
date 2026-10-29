@@ -89,6 +89,19 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(part, path)
 
 
+THUMBNAIL_WIDTH = 320
+
+
+def _at_thumbnail_scale(bgr: Any) -> Any:
+    """The frame as write_small_thumbnail will store it, for a fair
+    sharpness comparison against the stored trigger thumbnail."""
+    h, w = bgr.shape[:2]
+    if w <= THUMBNAIL_WIDTH:
+        return bgr
+    new_h = max(1, round(h * THUMBNAIL_WIDTH / w))
+    return cv2.resize(bgr, (THUMBNAIL_WIDTH, new_h), interpolation=cv2.INTER_AREA)
+
+
 def _sample_indices(total_frames: int) -> list[int]:
     # A short clip maps several samples onto one index; detection_frames is
     # keyed on (camera_id, id, frame_index), so duplicates must go.
@@ -136,7 +149,12 @@ def analyze_clip(
                             frame_index=frame_idx,
                             jpeg=frame_bytes,
                             subject_score=score_detections(dets),
-                            sharpness=sharpness(bgr),
+                            # Scored at the thumbnail's own scale, not the
+                            # full frame's: Laplacian variance falls ~2.5x
+                            # when a frame is area-downscaled to 320 px, so
+                            # a full-res sample would beat the trigger on
+                            # every empty clip.
+                            sharpness=sharpness(_at_thumbnail_scale(bgr)),
                         )
                     )
                 except Exception:
@@ -173,11 +191,16 @@ def analyze_clip(
                         ],
                     }
                 )
-    except Exception as exc:  # noqa: BLE001 - a bad clip must not stop the run
-        result.error = f"{type(exc).__name__}: {exc}"
+    except cv2.error as exc:
+        # The clip itself is bad: mark it analyzed with the error so it isn't
+        # retried every run; --force can revisit it.
+        result.error = f"cv2: {exc}"
         logger.warning("%s/%s: analysis failed: %s", camera_id, rid, result.error)
     finally:
         cap.release()
+    # Anything else (a detector failure, ENOSPC, a DB lock) is transient and
+    # propagates: the batch logs it and the clip stays analyzed = 0 for the
+    # next run.
 
     # Thumbnail promotion. jupiter holds only the small thumbnail (the node
     # API doesn't expose the full one), so the trigger frame competes from
@@ -252,7 +275,8 @@ def migrate_json(clips_dir: Path, index: ArchiveIndex) -> int:
     how many were migrated."""
     migrated = 0
     rows = index.conn.execute(
-        f"SELECT camera_id, id, analyzed_at FROM recordings WHERE analyzed = 1 AND analyzed_by IS NULL"
+        "SELECT camera_id, id, analyzed_at, has_cat, has_human FROM recordings "
+        "WHERE analyzed = 1 AND analyzed_by IS NULL"
     ).fetchall()
     for row in rows:
         camera_id, rid = row["camera_id"], row["id"]
@@ -265,8 +289,14 @@ def migrate_json(clips_dir: Path, index: ArchiveIndex) -> int:
             if not isinstance(frames, list):
                 raise ValueError("frames is not a list")
         except FileNotFoundError:
-            # Analyzed on the node but copied before it had detections; the
-            # analyzer will produce its own on the next pass.
+            # Analyzed on the node but no detections.json was ever copied
+            # (a node 404 on the fetch). Record it as node-analyzed with no
+            # frames so it isn't re-scanned every run; the row's flags stand.
+            index.record_analysis(
+                camera_id, rid, has_cat=bool(row["has_cat"]), has_human=bool(row["has_human"]),
+                analyzed_at=str(row["analyzed_at"] or ""), analyzed_by="node", frames=[],
+            )
+            migrated += 1
             continue
         except ValueError as exc:
             logger.warning("%s/%s: unreadable detections.json, skipping: %s", camera_id, rid, exc)
@@ -277,7 +307,9 @@ def migrate_json(clips_dir: Path, index: ArchiveIndex) -> int:
             has_cat=bool(payload.get("has_cat")),
             has_human=bool(payload.get("has_human")),
             analyzed_at=str(payload.get("analyzed_at") or row["analyzed_at"] or ""),
-            analyzed_by="node",
+            # A detections.json jupiter wrote (then lost the row for, via a
+            # reconcile) says so; the Pi's never carries the key.
+            analyzed_by="jupiter" if payload.get("analyzed_by") == "jupiter" else "node",
             frames=frames,
         )
         migrated += 1

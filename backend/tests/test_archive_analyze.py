@@ -147,13 +147,16 @@ def test_migrate_json_fills_tables_once(env):
     d3, rid3 = stored_clip(config, index, when=NOW - timedelta(minutes=2), analyzed=True)
     (d3 / "detections.json").write_text("{broken")
 
-    assert analyze.migrate_json(config.clips_dir, index) == 1
+    # rid (file) and rid2 (no file: settled as node-analyzed, no frames) are
+    # migrated; rid3 (unreadable file) is skipped and logged.
+    assert analyze.migrate_json(config.clips_dir, index) == 2
     assert analyze.migrate_json(config.clips_dir, index) == 0
 
     row = index.get("venus", rid)
     assert row["analyzed_by"] == "node" and row["has_cat"] is True
     assert index.get_detections("venus", rid)["frames"][0]["frame_index"] == 5
-    assert index.get("venus", rid2)["analyzed_by"] is None
+    assert index.get("venus", rid2)["analyzed_by"] == "node"
+    assert index.get_detections("venus", rid2)["frames"] == []
     assert index.get("venus", rid3)["analyzed_by"] is None
 
 
@@ -189,3 +192,71 @@ def test_real_detector_runs_on_a_synthetic_clip(env):
 
     assert result.error is None
     assert index.get("venus", rid)["analyzed"]
+
+
+# -- regressions from the phase 3 review --------------------------------------
+
+
+def test_sample_sharpness_is_scored_at_the_thumbnail_scale(env):
+    """A full-res frame has ~2.5x the Laplacian variance of its 320px
+    copy; scored raw, a sample would beat the trigger on every empty clip."""
+    import cv2
+    import numpy as np
+
+    config, index = env
+    d, rid = stored_clip(config, index, frames=12)
+    # Re-encode a large, textured clip and a trigger made from one of its
+    # own frames through write_small_thumbnail: same content, same scale.
+    rng = np.random.default_rng(1)
+    big = (rng.integers(0, 255, (720, 1280, 3))).astype(np.uint8)
+    synthetic_clip(d / "video.mp4", frames=12, size=(1280, 720))
+    writer = cv2.VideoWriter(str(d / "video.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (1280, 720))
+    for _ in range(12):
+        writer.write(big)
+    writer.release()
+    from catcam.recordings.thumbnails import write_small_thumbnail
+
+    ok, buf = cv2.imencode(".jpg", big)
+    write_small_thumbnail(bytes(buf), d / "thumbnail_sm.jpg")
+    trigger = (d / "thumbnail_sm.jpg").read_bytes()
+
+    result = analyze.analyze_clip(d, "venus", rid, index=index, detector=FakeDetector(), now=NOW)
+
+    # Same noise field on both sides, scored at the same scale: no sample
+    # can be decisively sharper than the trigger, so the trigger stays.
+    assert result.error is None and not result.thumbnail_promoted
+    assert (d / "thumbnail_sm.jpg").read_bytes() == trigger
+
+
+def test_detector_exception_leaves_the_clip_unanalyzed_for_retry(env):
+    config, index = env
+    d, rid = stored_clip(config, index)
+
+    class Flaky:
+        backend = "flaky"
+
+        def detect(self, frame):
+            raise RuntimeError("ort transient")
+
+        def annotate(self, f, d):
+            return f
+
+    with pytest.raises(RuntimeError):
+        analyze.analyze_clip(d, "venus", rid, index=index, detector=Flaky(), now=NOW)
+
+    assert index.get("venus", rid)["analyzed"] is False
+
+
+def test_migrate_json_honours_jupiter_provenance_and_settles_missing_files(env):
+    config, index = env
+    d, rid = stored_clip(config, index, analyzed=True)
+    (d / "detections.json").write_text(json.dumps({"has_cat": True, "has_human": False, "analyzed_at": "j",
+                                                    "analyzed_by": "jupiter", "frames": []}))
+    d2, rid2 = stored_clip(config, index, when=NOW - timedelta(minutes=1), analyzed=True)  # no file at all
+    index.conn.execute("UPDATE recordings SET has_cat = 1 WHERE id = ?", (rid2,))
+
+    assert analyze.migrate_json(config.clips_dir, index) == 2
+    assert index.get("venus", rid)["analyzed_by"] == "jupiter"
+    row2 = index.get("venus", rid2)
+    assert row2["analyzed_by"] == "node" and row2["has_cat"] is True
+    assert analyze.migrate_json(config.clips_dir, index) == 0  # nothing re-scanned

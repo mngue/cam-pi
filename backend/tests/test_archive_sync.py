@@ -617,3 +617,96 @@ def test_analysis_batch_bounds_a_backlog(env):
     assert result.analyzed == 2 and len(calls) == 2
     assert calls == sorted(calls)  # oldest first
     assert index.pending_count() == 3
+
+
+# -- regressions from the phase 3 review --------------------------------------
+
+
+def _recording_analyzer(index, *, has_cat=False, raise_for: set | None = None):
+    def analyzer(clip_dir, camera_id, clip_id):
+        if raise_for and clip_id in raise_for:
+            raise OSError("no space left on device")
+        index.record_analysis(camera_id, clip_id, has_cat=has_cat, has_human=False,
+                              analyzed_at="x", analyzed_by="jupiter", frames=[])
+        return _Outcome(has_cat)
+    return analyzer
+
+
+def test_analyzer_exception_during_a_viewer_pause_does_not_escape(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=3), analyzed=False)
+    run(env, node)
+    node.viewer_count = 1
+
+    result = run(env, node, now=NOW + timedelta(minutes=10), analyzer=_recording_analyzer(env[1], raise_for={rid}))
+
+    assert result.paused is True and result.analysis_errors == 1 and result.analyzed == 0
+    assert env[1].get("venus", rid)["analyzed"] is False  # left for the next run
+
+
+def test_analyzer_exception_is_not_a_camera_sync_failure(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=3), analyzed=False)
+    run(env, node)
+
+    result = run(env, node, now=NOW + timedelta(minutes=10), analyzer=_recording_analyzer(env[1], raise_for={rid}))
+
+    assert result.error is None and result.analysis_errors == 1
+    state = env[1].sync_state("venus")
+    assert state["consecutive_failures"] == 0 and state["last_success_at"] is not None
+
+
+def test_offline_node_still_gets_its_backlog_analyzed(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=3), analyzed=False)
+    run(env, node)
+    node.offline = True
+
+    result = run(env, node, now=NOW + timedelta(minutes=10), analyzer=_recording_analyzer(env[1]))
+
+    assert result.error and "ConnectError" in result.error
+    assert result.analyzed == 1
+    assert env[1].get("venus", rid)["analyzed_by"] == "jupiter"
+
+
+def test_this_runs_copies_are_analyzed_before_the_backlog(env):
+    node = FakeNode()
+    for hour in range(3):
+        node.add(NOW - timedelta(hours=hour + 3), analyzed=False)
+    run(env, node)  # 3 unanalyzed in the backlog
+    fresh = node.add(NOW - timedelta(hours=1), analyzed=False)
+    config, index = env
+    small = ArchiveConfig(**{**config.__dict__, "analysis_batch": 1})
+    order = []
+
+    def analyzer(clip_dir, camera_id, clip_id):
+        order.append(clip_id)
+        index.record_analysis(camera_id, clip_id, has_cat=False, has_human=False, analyzed_at="x", analyzed_by="jupiter", frames=[])
+        return _Outcome(False)
+
+    result = sync_camera(CAMERA, NodeClient("http://fake", node.client()), index, small,
+                         now=NOW + timedelta(minutes=10), disk_free=lambda p: 10**12, analyzer=analyzer)
+
+    assert result.copied == 1
+    assert order[0] == fresh  # the fresh copy, not the oldest backlog clip
+    assert len(order) == 2  # plus one of the backlog (batch = 1)
+
+
+def test_reconcile_keeps_who_analyzed_a_clip(env):
+    node = FakeNode()
+    rid = node.add(NOW - timedelta(hours=3), analyzed=False)
+    run(env, node)
+    config, index = env
+    index.record_analysis("venus", rid, has_cat=True, has_human=False, analyzed_at="j", analyzed_by="jupiter", frames=[])
+    d = clip_dir(env, rid)
+    meta = json.loads((d / META_NAME).read_text())
+    meta.update(analyzed=True, has_cat=True, analyzed_at="j", analyzed_by="jupiter")
+    (d / META_NAME).write_text(json.dumps(meta))
+    # Lose the row, as a kill between rename and index write would.
+    index.conn.execute("DELETE FROM recordings WHERE id = ?", (rid,))
+
+    result = run(env, node, now=NOW + timedelta(minutes=10))
+
+    assert result.reconciled == 1
+    row = index.get("venus", rid)
+    assert row["analyzed_by"] == "jupiter" and row["analyzed_at"] == "j" and row["has_cat"] is True
