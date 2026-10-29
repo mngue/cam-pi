@@ -51,9 +51,9 @@ This is the first phase that changes code the Pis run.
 | Analysis | A new `catcam-analyze.timer` runs `python -m catcam.archive analyze` (pending clips only) every minute under the same hardened, low-priority unit as the sync, and sends the cat notification the sync sends today | Badges and "Cat on Venus" follow a push within about a minute without putting the detector into the web server. `analyze` already takes `archive.lock` and is a no-op when nothing is pending. |
 | The pull | Stays on its timer, moved from every 10 minutes to every 30. A new `archive.pull_delay_seconds` (default 1800 once push is on) makes it skip clips younger than that, analyzed or not. Every clip it does copy is logged as `fallback` and counted | It catches only what a push missed, and the count is the health signal. The delay replaces `analysis_grace_seconds`, which exists only for node analysis and is already 0. |
 | Provenance | `archive.db` schema v4: `recordings.source TEXT` (`pull` or `push`, NULL for rows from before v4) | It lets the rollout measure push coverage (`push` vs `pull` per camera per day) with a `GROUP BY` instead of reading logs. |
-| Pi deletion | `upload.delete_after_upload` (default false) and `upload.keep_local_days` (default 2). When both are set, the Pi's cleanup deletes clips older than `keep_local_days` whose `upload_result` is `stored`, `have` or `declined`. The low-disk rule deletes uploaded clips first and touches an un-uploaded unsaved clip only when free space is under 256 MB, logging each one as lost-before-upload. Saved clips are never deleted, as today | The Pi stays a full backup until you switch deletion on. With it on, only the free-space emergency can ever lose a clip jupiter doesn't have, and it says so. A 2-day buffer keeps the Pi's own UI useful as the fallback. |
+| Pi deletion | `upload.delete_after_upload` (default false) and `upload.keep_local_days` (default 2). When both are set, the Pi's cleanup deletes clips older than `keep_local_days` whose `upload_result` is `stored`, `have` or `declined`. The low-disk rule deletes uploaded clips first and touches an un-uploaded unsaved clip only when free space is under 256 MB, logging each one as lost-before-upload. Saved clips are never deleted, as today | The Pi stays a full backup until you switch deletion on. With it on, only the free-space emergency can ever lose a clip jupiter doesn't have, and it says so. The 2-day buffer is the window the fallback sync can still recover from if a push went wrong. |
 | Pi `/status` | Gains `upload: {enabled, pending, last_success_at, last_error, paused}`, relayed by jupiter as today | Visible in the Stats dialog through the relay, with no new route. |
-| Pi UI, analyzer, index | Unchanged in this phase | The Pi UI is the fallback when jupiter is down, and removing code is a separate, later decision. |
+| Pi UI, analyzer, index | The Pi UI is already gone (`2026-10-29-headless-pis-design.md`, which ships first). The analyzer and `recordings.db` stay: the database is this phase's upload queue | Removing the analyzer is a separate, later change. |
 
 ## Protocol
 
@@ -231,7 +231,7 @@ log summary lines.
 
 ## Out of scope
 
-- Removing the Pi's recordings UI, analyzer or index
+- Removing the Pi's analyzer or index (its UI is removed by the headless-Pis change)
 - Resumable (ranged) uploads. Clips are ~8 MB, so a retry resends the whole file.
 - Upload bandwidth caps. Add one if a Pi's live view stutters during a backlog with no viewer
   pause to explain it.
@@ -241,6 +241,3 @@ log summary lines.
 
 1. `keep_local_days: 2` as the default buffer, or tie it to free space instead (keep until
    below N GB)? Days are easier to reason about; free space adapts to the card size.
-2. Should a Pi also forward its own UI's save/unsave to jupiter once it pushes, so the Pi UI
-   stays a fully equal fallback? Today the pull mirrors those flags, which keeps working while
-   the Pi still lists the clip.
