@@ -33,6 +33,11 @@ DEFAULTS: dict[str, Any] = {
     "analysis_grace_seconds": 900,
     "page_size": 200,
     "alert_after_hours": 6,
+    # Phase 3: detection on jupiter.
+    "detection_confidence": 0.5,
+    "detection_threads": 2,
+    "analysis_batch": 50,
+    "model_path": None,  # resolved to BACKEND_DIR / "models" / "yolo11n.onnx"
 }
 
 
@@ -61,6 +66,12 @@ class ArchiveConfig:
     page_size: int
     alert_after_hours: int
     ntfy_topic: str
+    # Phase 3. Defaults here so the many test constructions needn't name them.
+    detection_confidence: float = 0.5
+    detection_threads: int = 2
+    analysis_batch: int = 50
+    model_path: Path = BACKEND_DIR / "models" / "yolo11n.onnx"
+    notification_cooldown: int = 300
 
     @property
     def db_path(self) -> Path:
@@ -93,6 +104,13 @@ def _read_document(path: Path) -> dict[str, Any]:
     if not isinstance(document, dict):
         raise ArchiveConfigError(f"{path} must hold a JSON object")
     return document
+
+
+def _float_setting(block: dict[str, Any], key: str, lo: float, hi: float) -> float:
+    value = block.get(key, DEFAULTS[key])
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+        raise ArchiveConfigError(f"archive.{key} must be a number between {lo} and {hi}, got {value!r}")
+    return float(value)
 
 
 def _int_setting(block: dict[str, Any], key: str) -> int:
@@ -141,6 +159,19 @@ def load_archive_config() -> tuple[ArchiveConfig, list[dict[str, Any]]]:
         page_size=_int_setting(block, "page_size"),
         alert_after_hours=_int_setting(block, "alert_after_hours"),
         ntfy_topic=topic,
+        detection_confidence=_float_setting(block, "detection_confidence", 0.0, 1.0),
+        detection_threads=max(1, _int_setting(block, "detection_threads")),
+        analysis_batch=_int_setting(block, "analysis_batch"),
+        model_path=Path(block["model_path"]).expanduser()
+        if isinstance(block.get("model_path"), str) and block["model_path"]
+        else BACKEND_DIR / "models" / "yolo11n.onnx",
+        notification_cooldown=(
+            int(settings["notification_cooldown"])
+            if isinstance(settings, dict)
+            and isinstance(settings.get("notification_cooldown"), int)
+            and not isinstance(settings.get("notification_cooldown"), bool)
+            else 300
+        ),
     )
 
     cameras_raw = document.get("cameras")
