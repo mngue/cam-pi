@@ -516,3 +516,16 @@ def test_sync_does_not_overwrite_a_server_saved_flag(env):
     run(env, node, now=NOW + timedelta(minutes=10))  # the Pi still says unsaved
 
     assert env[1].get("venus", rid)["saved"] is True
+
+
+def test_paused_run_still_reports_what_is_held(env):
+    node = FakeNode()
+    node.add(NOW - timedelta(hours=1))
+    node.add(NOW - timedelta(hours=2))
+    run(env, node)
+    node.viewer_count = 1
+
+    result = run(env, node, now=NOW + timedelta(minutes=10))
+
+    assert result.paused is True
+    assert result.held == 2

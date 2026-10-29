@@ -165,6 +165,9 @@ class CameraSync:
                 logger.info("%s: a viewer is watching, skipping downloads this run", self.camera_id)
                 r.paused = True
             listed = self._listing()
+            # Reported on every path, a pause included, so the summary never
+            # reads as if a paused camera's archive had emptied.
+            r.held = len(self.index.ids(self.camera_id) & listed.keys())
             self._refresh_flags(listed)
             if not r.paused:
                 self._refresh_analysis(listed)
@@ -339,7 +342,6 @@ class CameraSync:
 
     def _copy_new(self, listed: dict[str, dict[str, Any]]) -> None:
         known = self.index.ids(self.camera_id)
-        self.result.held = len(known & listed.keys())
         pruned = self.index.pruned_ids(self.camera_id)
         grace_ts = int((self.now - timedelta(seconds=self.config.analysis_grace_seconds)).timestamp())
         candidates = sorted(
