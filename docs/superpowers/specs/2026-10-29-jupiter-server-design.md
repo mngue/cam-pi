@@ -52,9 +52,9 @@ jupiter; jupiter reaches the Pis from its tailnet address; both hops are admitte
 | App | `catcam.server.app:app`, a second FastAPI entry point, never imports `catcam.camera` or `catcam.state` | The Pi app's lifespan starts the camera and the state machine; an "if no camera" branch would drag both onto x86 and make every Pi route conditional. A separate app that shares routers where it can is cleaner. |
 | URL scheme | `GET /cameras` returns `[{id, name, url: "http://jupiter:8100/cameras/<id>"}]`; node routes live under `/cameras/{camera_id}/...` | The frontend already binds to `camera.url`. `/cameras/<id>/stream`, `/cameras/<id>/recordings`, `/cameras/<id>/settings` all map one to one. |
 | Served from the archive | `/cameras/{id}/recordings` (list, by cursor), `/recordings/{rid}` (MP4 with Range), `/thumbnail`, `/detections`, `/frames/{name}` | These are files and rows jupiter holds. 14 days deep, served from a local SSD, no Pi involved. |
-| Relayed to the Pi | `/stream`, `/snapshot`, `/status`, `/settings` (GET and PATCH), `/recordings/start`, `/resources/*` | Only the Pi has the camera, its settings and its health. Relaying keeps one origin for the browser. |
+| Relayed to the Pi | `/stream`, `/stream/stop`, `/snapshot`, `/status`, `/settings` (GET and PATCH), `/recordings/start`, `/resources/*` | Only the Pi has the camera, its settings and its health. Relaying keeps one origin for the browser. `/stream/stop` matters: the frontend's pause button POSTs it to release the viewer, and without the forward the Pi counts a departed viewer for its 30 s stale timeout, holding phase 1's download pause. |
 | The stream relay | One upstream connection to the Pi per browser viewer; jupiter streams bytes through with no buffering or fan-out | The Pi counts viewers by open `/stream` connections. A fan-out would make `viewer_count` 1 for any number of viewers, and phase 1's download pause (`viewer_count > 0`) would still work but the Pi's own "no viewers for 5 s → monitoring" would not. One-to-one keeps the Pi's model true. |
-| Listing paging | Keyset cursor from `ArchiveIndex.page()`, exposed in the same `{recordings, has_more}` shape with a `next_cursor` field; `before=` from the frontend is accepted and translated | `useRecordings` pages with `before=<timestamp>`. Supporting both means no frontend change for the per-camera list, and the all-cameras list can use the cursor. |
+| Listing paging | Keyset cursor from `ArchiveIndex.page()`, exposed in the same `{recordings, has_more}` shape with a `next_cursor` field; `before=<timestamp>` from the frontend is accepted as a strict `ts < epoch(before)` bound (a `before_ts` parameter on `page()`, not a faked cursor) | `useRecordings` pages with `before=<last row's timestamp>` and the node's filter is strict, so the translation must exclude the row itself. Supporting both means no frontend change for the per-camera list, and the all-cameras list uses the cursor. |
 | Saving | `POST /cameras/{id}/recordings/{rid}/saved` writes `archive.db`, then forwards to the Pi; a Pi failure is logged, not an error. The archive's flag wins: phase 1's sync stops mirroring `saved` from the Pi for clips jupiter has marked | Once the user saves on jupiter, jupiter owns the decision. Forwarding keeps the Pi's cleanup from deleting its copy. Mirroring from the Pi continues only for clips jupiter hasn't touched. |
 | Deleting | Not supported on jupiter in phase 2: `DELETE /cameras/{id}/recordings` returns 405 and the frontend hides the control when `/status` reports `role: "archive"` | Retention is the delete policy. Hand-deleting from a 14-day rolling window buys little and would need a tombstone-or-recopy rule. Revisit if wanted. |
 | All-cameras feed | `GET /recordings?cursor=&subject=&saved=` across cameras, each row carrying `camera_id` and `camera_name`; a new "All" entry on the dashboard | The reason for the index design. The dashboard's per-camera fan-out (`limit=1` and `subject=cat&limit=1` per camera) collapses to one query each. |
@@ -87,6 +87,7 @@ jupiter; jupiter reaches the Pis from its tailnet address; both hops are admitte
 | Route | Notes |
 | --- | --- |
 | `GET /cameras/{id}/stream` | One upstream per request, `multipart/x-mixed-replace` passed through, closed when the browser goes |
+| `POST /cameras/{id}/stream/stop` | Pass-through; releases the Pi's viewer |
 | `GET /cameras/{id}/snapshot` | Pass-through |
 | `GET /cameras/{id}/status` | Pass-through plus `archive: {...}` merged in |
 | `GET`/`PATCH /cameras/{id}/settings` | Pass-through; settings belong to the node |
@@ -101,7 +102,9 @@ for that camera keep working, so a Pi being off never blanks its recordings.
 `backend/catcam/server/`:
 
 - `app.py`: the FastAPI app, lifespan (open `config.json`, build the camera map, warm nothing),
-  the allowlist, routers, static mount. Reuses `catcam.api.static` and `catcam.api.range_response`
+  the allowlist, routers, static mount. **Router order matters:** `mount_static_frontend` registers
+  `GET /{path:path}`, a catch-all, so every API router is included before it, exactly as the Pi app
+  does; a route added after it is unreachable. Reuses `catcam.api.static` and `catcam.api.range_response`
   (both camera-free) and `catcam.api.middleware`.
 - `archive_routes.py`: the served routes over `ArchiveIndex` and the clips directory.
 - `relay.py`: `NodeRelay(camera)` with `get(path)`, `patch(path, body)`, `stream(path)` built on one
@@ -110,8 +113,8 @@ for that camera keep working, so a Pi being off never blanks its recordings.
 - `status.py`: jupiter's own `/status`.
 
 `backend/catcam/archive/index.py` gains `set_saved(camera_id, rid, saved)` and `saved_by_server`
-semantics (a column, so phase 1's `_refresh_flags` skips rows jupiter has set). Phase 1's sync is
-otherwise unchanged.
+semantics (a column, so phase 1's `_refresh_flags` skips rows jupiter has set), and `page()` gains a
+`before_ts` bound. Phase 1's sync is otherwise unchanged.
 
 Frontend: `useStatus` learns `role`; `CameraDashboard` adds the "All" card when `role === "archive"`;
 `RecordingList` hides bulk delete when `role === "archive"` and reads `next_cursor`.
