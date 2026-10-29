@@ -221,14 +221,28 @@ def get_detections(request: Request, camera_id: str, recording_id: str):
     clip_dir = _clip_dir(request, camera_id, recording_id)
     if clip_dir is None:
         return _not_found()
+    # From the tables (phase 3). A clip analyzed on the node and copied
+    # before the migration ran has rows only after the next sync; until
+    # then its detections.json is what there is.
+    with request.app.state.open_index() as index:
+        has_rows = index.has_detection_rows(camera_id, recording_id)
+        payload = index.get_detections(camera_id, recording_id) if has_rows else None
+    if payload is not None:
+        return JSONResponse(content=payload)
+    # No rows: the file, if the sync copied one (a node-analyzed clip not yet
+    # migrated, or a clip the index doesn't know). Else whatever the tables
+    # say (an analyzed clip with no detections), else not analyzed.
     path = clip_dir / DETECTIONS_NAME
-    if not path.is_file():
+    if path.is_file():
+        try:
+            return JSONResponse(content=json.loads(path.read_text()))
+        except ValueError:
+            logger.warning("%s/%s: unreadable detections.json", camera_id, recording_id)
+    with request.app.state.open_index() as index:
+        payload = index.get_detections(camera_id, recording_id)
+    if payload is None:
         return JSONResponse(status_code=404, content={"error": "Not yet analyzed"})
-    try:
-        return JSONResponse(content=json.loads(path.read_text()))
-    except ValueError:
-        logger.warning("%s/%s: unreadable detections.json", camera_id, recording_id)
-        return JSONResponse(status_code=404, content={"error": "Not yet analyzed"})
+    return JSONResponse(content=payload)
 
 
 @router.get("/cameras/{camera_id}/recordings/{recording_id}/frames/{filename}")

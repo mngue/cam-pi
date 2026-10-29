@@ -13,6 +13,7 @@ or a tailnet address.
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -44,6 +45,9 @@ def get_status(request: Request) -> dict[str, Any]:
     with request.app.state.open_index() as index:
         stats = index.stats()
         total = index.total_bytes()
+        pending = index.pending_count()
+        day_start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        analyzed_today = index.analyzed_since(day_start.isoformat(timespec="seconds"))
     latest = max((s["newest"] for s in stats if s["newest"]), default=None)
     health = build_health_snapshot(
         recordings_dir=config.clips_dir if config.clips_dir.exists() else config.data_dir,
@@ -61,5 +65,6 @@ def get_status(request: Request) -> dict[str, Any]:
         "archive_bytes": total,
         "cameras": stats,
         "health": health,
-        "inference_backend": "disabled",
+        "inference_backend": "cpu" if config.model_path.exists() else "disabled",
+        "analysis": {"pending": pending, "analyzed_today": analyzed_today},
     }

@@ -233,7 +233,7 @@ def test_v1_database_migrates_to_v2_keeping_rows(tmp_path):
     conn.close()
 
     with ArchiveIndex(path) as idx:
-        assert idx.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert idx.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         got = idx.get("venus", "2026-10-27_12-00-00")
         assert got["saved"] is True and got["saved_by_server"] is False
 
@@ -281,3 +281,130 @@ def test_before_ts_shapes_use_an_index(index, shape):
     index.conn.execute("ANALYZE")
     plan = index.page_plan(**shape)
     assert not any("TEMP B-TREE" in step for step in plan), plan
+
+
+# -- phase 3: detections ---------------------------------------------------
+
+
+def _frames(cat=True):
+    return [
+        {"frame_index": 7, "timestamp_sec": 0.7, "thumbnail": "00007.jpg",
+         "detections": [{"class": "cat" if cat else "person", "confidence": 0.9, "box": {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}}]},
+        {"frame_index": 21, "timestamp_sec": 2.1, "thumbnail": "00021.jpg", "detections": []},
+    ]
+
+
+def test_v2_database_migrates_to_v3_keeping_rows(tmp_path):
+    import sqlite3
+
+    from catcam.archive import index as index_module
+
+    path = tmp_path / "archive.db"
+    conn = sqlite3.connect(str(path), isolation_level=None)
+    conn.executescript(f"BEGIN;{index_module._SCHEMA_V1}{index_module._SCHEMA_V2}PRAGMA user_version = 2;COMMIT;")
+    conn.execute(
+        "INSERT INTO recordings (camera_id, id, ts, timestamp, size, analyzed, has_cat, has_human, saved, "
+        "archived_at, last_seen_at, saved_by_server) VALUES ('venus', '2026-10-27_12-00-00', 1, 't', 5, 1, 1, 0, 0, 'a', 'l', 0)"
+    )
+    conn.close()
+
+    with ArchiveIndex(path) as idx:
+        assert idx.conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        got = idx.get("venus", "2026-10-27_12-00-00")
+        assert got["has_cat"] is True and got["analyzed_by"] is None
+        assert idx.get_detections("venus", "2026-10-27_12-00-00")["frames"] == []
+        assert not idx.has_detection_rows("venus", "2026-10-27_12-00-00")
+
+
+def test_record_analysis_round_trips_and_replaces(index):
+    r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT), analyzed=False)
+    index.upsert(r)
+    assert index.get_detections("venus", r["id"]) is None
+    assert index.unanalyzed() == [index.get("venus", r["id"])]
+
+    assert index.record_analysis("venus", r["id"], has_cat=True, has_human=False,
+                                 analyzed_at="2026-10-29T12:00:00-04:00", analyzed_by="jupiter", frames=_frames())
+    got = index.get("venus", r["id"])
+    assert got["analyzed"] is True and got["has_cat"] is True and got["analyzed_by"] == "jupiter"
+    payload = index.get_detections("venus", r["id"])
+    assert payload["has_cat"] is True
+    assert [f["frame_index"] for f in payload["frames"]] == [7, 21]
+    assert payload["frames"][0]["detections"][0]["box"] == {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}
+    assert payload["frames"][1]["detections"] == []
+    assert index.unanalyzed() == []
+    assert index.last_cat_at("venus") == r["ts"]
+
+    # Re-analysis replaces, never duplicates.
+    index.record_analysis("venus", r["id"], has_cat=False, has_human=True,
+                          analyzed_at="x", analyzed_by="jupiter", frames=_frames(cat=False))
+    payload = index.get_detections("venus", r["id"])
+    assert payload["has_human"] is True and payload["has_cat"] is False
+    assert index.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 1
+    assert index.last_cat_at("venus") is None
+
+    assert index.record_analysis("venus", "nope", has_cat=False, has_human=False,
+                                 analyzed_at="x", analyzed_by="jupiter", frames=[]) is False
+
+
+def test_prune_cascades_detections(index):
+    r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT))
+    index.upsert(r)
+    index.record_analysis("venus", r["id"], has_cat=True, has_human=False, analyzed_at="x", analyzed_by="jupiter", frames=_frames())
+
+    index.prune("venus", r["id"], reason="age", at="y")
+
+    assert index.conn.execute("SELECT COUNT(*) FROM detection_frames").fetchone()[0] == 0
+    assert index.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 0
+
+
+def test_jupiter_analysis_survives_a_node_refresh_upsert(index):
+    r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT), analyzed=False)
+    index.upsert(r)
+    index.record_analysis("venus", r["id"], has_cat=True, has_human=False, analyzed_at="j", analyzed_by="jupiter", frames=_frames())
+
+    # The node later analyzes the same clip and the sync re-upserts its row.
+    index.upsert(dict(r, analyzed=True, has_cat=False, has_human=True))
+
+    got = index.get("venus", r["id"])
+    assert got["analyzed_by"] == "jupiter" and got["has_cat"] is True and got["has_human"] is False
+    assert got["analyzed_at"] == "j"
+
+
+def test_unanalyzed_is_oldest_first_bounded_and_per_camera(index):
+    when = datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT)
+    for m in range(5):
+        index.upsert(row("venus" if m % 2 else "pi4cam", when - timedelta(minutes=m), analyzed=False))
+    index.upsert(row("venus", when + timedelta(minutes=1), analyzed=True))
+
+    everything = index.unanalyzed()
+    assert [r["ts"] for r in everything] == sorted(r["ts"] for r in everything)
+    assert len(everything) == 5 and index.pending_count() == 5
+    assert len(index.unanalyzed(limit=2)) == 2
+    assert {r["camera_id"] for r in index.unanalyzed(camera_id="venus")} == {"venus"}
+    index.record_analysis("venus", everything[1]["id"], has_cat=False, has_human=False,
+                          analyzed_at="2026-10-29T12:00:00-04:00", analyzed_by="jupiter", frames=[])
+    assert index.analyzed_since("2026-10-29T00:00:00-04:00") == 1
+
+
+# -- regressions from the phase 3 review --------------------------------------
+
+
+def test_reopened_file_database_still_cascades_and_replaces(tmp_path):
+    """The first open migrates; every later open must still enforce foreign
+    keys and never double a clip's detections or leave them after a prune."""
+    path = tmp_path / "archive.db"
+    r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT))
+    frames = [{"frame_index": 7, "timestamp_sec": 0.7, "thumbnail": "00007.jpg",
+               "detections": [{"class": "cat", "confidence": 0.9, "box": {"x": 0, "y": 0, "w": 0.5, "h": 0.5}}]}]
+    with ArchiveIndex(path) as idx:
+        idx.upsert(r)
+        idx.record_analysis("venus", r["id"], has_cat=True, has_human=False, analyzed_at="x", analyzed_by="jupiter", frames=frames)
+
+    with ArchiveIndex(path) as idx:
+        assert idx.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        idx.record_analysis("venus", r["id"], has_cat=True, has_human=False, analyzed_at="y", analyzed_by="jupiter", frames=frames)
+        assert idx.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 1
+        assert len(idx.get_detections("venus", r["id"])["frames"][0]["detections"]) == 1
+        idx.prune("venus", r["id"], reason="age", at="z")
+        assert idx.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 0
+        assert idx.conn.execute("SELECT COUNT(*) FROM detection_frames").fetchone()[0] == 0

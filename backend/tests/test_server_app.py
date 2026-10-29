@@ -78,7 +78,7 @@ def test_cameras_rewrites_urls_to_this_server(server):
 
 
 def test_status_reports_the_archive(server):
-    client, _ = server
+    client, config = server
 
     body = client.get("/status").json()
 
@@ -93,7 +93,7 @@ def test_status_reports_the_archive(server):
     assert health["last_recording_time"] == (NOW - timedelta(minutes=30)).isoformat(timespec="seconds")
     assert health["audio_available"] is False
     assert "disk_free_gb" in health and "recent_errors" in health
-    assert body["inference_backend"] == "disabled"
+    assert body["inference_backend"] == ("cpu" if config.model_path.exists() else "disabled")
 
 
 def test_non_tailnet_address_is_rejected(tmp_path):
@@ -138,3 +138,13 @@ def test_status_reports_recent_errors_from_the_log(server):
     errors = client.get("/status").json()["health"]["recent_errors"]
 
     assert any("something broke" in e["message"] for e in errors)
+
+
+def test_status_reports_analysis_state_and_backend(server, tmp_path):
+    client, config = server
+
+    body = client.get("/status").json()
+
+    assert body["analysis"] == {"pending": 0, "analyzed_today": 0}
+    assert body["inference_backend"] in ("cpu", "disabled")
+    assert body["inference_backend"] == ("cpu" if config.model_path.exists() else "disabled")

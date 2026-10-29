@@ -70,6 +70,10 @@ class SyncResult:
     bytes: int = 0
     paused: bool = False
     held: int = 0  # clips the archive already had for this camera at the start
+    analyzed: int = 0  # clips jupiter ran detection on this run
+    analysis_errors: int = 0  # clips whose analysis raised (left for the next run)
+    cats: list[str] = field(default_factory=list)  # ids of clips found to have a cat
+    copied_ids: list[str] = field(default_factory=list)  # this run's copies, analyzed first
     disk_low: bool = False
     error: str | None = None
     planned: list[dict[str, Any]] = field(default_factory=list)
@@ -119,6 +123,10 @@ def _index_row(camera_id: str, row: dict[str, Any], *, size: int, archived_at: s
         "saved": bool(row.get("saved")),
         "archived_at": archived_at,
         "last_seen_at": seen_at,
+        # Present in a meta.json jupiter's analyzer wrote; absent from a
+        # node's listing row. Reconcile must not lose who analyzed a clip.
+        "analyzed_at": row.get("analyzed_at"),
+        "analyzed_by": row.get("analyzed_by"),
     }
 
 
@@ -135,6 +143,7 @@ class CameraSync:
         disk_free: Callable[[Path], int] = lambda p: shutil.disk_usage(p).free,
         dry_run: bool = False,
         limit: int | None = None,
+        analyzer: Callable[[Path, str, str], Any] | None = None,
     ):
         self.camera_id = camera["id"]
         self.client = client
@@ -145,6 +154,10 @@ class CameraSync:
         self.disk_free = disk_free
         self.dry_run = dry_run
         self.limit = limit
+        # Phase 3: called as analyzer(clip_dir, camera_id, rid) for each
+        # clip that needs detection, after the copies. None means the node
+        # still analyzes, or there is no model: clips stay analyzed = 0.
+        self.analyzer = analyzer
         self.camera_dir = config.clips_dir / self.camera_id
         self.result = SyncResult(camera_id=self.camera_id)
         self._last_status_at: float | None = None
@@ -183,6 +196,16 @@ class CameraSync:
         except Exception as exc:  # noqa: BLE001 - one camera's trouble must not stop the others
             r.error = f"{type(exc).__name__}: {exc}"
             logger.warning("%s: sync failed: %s", self.camera_id, r.error, exc_info=not isinstance(exc, (httpx.HTTPError, ShortDownload, OSError)))
+        # Detection needs nothing from the Pi, so it runs on every path: a
+        # viewer pause, an offline node, a disk-low stop. It is jupiter's own
+        # work, so its failures are logged and counted here and never become
+        # this camera's sync failure (which would alert about a Pi that is
+        # fine) and never escape (which would abandon the other cameras).
+        try:
+            self._analyze_pending()
+        except Exception:  # noqa: BLE001
+            logger.exception("%s: analysis batch failed", self.camera_id)
+            r.analysis_errors += 1
         if self.dry_run or r.paused:
             return r
         if r.error:
@@ -305,12 +328,39 @@ class CameraSync:
                 self.camera_id, rid, saved=bool(listed[rid].get("saved")), last_seen_at=seen_at
             )
 
+    def _analyze_pending(self) -> None:
+        """Run detection on this camera's clips that have none yet, oldest
+        first, bounded per run so a backlog never crowds out copying."""
+        if self.analyzer is None or self.dry_run:
+            return
+        # This run's copies first, so a fresh cat is noticed now and not
+        # after a backlog drains; then the backlog, oldest first, bounded.
+        pending = {r["id"]: r for r in self.index.unanalyzed(self.camera_id)}
+        order = [rid for rid in self.result.copied_ids if rid in pending]
+        order += [rid for rid in pending if rid not in self.result.copied_ids][: self.config.analysis_batch]
+        for rid in order:
+            clip_dir = safe_recording_dir(self.camera_dir, rid)
+            if clip_dir is None or not (clip_dir / "video.mp4").is_file():
+                continue
+            try:
+                outcome = self.analyzer(clip_dir, self.camera_id, rid)
+            except Exception as exc:  # noqa: BLE001 - one clip, logged, retried next run
+                logger.warning("%s/%s: analysis raised, leaving it for the next run: %s", self.camera_id, rid, exc)
+                self.result.analysis_errors += 1
+                continue
+            self.result.analyzed += 1
+            if getattr(outcome, "has_cat", False):
+                self.result.cats.append(rid)
+
     def _refresh_analysis(self, listed: dict[str, dict[str, Any]]) -> None:
         """Fetch detections, frames and the promoted thumbnail for clips that
-        were copied before the node had analyzed them."""
+        were copied before the node had analyzed them. Skipped once jupiter
+        has analyzed a clip itself: its result stands."""
         for stored in self.index.unanalyzed(self.camera_id):
             row = listed.get(stored["id"])
             if row is None or not row.get("analyzed"):
+                continue
+            if stored.get("analyzed_by") == "jupiter":
                 continue
             if self.dry_run:
                 self.result.planned.append({"action": "refresh", "id": stored["id"]})
@@ -381,6 +431,8 @@ class CameraSync:
                 continue
             self.result.copied += 1
             self.result.bytes += copied
+            if not row.get("analyzed"):
+                self.result.copied_ids.append(rid)
 
     # -- one clip ---------------------------------------------------------
 
