@@ -84,11 +84,26 @@ own checkout at `/opt/catcam` on a uv-managed Python 3.13, never the system inte
 hardened oneshot unit. `CATCAM_DATA_DIR` points it at `/srv/catcam`; only this package reads the
 variable in phase 1, so nothing a Pi runs changes.
 
+Phase 2 (`docs/superpowers/specs/2026-10-29-jupiter-server-design.md`) adds `backend/catcam/server/`:
+a second FastAPI app, `catcam.server.app:app`, on port 8100 that serves the same UI from the archive.
+It is a valid `baseUrl` for the unchanged frontend: `GET /cameras` returns each camera's `url` as
+`http://jupiter:8100/cameras/<id>`, and under that prefix recordings, media, detections and frames
+come from `archive.db` and `clips/` (`archive_routes.py`) while `/stream`, `/stream/stop`,
+`/snapshot`, `/status`, `/settings`, `/recordings/start` and `/resources/*` are relayed to the Pi
+(`relay.py`, one upstream connection per browser viewer so the Pi's `viewer_count` stays true; an
+off Pi is a 502 and its recordings still list). `GET /recordings` with no camera is the all-cameras
+feed, which the dashboard shows as an "All cameras" card when `/status` reports `role: "archive"`.
+Saving writes the archive (`saved_by_server`, which the sync then stops mirroring) and forwards to
+the Pi; `DELETE` is 405, retention is the policy. Every router is included before
+`mount_static_frontend`, whose catch-all would shadow anything after it.
+
 ```bash
-make install-jupiter   # sudo: user, checkout, Python, timer (idempotent)
-make update-jupiter    # pull /opt/catcam and sync deps; the next timer run picks it up
+make install-jupiter   # sudo: user, checkout, Python, archive timer, server unit (idempotent)
+make update-jupiter    # pull /opt/catcam, sync deps, install a staged frontend, restart the server
+make deploy HOSTS=jupiter   # from the laptop: build the frontend, stage it on jupiter, update
 make archive-stats     # clips, bytes and sync state per camera
 make archive-logs      # journalctl -u catcam-archive -f
+make server-logs       # journalctl -u catcam-server -f
 ```
 
 `/srv/catcam` is `catcam:catcam` mode 750 and `michael` is not in the group, so footage there is
@@ -135,6 +150,7 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 - **catcam/recordings/analyzer.py**: Post-recording analysis — samples frames from the finished clip, runs the subject detector, persists detections, promotes the thumbnail, and refreshes the stored size
 - **catcam/recordings/repository.py**: SQLite recording index used for listing/filtering recordings and metadata
 - **catcam/config/settings.py**: Persistent settings model and defaults
+- **catcam/server/**: jupiter's UI server (see jupiter above): `app.py` builds the app (`create_app` for tests; the module-level `app` resolves lazily so a broken config refuses to start uvicorn without breaking imports), `status.py` is `/cameras` and jupiter's own `/status`, `archive_routes.py` serves recordings from the archive, `relay.py` forwards the camera-only routes
 - **catcam/archive/**: The jupiter archive (see jupiter above): `config.py` reads `CATCAM_DATA_DIR` and `config.json` directly and refuses a broken file, `client.py` wraps the node GET routes, `index.py` is `archive.db` (keyset paging on `(ts, camera_id, id)`, tombstones, per-camera `sync_state`), `sync.py` copies one camera (reconcile, window listing, newest-first copy, analysis refresh, pause on a viewer), `retention.py` prunes by age then size, `alerts.py` posts to ntfy once a day per cause, `__main__.py` is `python -m catcam.archive {sync,stats}` under an flock
 
 ### Recording pipeline

@@ -66,9 +66,12 @@ sudoedit /srv/catcam/config.json      # cameras + {"archive": {}} is enough to s
 make archive-stats
 ```
 
-Updates are `make update-jupiter`. The design, the config keys and the rollout steps are in
-`docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md` and
-`docs/superpowers/plans/2026-10-27-jupiter-main-store.md`.
+jupiter also serves the Cat Cam UI at `http://jupiter:8100` (tailnet only), with every camera's
+recordings from the archive, live streams relayed from the Pis, and an "All cameras" feed. Ship the
+frontend to it from the laptop with `make deploy HOSTS=jupiter`; code-only updates are
+`make update-jupiter` on jupiter. The design, config keys and rollout steps are in
+`docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md` (the archive) and
+`docs/superpowers/specs/2026-10-29-jupiter-server-design.md` (the UI).
 
 ## Development
 

@@ -38,6 +38,30 @@ for host in "$@"; do
   echo
   echo "==> $host"
   target="$DEPLOY_USER@$host"
+  # jupiter runs from a production checkout owned by the catcam user, not
+  # from ~/dev/cam-pi, and restarts catcam-server, not catcam. The build is
+  # staged in the deploy user's home (the only place rsync can write) and
+  # `make update-jupiter` moves it into the checkout as catcam.
+  if [[ "$host" == jupiter* ]]; then
+    if ! rsync -a --delete frontend/dist/ "$target:dist-staging/"; then
+      results+=("$host|FAILED copying frontend")
+      failed=1
+      continue
+    fi
+    out="$(mktemp)"
+    ssh -o BatchMode=yes "$target" \
+      "cd $REMOTE_DIR && git pull --ff-only --quiet && make update-jupiter DIST_STAGING=\$HOME/dist-staging" 2>&1 |
+      while IFS= read -r l; do printf '[%s] %s\n' "$host" "$l"; done | tee "$out"
+    status=${PIPESTATUS[0]}
+    rm -f "$out"
+    if ((status != 0)); then
+      failed=1
+      results+=("$host|FAILED (exit $status, see output above)")
+    else
+      results+=("$host|updated")
+    fi
+    continue
+  fi
   if ! rsync -a --delete frontend/dist/ "$target:$REMOTE_DIR/frontend/dist.new/"; then
     results+=("$host|FAILED copying frontend")
     failed=1

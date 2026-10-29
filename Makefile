@@ -16,7 +16,7 @@ DEPLOY_HOSTS ?= pi4cam officepi venus
 HOSTS ?= $(DEPLOY_HOSTS)
 export DEPLOY_USER ?= michael
 
-.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-sync archive-logs
+.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-sync archive-logs server-logs
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -44,6 +44,7 @@ help:
 	@echo "  make archive-stats       On jupiter: what the archive holds, per camera"
 	@echo "  make archive-sync        On jupiter: run a sync now (ARGS=\"--dry-run\", \"--camera venus --limit 5\")"
 	@echo "  make archive-logs        On jupiter: tail the archive sync logs"
+	@echo "  make server-logs         On jupiter: tail the UI server logs"
 	@echo "  make svc-start           Install deps and start full app systemd service"
 	@echo "  make svc-stop            Stop and remove systemd service"
 	@echo "  make svc-restart         Stop and reinstall systemd service"
@@ -146,6 +147,9 @@ ARCHIVE := $(AS_CATCAM) 'cd $(JUPITER_CHECKOUT)/backend && exec $(JUPITER_PY) -m
 install-jupiter:
 	sudo ./scripts/install-jupiter.sh
 
+# DIST_STAGING: a frontend build to install, as shipped by `make deploy
+# HOSTS=jupiter` into the deploy user's home. Moved into the checkout as
+# root (catcam can't read the deploy user's home), then owned by catcam.
 update-jupiter:
 	@$(AS_CATCAM) 'cd /var/lib/catcam \
 		&& old=$$(git -C $(JUPITER_CHECKOUT) rev-parse HEAD) \
@@ -153,6 +157,18 @@ update-jupiter:
 		&& UV_CACHE_DIR=/var/lib/catcam/.cache/uv /usr/local/bin/uv sync --python 3.13 --project $(JUPITER_CHECKOUT)/backend --no-dev \
 		&& if git -C $(JUPITER_CHECKOUT) diff --quiet $$old HEAD -- scripts/install-jupiter.sh; then exit 0; else exit 3; fi' \
 	|| { rc=$$?; [ $$rc -eq 3 ] || exit $$rc; echo "install-jupiter.sh changed; re-running it"; sudo $(JUPITER_CHECKOUT)/scripts/install-jupiter.sh; }
+	@if [ -n "$(DIST_STAGING)" ] && [ -d "$(DIST_STAGING)" ]; then \
+		echo "installing frontend build from $(DIST_STAGING)"; \
+		sudo rm -rf $(JUPITER_CHECKOUT)/frontend/dist.new \
+		&& sudo cp -a "$(DIST_STAGING)" $(JUPITER_CHECKOUT)/frontend/dist.new \
+		&& sudo chown -R catcam:catcam $(JUPITER_CHECKOUT)/frontend/dist.new \
+		&& sudo rm -rf $(JUPITER_CHECKOUT)/frontend/dist \
+		&& sudo mv $(JUPITER_CHECKOUT)/frontend/dist.new $(JUPITER_CHECKOUT)/frontend/dist \
+		&& rm -rf "$(DIST_STAGING)"; \
+	fi
+	@if systemctl is-enabled --quiet catcam-server 2>/dev/null; then \
+		echo "restarting catcam-server"; sudo systemctl restart catcam-server; \
+	fi
 
 archive-stats:
 	@$(ARCHIVE) stats
@@ -162,6 +178,9 @@ archive-sync:
 
 archive-logs:
 	journalctl -u catcam-archive -f --no-pager
+
+server-logs:
+	journalctl -u catcam-server -f --no-pager
 
 svc-stop:
 	@SERVICE=catcam; \
