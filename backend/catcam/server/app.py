@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from catcam.api.middleware import IPAllowlistMiddleware
 from catcam.api.static import mount_static_frontend
@@ -69,6 +70,14 @@ def create_app(config: ArchiveConfig, cameras: list[dict[str, Any]]) -> FastAPI:
     app.include_router(status.router)
     app.include_router(archive_routes.router)
     app.include_router(relay.router)
+
+    # An API path no router claimed must not fall through to the SPA
+    # catch-all below and come back as index.html with a 200: the frontend
+    # would try to parse it as JSON, and a probe would read it as a hit.
+    @app.api_route("/cameras/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
+    @app.api_route("/recordings/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
+    def _unknown_api_path(rest: str) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"error": "Not found"})
 
     mount_static_frontend(app)
     return app

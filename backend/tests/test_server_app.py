@@ -101,3 +101,17 @@ def test_non_tailnet_address_is_rejected(tmp_path):
     with client_at(app, ("192.168.0.50", 1234)) as client:
         assert client.get("/cameras").status_code == 403
         assert client.get("/status").status_code == 403
+
+
+def test_unknown_api_paths_are_json_404_not_the_spa_fallback(server):
+    """Without this the static catch-all answers any unmatched /cameras/...
+    path with index.html and a 200."""
+    client, _ = server
+    for path in (
+        "/cameras/venus/nope",
+        "/cameras/venus/recordings/2026-10-29_11-00-00/frames/..%2Fmeta.json",
+        "/recordings/junk/deeper",
+    ):
+        response = client.get(path)
+        assert response.status_code == 404, path
+        assert response.headers["content-type"].startswith("application/json"), path
