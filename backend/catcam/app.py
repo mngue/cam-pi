@@ -16,6 +16,10 @@ from catcam.monitoring.detection import warm_detector
 from catcam.monitoring.health import recent_error_handler
 from catcam.recordings import repository
 from catcam.state import get_state_machine
+from catcam import upload
+from catcam.upload.client import IngestClient, make_http_client
+from catcam.upload.config import load_upload_config
+from catcam.upload.worker import UploadWorker
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,11 +38,22 @@ if recent_error_handler not in root_logger.handlers:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_camera()
-    get_state_machine()
+    sm = get_state_machine()
     if get_settings().inference_enabled:
         warm_detector()
+    upload_config = load_upload_config()
+    if upload_config is not None:
+        upload.start_worker(
+            UploadWorker(
+                upload_config,
+                IngestClient(upload_config.url, upload_config.camera_id, make_http_client()),
+                recordings_dir=sm.recordings_dir,
+                viewer_count=lambda: sm.viewer_count,
+            )
+        )
     await check_camera_health()
     yield
+    upload.stop_worker()
     get_state_machine().stop()
     get_camera().stop()
     repository.close_db()

@@ -23,6 +23,8 @@ from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME, write_small_thumb
 from catcam.recordings.timestamps import to_api
 from catcam.state.notifications import send_ntfy_message
 from catcam.state.types import CameraState
+from catcam import upload
+from catcam.upload.config import load_upload_config
 
 logger = logging.getLogger(__name__)
 
@@ -365,6 +367,7 @@ class CameraStateMachine:
             )
         except Exception:
             logger.exception("Failed to insert recording %s into DB", timestamp)
+        upload.notify_new_clip()
 
         if not get_settings().inference_enabled:
             logger.debug("Inference disabled; skipping analysis of %s", timestamp)
@@ -374,11 +377,16 @@ class CameraStateMachine:
         analyzer = RecordingAnalyzer()
         threading.Thread(target=analyzer.analyze, args=(rec_dir,), daemon=True).start()
 
-    def _free_disk_space(self, min_bytes: int = 1_073_741_824):
+    def _free_disk_space(self, min_bytes: int = 1_073_741_824, emergency_bytes: int = 268_435_456):
         """Delete oldest recordings if free disk space is below 1 GB,
         and delete recordings older than retention_days.
 
-        Saved recordings are never deleted by either rule.
+        Saved recordings are never deleted by any rule. On a Pi that pushes
+        to jupiter (an "upload" block in config.json), a clip that jupiter
+        hasn't confirmed is deleted only when free space falls under
+        emergency_bytes, and that is logged as a loss; with
+        delete_after_upload on, confirmed clips older than keep_local_days
+        go first.
         """
         saved = db.saved_ids()
         rec_dirs = sorted(
@@ -386,37 +394,62 @@ class CameraStateMachine:
             for d in self.recordings_dir.iterdir()
             if d.is_dir() and (d / "video.mp4").exists() and d.name not in saved
         )
+        upload_config = load_upload_config()
+        uploaded = db.uploaded_ids() if upload_config is not None else None
+
+        def remove(rec_dir: Path) -> None:
+            storage.remove_recording_dir(rec_dir)
+            db.delete_recording(rec_dir.name)
+            rec_dirs.remove(rec_dir)
+
+        now = datetime.now()
+
+        def age_days(rec_dir: Path) -> int | None:
+            try:
+                return (now - datetime.strptime(rec_dir.name, "%Y-%m-%d_%H-%M-%S")).days
+            except ValueError:
+                return None
 
         settings = get_settings()
         if settings.retention_days > 0:
-            now = datetime.now()
             for rec_dir in list(rec_dirs):
-                try:
-                    dt = datetime.strptime(rec_dir.name, "%Y-%m-%d_%H-%M-%S")
-                    if (now - dt).days > settings.retention_days:
-                        logger.info(
-                            "Retention: deleting %s (older than %d days)",
-                            rec_dir.name,
-                            settings.retention_days,
-                        )
-                        storage.remove_recording_dir(rec_dir)
-                        db.delete_recording(rec_dir.name)
-                        rec_dirs.remove(rec_dir)
-                except ValueError:
+                days = age_days(rec_dir)
+                if days is None or days <= settings.retention_days:
                     continue
+                if uploaded is not None and rec_dir.name not in uploaded:
+                    # jupiter hasn't got it yet: age is no reason to lose it.
+                    continue
+                logger.info("Retention: deleting %s (older than %d days)", rec_dir.name, settings.retention_days)
+                remove(rec_dir)
 
+        if upload_config is not None and upload_config.delete_after_upload:
+            for rec_dir in list(rec_dirs):
+                days = age_days(rec_dir)
+                if days is not None and days >= upload_config.keep_local_days and rec_dir.name in uploaded:
+                    logger.info("Uploaded: deleting %s (on jupiter, older than %d days)", rec_dir.name, upload_config.keep_local_days)
+                    remove(rec_dir)
+
+        # Low disk: oldest first, but on a pushing Pi the clips jupiter has
+        # come before the ones it doesn't, whatever their age.
+        if uploaded is not None:
+            rec_dirs = [d for d in rec_dirs if d.name in uploaded] + [d for d in rec_dirs if d.name not in uploaded]
         while rec_dirs:
             free = shutil.disk_usage(self.recordings_dir).free
             if free >= min_bytes:
                 break
-            oldest = rec_dirs.pop(0)
-            logger.warning(
-                "Low disk space (%d MB free), deleting %s",
-                free // 1_048_576,
-                oldest.name,
-            )
-            storage.remove_recording_dir(oldest)
-            db.delete_recording(oldest.name)
+            oldest = rec_dirs[0]
+            if uploaded is not None and oldest.name not in uploaded:
+                if free >= emergency_bytes:
+                    logger.warning(
+                        "Low disk space (%d MB free) but every remaining clip is still waiting for jupiter; "
+                        "keeping them until %d MB",
+                        free // 1_048_576, emergency_bytes // 1_048_576,
+                    )
+                    return
+                logger.error("Deleting %s before it was uploaded: %d MB free", oldest.name, free // 1_048_576)
+            else:
+                logger.warning("Low disk space (%d MB free), deleting %s", free // 1_048_576, oldest.name)
+            remove(oldest)
         else:
             free = shutil.disk_usage(self.recordings_dir).free
             if free < min_bytes:
