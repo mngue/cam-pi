@@ -3,7 +3,6 @@
     maintain [--camera ID]                       reconcile, check each camera, prune
     analyze [--camera ID] [--limit N] ...        detection over stored clips
     stats                                        what the archive holds
-    token CAMERA_ID                              a new upload token for a camera
 
 Exit codes: 0 on success (including a run that skipped a locked archive or
 an offline camera), 2 on a bad config, 1 on an unexpected failure.
@@ -58,9 +57,6 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     run.add_argument("--camera", metavar="ID", help="only this camera")
 
     sub.add_parser("stats", help="clips, bytes and camera state per camera")
-
-    tok = sub.add_parser("token", help="print a new upload token for a camera and the hash for config.json")
-    tok.add_argument("camera_id")
 
     an = sub.add_parser("analyze", help="run detection over stored clips")
     an.add_argument("--camera", metavar="ID", help="only this camera")
@@ -299,20 +295,6 @@ def _detect_has_cat(clip_dir: Path, detector: Any) -> bool | None:
 _DETECTOR_FACTORY: Callable[[ArchiveConfig], Any | None] = detector_factory
 
 
-def cmd_token(args: argparse.Namespace, cameras: list[dict[str, Any]]) -> int:
-    """Print a fresh token for the Pi and the line for jupiter's config.
-    Writes nothing: the operator puts each half where it belongs."""
-    from catcam.archive.tokens import hash_token, new_token
-
-    if args.camera_id not in {c["id"] for c in cameras}:
-        logger.error("no camera with id %r in config.json", args.camera_id)
-        return EXIT_FAILURE
-    token = new_token()
-    print(f"Token for {args.camera_id}'s config.json \"upload\" block (shown once):\n  {token}")
-    print(f"Line for this camera's entry in jupiter's config.json:\n  \"upload_token_sha256\": \"{hash_token(token)}\"")
-    return EXIT_OK
-
-
 def cmd_stats(config: ArchiveConfig, *, disk_free: Callable[[Path], int]) -> int:
     with ArchiveIndex(config.db_path) as index:
         rows = index.stats()
@@ -372,8 +354,6 @@ def main(
             return cmd_maintain(args, config, cameras, now=now, http_for=http_for, ntfy=ntfy, disk_free=disk_free)
         if args.command == "stats":
             return cmd_stats(config, disk_free=disk_free)
-        if args.command == "token":
-            return cmd_token(args, cameras)
         if args.command == "analyze":
             return cmd_analyze(args, config, cameras, now=now, ntfy=ntfy)
         return EXIT_FAILURE

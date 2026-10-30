@@ -9,19 +9,22 @@ import pytest
 
 from catcam.archive.config import ArchiveConfig
 from catcam.archive.index import ArchiveIndex
-from catcam.archive.tokens import hash_token
 from catcam.server import ingest
 from catcam.server.app import create_app
 from tests.archive_fakes import fake_bytes
-from tests.helpers import loopback_client
+from tests.helpers import client_at
 from tests.test_server_app import NOW, make_config
 
-TOKEN = "venus-token"
+VENUS_IP = "100.64.0.11"
 CAMERAS = [
-    {"id": "venus", "name": "Venus", "url": "http://venus:8000", "upload_token_sha256": hash_token(TOKEN)},
-    {"id": "pi4cam", "name": "Pi4 Cam", "url": "http://pi4cam:8000", "upload_token_sha256": hash_token("pi4")},
+    {"id": "venus", "name": "Venus", "url": "http://venus:8000", "upload_from": [VENUS_IP, "fd7a:115c:a1e0::b"]},
+    {"id": "pi4cam", "name": "Pi4 Cam", "url": "http://pi4cam:8000", "upload_from": "100.64.0.12"},
+    {"id": "officepi", "name": "Office", "url": "http://officepi:8000"},
 ]
-AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def venus_client(app):
+    return client_at(app, (VENUS_IP, 4444))
 RID = NOW.strftime("%Y-%m-%d_%H-%M-%S")
 VIDEO = fake_bytes("video", 50_000)
 THUMB = fake_bytes("thumb", 900)
@@ -36,7 +39,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest, "_now", lambda: NOW)
     config = make_config(tmp_path)
     app = create_app(config, CAMERAS)
-    with loopback_client(app) as client:
+    with venus_client(app) as client:
         yield client, config, app
 
 
@@ -44,7 +47,7 @@ def put(client, name, data, rid=RID, headers=None):
     return client.put(
         f"/ingest/venus/{rid}/files/{name}",
         content=data,
-        headers={**AUTH, "X-Content-SHA256": sha(data), **(headers or {})},
+        headers={"X-Content-SHA256": sha(data), **(headers or {})},
     )
 
 
@@ -58,12 +61,12 @@ def commit_body(rid=RID, *, video=VIDEO, thumb=THUMB, saved=False, when=NOW):
 def push(client, rid=RID, when=NOW, saved=False):
     assert put(client, "video.mp4", VIDEO, rid=rid).status_code == 204
     assert put(client, "thumbnail_sm.jpg", THUMB, rid=rid).status_code == 204
-    return client.post(f"/ingest/venus/{rid}/commit", json=commit_body(rid, when=when, saved=saved), headers=AUTH)
+    return client.post(f"/ingest/venus/{rid}/commit", json=commit_body(rid, when=when, saved=saved))
 
 
 def test_check_put_commit_stores_a_clip_the_ui_serves(rig):
     client, config, _ = rig
-    assert client.post("/ingest/venus/check", json={"clips": [{"id": RID}]}, headers=AUTH).json() == {
+    assert client.post("/ingest/venus/check", json={"clips": [{"id": RID}]}).json() == {
         "have": [], "want": [RID], "decline": [],
     }
 
@@ -91,46 +94,59 @@ def test_commit_is_idempotent_and_a_stored_clip_is_have(rig):
     client, _, _ = rig
     assert push(client).status_code == 201
 
-    again = client.post(f"/ingest/venus/{RID}/commit", json=commit_body(), headers=AUTH)
+    again = client.post(f"/ingest/venus/{RID}/commit", json=commit_body())
     assert again.status_code == 200 and again.json() == {"status": "stored"}
     assert put(client, "video.mp4", VIDEO).status_code == 409
-    assert client.post("/ingest/venus/check", json={"clips": [{"id": RID}]}, headers=AUTH).json()["have"] == [RID]
+    assert client.post("/ingest/venus/check", json={"clips": [{"id": RID}]}).json()["have"] == [RID]
 
 
 def test_thumbnail_is_optional(rig):
     client, config, _ = rig
     assert put(client, "video.mp4", VIDEO).status_code == 204
-    response = client.post(f"/ingest/venus/{RID}/commit", json=commit_body(thumb=None), headers=AUTH)
+    response = client.post(f"/ingest/venus/{RID}/commit", json=commit_body(thumb=None))
     assert response.status_code == 201
     assert not (config.clips_dir / "venus" / RID / "thumbnail_sm.jpg").exists()
 
 
 @pytest.mark.parametrize(
-    "headers, camera",
-    [({}, "venus"), ({"Authorization": "Bearer wrong"}, "venus"), (AUTH, "pi4cam"), (AUTH, "nope")],
+    "peer, camera",
+    [
+        (VENUS_IP, "pi4cam"),  # venus pushing as pi4cam
+        (VENUS_IP, "officepi"),  # a camera with no upload_from
+        (VENUS_IP, "nope"),
+        ("127.0.0.1", "venus"),  # allowed by the allowlist, but not venus
+        ("100.64.0.99", "venus"),  # another tailnet device
+    ],
 )
-def test_tokens_are_checked_on_every_route(rig, headers, camera):
-    client, _, _ = rig
-    assert client.post(f"/ingest/{camera}/check", json={"clips": []}, headers=headers).status_code == 401
-    assert client.put(f"/ingest/{camera}/{RID}/files/video.mp4", content=b"x",
-                      headers={**headers, "X-Content-SHA256": sha(b"x")}).status_code == 401
-    assert client.post(f"/ingest/{camera}/{RID}/commit", json=commit_body(), headers=headers).status_code == 401
+def test_only_the_cameras_own_address_may_push(tmp_path, peer, camera):
+    app = create_app(make_config(tmp_path), CAMERAS)
+    with client_at(app, (peer, 4444)) as client:
+        assert client.post(f"/ingest/{camera}/check", json={"clips": []}).status_code == 403
+        assert client.put(f"/ingest/{camera}/{RID}/files/video.mp4", content=b"x",
+                          headers={"X-Content-SHA256": sha(b"x")}).status_code == 403
+        assert client.post(f"/ingest/{camera}/{RID}/commit", json=commit_body()).status_code == 403
+
+
+def test_a_cameras_ipv6_address_works_too(tmp_path):
+    app = create_app(make_config(tmp_path), CAMERAS)
+    with client_at(app, ("fd7a:115c:a1e0::b", 4444)) as client:
+        assert client.post("/ingest/venus/check", json={"clips": []}).status_code == 200
 
 
 def test_bad_ids_and_names_are_refused(rig):
     client, _, _ = rig
-    assert client.post("/ingest/venus/check", json={"clips": [{"id": "../x"}]}, headers=AUTH).status_code == 422
+    assert client.post("/ingest/venus/check", json={"clips": [{"id": "../x"}]}).status_code == 422
     assert put(client, "video.mp4", VIDEO, rid="2026-13-01_00-00-00").status_code == 422
     assert put(client, "evil.sh", VIDEO).status_code == 422
-    assert client.put(f"/ingest/venus/{RID}/files/video.mp4", content=b"x", headers=AUTH).status_code == 422
+    assert client.put(f"/ingest/venus/{RID}/files/video.mp4", content=b"x").status_code == 422
     too_many = {"clips": [{"id": RID}] * (ingest.MAX_CHECK_IDS + 1)}
-    assert client.post("/ingest/venus/check", json=too_many, headers=AUTH).status_code == 422
+    assert client.post("/ingest/venus/check", json=too_many).status_code == 422
 
 
 def test_hash_mismatch_is_422_and_leaves_no_part(rig):
     client, config, _ = rig
     response = client.put(f"/ingest/venus/{RID}/files/video.mp4", content=VIDEO,
-                          headers={**AUTH, "X-Content-SHA256": sha(b"other")})
+                          headers={"X-Content-SHA256": sha(b"other")})
     assert response.status_code == 422
     staging = config.clips_dir / "venus" / f"{RID}.incoming"
     assert list(staging.iterdir()) == []
@@ -146,7 +162,7 @@ def test_oversize_is_413(rig, monkeypatch):
 def test_low_disk_is_507(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest, "_now", lambda: NOW)
     config = ArchiveConfig(**{**make_config(tmp_path).__dict__, "min_free_bytes": 10**18})
-    with loopback_client(create_app(config, CAMERAS)) as client:
+    with venus_client(create_app(config, CAMERAS)) as client:
         assert put(client, "video.mp4", VIDEO).status_code == 507
 
 
@@ -155,12 +171,12 @@ def test_commit_refuses_a_mismatch_and_keeps_staging_for_a_retry(rig):
     assert put(client, "video.mp4", VIDEO).status_code == 204
     body = commit_body(thumb=None)
     body["files"]["video.mp4"]["size"] += 1
-    assert client.post(f"/ingest/venus/{RID}/commit", json=body, headers=AUTH).status_code == 422
+    assert client.post(f"/ingest/venus/{RID}/commit", json=body).status_code == 422
     assert (config.clips_dir / "venus" / f"{RID}.incoming" / "video.mp4").exists()
 
     missing = commit_body()  # declares a thumbnail never sent
-    assert client.post(f"/ingest/venus/{RID}/commit", json=missing, headers=AUTH).status_code == 422
-    assert client.post(f"/ingest/venus/{RID}/commit", json=commit_body(thumb=None), headers=AUTH).status_code == 201
+    assert client.post(f"/ingest/venus/{RID}/commit", json=missing).status_code == 422
+    assert client.post(f"/ingest/venus/{RID}/commit", json=commit_body(thumb=None)).status_code == 201
 
 
 @pytest.mark.parametrize(
@@ -177,7 +193,7 @@ def test_commit_validates_its_body(rig, mutate):
     client, _, _ = rig
     body = commit_body()
     mutate(body)
-    assert client.post(f"/ingest/venus/{RID}/commit", json=body, headers=AUTH).status_code == 422
+    assert client.post(f"/ingest/venus/{RID}/commit", json=body).status_code == 422
 
 
 def test_a_deleted_clip_is_declined_everywhere_even_if_saved(rig):
@@ -186,10 +202,10 @@ def test_a_deleted_clip_is_declined_everywhere_even_if_saved(rig):
     with ArchiveIndex(config.db_path) as index:
         index.prune("venus", RID, reason="user", at=NOW.isoformat())
 
-    check = client.post("/ingest/venus/check", json={"clips": [{"id": RID, "saved": True}]}, headers=AUTH)
+    check = client.post("/ingest/venus/check", json={"clips": [{"id": RID, "saved": True}]})
     assert check.json()["decline"] == [RID]
     assert put(client, "video.mp4", VIDEO, headers={"X-Recording-Saved": "true"}).status_code == 410
-    assert client.post(f"/ingest/venus/{RID}/commit", json=commit_body(saved=True), headers=AUTH).status_code == 410
+    assert client.post(f"/ingest/venus/{RID}/commit", json=commit_body(saved=True)).status_code == 410
 
 
 def test_a_clip_tombstoned_after_its_puts_is_declined_at_commit(rig):
@@ -203,7 +219,7 @@ def test_a_clip_tombstoned_after_its_puts_is_declined_at_commit(rig):
             "INSERT INTO pruned (camera_id, id, ts, reason, pruned_at) VALUES ('venus', ?, 0, 'user', 'x')", (RID,)
         )
 
-    response = client.post(f"/ingest/venus/{RID}/commit", json=commit_body(), headers=AUTH)
+    response = client.post(f"/ingest/venus/{RID}/commit", json=commit_body())
 
     assert response.status_code == 410
     assert not (config.clips_dir / "venus" / RID).exists()
@@ -232,13 +248,11 @@ def test_the_window_declines_old_unsaved_clips_but_wants_saved_ones(rig):
     client, _, _ = rig
     old = NOW - timedelta(days=20)
     old_id = old.strftime("%Y-%m-%d_%H-%M-%S")
-    check = client.post("/ingest/venus/check", json={"clips": [{"id": old_id}, {"id": old_id, "saved": True}]},
-                        headers=AUTH).json()
+    check = client.post("/ingest/venus/check", json={"clips": [{"id": old_id}, {"id": old_id, "saved": True}]}).json()
     assert check == {"have": [], "want": [old_id], "decline": [old_id]}
     assert put(client, "video.mp4", VIDEO, rid=old_id).status_code == 410
     assert put(client, "video.mp4", VIDEO, rid=old_id, headers={"X-Recording-Saved": "true"}).status_code == 204
-    response = client.post(f"/ingest/venus/{old_id}/commit", json=commit_body(old_id, thumb=None, when=old, saved=True),
-                           headers=AUTH)
+    response = client.post(f"/ingest/venus/{old_id}/commit", json=commit_body(old_id, thumb=None, when=old, saved=True))
     assert response.status_code == 201
 
 
@@ -270,7 +284,7 @@ def test_stale_staging_is_removed_and_fresh_staging_kept(tmp_path):
 
 def test_unknown_ingest_paths_are_json_404s(rig):
     client, _, _ = rig
-    response = client.put("/ingest/venus/whatever", headers=AUTH)
+    response = client.put("/ingest/venus/whatever")
     assert response.status_code in (404, 405)
     assert response.headers["content-type"].startswith("application/json")
 
@@ -308,10 +322,9 @@ def test_a_64_mb_put_is_streamed_not_buffered(tmp_path, monkeypatch):
             "scheme": "http", "path": f"/ingest/venus/{RID}/files/video.mp4", "raw_path": b"",
             "root_path": "", "query_string": b"",
             "headers": [
-                (b"host", b"jupiter"), (b"authorization", f"Bearer {TOKEN}".encode()),
-                (b"x-content-sha256", digest.hexdigest().encode()),
+                (b"host", b"jupiter"), (b"x-content-sha256", digest.hexdigest().encode()),
             ],
-            "client": ("127.0.0.1", 5555), "server": ("127.0.0.1", 8100),
+            "client": (VENUS_IP, 5555), "server": ("127.0.0.1", 8100),
         }
         await app(scope, receive, send)
 

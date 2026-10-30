@@ -16,7 +16,7 @@ DEPLOY_HOSTS ?= pi4cam officepi venus
 HOSTS ?= $(DEPLOY_HOSTS)
 export DEPLOY_USER ?= michael
 
-.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-maintain archive-analyze archive-token archive-logs analyze-logs server-logs
+.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-maintain archive-analyze archive-logs analyze-logs server-logs
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -44,7 +44,6 @@ help:
 	@echo "  make archive-stats       On jupiter: what the archive holds, per camera"
 	@echo "  make archive-maintain    On jupiter: reconcile, check the cameras and prune now (ARGS=\"--camera venus\")"
 	@echo "  make archive-analyze     On jupiter: run detection by hand (ARGS=\"--compare --since 2026-10-29\", \"--force\")"
-	@echo "  make archive-token       On jupiter: a new upload token for a camera (ARGS=<camera_id>)"
 	@echo "  make archive-logs        On jupiter: tail the archive maintenance logs"
 	@echo "  make analyze-logs        On jupiter: tail the detection logs"
 	@echo "  make server-logs         On jupiter: tail the UI server logs"
@@ -190,9 +189,6 @@ archive-maintain:
 
 archive-analyze:
 	@$(ARCHIVE) analyze $(ARGS)
-
-archive-token:
-	@$(ARCHIVE) token $(ARGS)
 
 archive-logs:
 	journalctl -u catcam-archive -f --no-pager

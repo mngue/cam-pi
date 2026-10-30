@@ -54,22 +54,20 @@ deploy.
 | Check before upload | Every clip goes through `POST /ingest/{camera}/check` before any bytes: up to 200 ids (and each one's saved flag) per call. jupiter answers `have`, `want` or `decline` for each. The Pi marks `have` and `decline`, and uploads only `want`. A fresh clip is a check of one id | venus has ~12k clips in its DB and jupiter already holds every one inside the window. Checking in batches is 60 requests, not 12k uploads, and one path for new and old clips means no PUT of 8 MB is ever answered `409`. `decline` means tombstoned (saved or not), or outside jupiter's window and not saved. Clips recorded between the pull's removal and a Pi's first push are simply part of this backlog. |
 | Queue | Two columns on the Pi's `recordings` table: `uploaded_at TEXT` and `upload_result TEXT` (`stored`, `have`, `declined` or `rejected`). A clip is pending while `uploaded_at IS NULL` | The queue survives restarts, jupiter outages and Wi-Fi drops with no new file. `repository._migrate()` adds the columns the same way it added `saved`. |
 | Viewer pause | The worker checks `viewer_count` before each clip and between 256 KB chunks while uploading. With a viewer present it aborts the upload and waits | A Pi 4's MJPEG stream needs ~30 Mbit/s. An aborted upload just stays pending. |
-| Retry | Exponential backoff from 30 s up to 10 min on connection errors, 5xx and `507`. `401`/`403` stop the worker and log loudly until restart. Another `4xx` for one clip (bad id, hash mismatch twice) marks it `rejected` and moves on | A wrong token must not hammer jupiter. One bad clip must not block the queue. |
-| Auth | A bearer token per camera. The Pi keeps it in a new top-level `upload` block of its `config.json`. jupiter keeps only `upload_token_sha256` on that camera's entry in its own `config.json` and compares in constant time | The tailnet allowlist admits every tailnet device, which is too broad for writes. `settings` is returned by `GET /settings` to the browser (and relayed by jupiter), so the token must not live there. `store.py` already preserves unknown top-level blocks. |
-| Token tooling | `python -m catcam.archive token <camera_id>` (`catcam/archive/tokens.py`, so the CLI never imports the web app) prints a new token and the matching `upload_token_sha256` line. The token is shown once and never logged | Avoids hand-computing hashes. |
+| Retry | Exponential backoff from 30 s up to 10 min on connection errors, 5xx and `507`. `403` stops the worker and logs loudly until restart. Another `4xx` for one clip (bad id, hash mismatch twice) marks it `rejected` and moves on | A Pi jupiter doesn't recognise must not hammer it. One bad clip must not block the queue. |
+| Auth | Each camera entry in jupiter's `config.json` gains `upload_from`: the Pi's tailnet address, or a list of them (IPv4 and IPv6). Ingest accepts a request for a camera only from one of its addresses, and answers `403` otherwise | The tailnet allowlist admits every tailnet device, which is too broad for writes. Tailscale ties an address to the device's key, and nothing proxies this server, so the peer address identifies the Pi with no secret to generate, store or rotate. A Pi re-added to the tailnet with a new address needs this line updated. If a proxy is ever put in front, this check must be revisited along with the allowlist. |
 | Ingest endpoint | A new `catcam/server/ingest.py` router on jupiter's existing :8100 app, under `/ingest/{camera_id}/...` | The server already runs as `catcam` with `ReadWritePaths=/srv/catcam`, is tailnet-only and is allowlisted. No new unit or port. |
 | Size and disk limits | Reject a file over 256 MB (`413`). Refuse with `507` when free space on the clips disk is below `min_free_bytes` | A runaway body can't fill the SSD. The Pi treats `507` like a 5xx and backs off. |
 | Analysis | A new `catcam-analyze.timer` runs `python -m catcam.archive analyze` every minute under the same hardened, low-priority unit. With no flags it takes at most `analysis_batch` pending clips, counts them before loading the model (nothing pending is a one-line no-op), exits 0 with a warning when the model is missing, and sends the cat notification, but only for clips recorded in the last hour | Badges and "Cat on Venus" follow a push within about a minute without putting the detector into the web server. The batch cap leaves `maintain` a turn at the lock after an outage, and the age cap stops a drained backlog announcing a cat from 3 a.m. |
 | The pull | Deleted. `sync` becomes `maintain`: reconcile, retention, upload health and alerts, every 30 minutes. `client.py` keeps only `status()`. The clip layout (`META_NAME`, `THUMBNAIL_NAME`, `FRAME_NAME`, `_is_valid_id`, `_meta`, `_index_row`, `_atomic_write_json`) moves to `catcam/archive/layout.py`, shared by ingest, reconcile and the server's routes | One writer. Reconcile and retention don't depend on how a clip arrived. |
-| Upload health | `maintain` reads each camera's `/status` once and records the camera as failing in `sync_state` (the phase 1 table) when the Pi is unreachable, its `upload` block is missing or disabled, `last_error` is `unauthorized`, or `pending > 0` with `last_success_at` over an hour old; otherwise as succeeding. The existing `camera_alerts` then alerts after `alert_after_hours` (6), once a day | It reuses the alert jupiter already has, with its grace period, so the minutes between the jupiter and Pi deploys never alert. |
+| Upload health | `maintain` reads each camera's `/status` once and records the camera as failing in `sync_state` (the phase 1 table) when the Pi is unreachable, its `upload` block is missing or disabled, `last_error` is `forbidden`, or `pending > 0` with `last_success_at` over an hour old; otherwise as succeeding. The existing `camera_alerts` then alerts after `alert_after_hours` (6), once a day | It reuses the alert jupiter already has, with its grace period, so the minutes between the jupiter and Pi deploys never alert. |
 | Pi deletion | With upload enabled, the Pi's `retention_days` rule (30 on both Pis) deletes only uploaded clips (`stored`, `have` or `declined`), so a stalled uploader never ages a clip out before jupiter has it. Beyond that, `upload.delete_after_upload` (default false) and `upload.keep_local_days` (default 2). When both are set, the Pi's cleanup deletes clips older than `keep_local_days` whose `upload_result` is `stored`, `have` or `declined`. The low-disk rule deletes uploaded clips first and touches an un-uploaded unsaved clip only when free space is under 256 MB, logging each one as lost-before-upload. Saved clips are never deleted | Only the free-space emergency can ever lose a clip jupiter doesn't have, and it says so. |
 | Pi `/status` | Gains `upload: {enabled, pending, last_success_at, last_error, paused}`, relayed by jupiter as today | Visible in the Stats dialog through the relay, and read by `maintain`. |
 | Pi analyzer, index, read routes | Stay. `recordings.db` is this phase's upload queue | Removing them is another Pi change for no gain. |
 
 ## Protocol
 
-All requests carry `Authorization: Bearer <token>`. `{camera_id}` must match the token's camera
-entry, and `{id}` must be a valid `YYYY-MM-DD_HH-MM-SS` id (`_is_valid_id`, moved out of
+Every request must come from one of `{camera_id}`'s `upload_from` addresses, and `{id}` must be a valid `YYYY-MM-DD_HH-MM-SS` id (`_is_valid_id`, moved out of
 `sync.py`).
 
 ```
@@ -166,7 +164,6 @@ Pi `config.json` (hand-edited over SSH, mode 600 as today):
   "enabled": true,
   "url": "http://jupiter:8100",
   "camera_id": "pi4cam",
-  "token": "…",
   "delete_after_upload": false,
   "keep_local_days": 2
 }
@@ -174,8 +171,8 @@ Pi `config.json` (hand-edited over SSH, mode 600 as today):
 
 `camera_id` is required because a Pi doesn't otherwise know the id jupiter's registry gives it.
 
-jupiter `config.json`: each camera entry gains `"upload_token_sha256": "<hex>"`. A camera without
-it gets `401` from every ingest route.
+jupiter `config.json`: each camera entry gains `"upload_from": "100.x.y.z"` (or a list). A camera
+without it gets `403` from every ingest route.
 
 `archive.db`: no schema change. `insert_unless_pruned` is a new query, not a new column.
 
@@ -197,8 +194,9 @@ it gets `401` from every ingest route.
   removes.
 - **A clip deleted on jupiter is pushed again.** `check` declines it, a `PUT` answers `410`, and
   a commit that races the delete inserts nothing and removes its folder.
-- **A wrong or rotated token.** `401`. The worker stops and logs, `/status` reports
-  `last_error: "unauthorized"`, and `maintain` alerts. Fix the config and restart the Pi service.
+- **A Pi's tailnet address changed** (it was re-added to the tailnet). `403`. The worker stops and
+  logs, `/status` reports `last_error: "forbidden"`, and `maintain` alerts. Update `upload_from`
+  in jupiter's config, restart `catcam-server`, then restart the Pi service.
 - **jupiter's disk is low.** `507`, and the Pi backs off. The phase 1 alert and retention rules
   still apply.
 - **A clip deleted on the Pi before upload** (the 256 MB emergency rule, or by hand). The worker
@@ -209,7 +207,7 @@ it gets `401` from every ingest route.
 
 All with generated bytes and synthetic clips, never footage.
 
-- Ingest router (`create_app` with a temp config): token rules (missing, wrong, other camera's),
+- Ingest router (`create_app` with a temp config): address rules (another camera's address, an unlisted tailnet device, loopback, a camera with no `upload_from`, IPv6),
   id validation, hash mismatch `422`, `413`, `507`, commit happy path (folder in place,
   `meta.json`, row with `analyzed = 0`), commit idempotency, `check` classification across have,
   want, decline, tombstoned and saved cases (a tombstoned saved clip is declined), `410` on a
@@ -226,7 +224,7 @@ All with generated bytes and synthetic clips, never footage.
   body size, so nothing buffered it.
 - Pi worker against the real ingest app over `httpx.ASGITransport`: a new clip uploads and is
   marked stored, the backlog drains via `check`, the viewer pause aborts mid-file and resumes,
-  `401` stops the worker, `410` marks `declined`, backoff on `503`, one rejected clip doesn't
+  `403` stops the worker, `410` marks `declined`, backoff on `503`, one rejected clip doesn't
   block the next, and a restart mid-upload resends.
 - Pi deletion rules with a fake disk: with upload on, `retention_days` skips un-uploaded clips
   (and with no upload block it behaves exactly as today); deletion off deletes nothing beyond that, deletion on keeps
@@ -241,9 +239,10 @@ All with generated bytes and synthetic clips, never footage.
 
 ## Rollout
 
-1. **Tokens.** `make archive-token ARGS=pi4cam` and `ARGS=venus`. Put each hash into jupiter's
-   `config.json` (`sudoedit`) and each `upload` block into that Pi's `config.json` over SSH. The
-   running code ignores both until the next step.
+1. **Config.** Add each Pi's tailnet address (`tailscale ip -4 venus`, and `-6` if you like) as
+   `upload_from` on its camera entry in jupiter's `config.json` (`sudoedit`), and the `upload`
+   block to each Pi's `config.json` over SSH. The running code ignores both until the next
+   step.
 2. **jupiter.** Merge, then `make update-jupiter BUILD=1`. The pull stops, ingest and
    `catcam-analyze` start, and the recordings lists gain Edit/Delete. Clips recorded from here
    wait in the Pis' databases, so run step 3 straight after: until it lands, pi4cam's old
@@ -262,8 +261,8 @@ it lacks, and the Pis' upload workers back off against a server with no ingest r
 ## Privacy
 
 Clips travel Pi to jupiter over the tailnet, as they already do in the other direction. Nothing
-leaves the two machines. The token is a write credential for one camera's clips. It is never
-logged, never in `settings`, and never in the repo. Claude never reads the clips at either end:
+leaves the two machines. Only a camera's own tailnet address may write its clips, and there is
+no credential to leak. Claude never reads the clips at either end:
 tests use generated bytes and synthetic MP4s, and rollout checks are counts, `/status` JSON and
 log summary lines.
 
@@ -273,7 +272,7 @@ log summary lines.
 - Resumable (ranged) uploads. Clips are ~8 MB, so a retry resends the whole file.
 - Upload bandwidth caps. Add one if a Pi's live view stutters during a backlog with no viewer
   pause to explain it.
-- officepi. It joins when it's powered on, with the same token and `upload` steps. A camera is
+- officepi. It joins when it's powered on, with the same `upload_from` and `upload` steps. A camera is
   archived only if it pushes.
 
 ## Open questions

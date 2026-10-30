@@ -270,7 +270,6 @@ has "cameras" and an "archive" block (see the spec's Configuration section):
 Useful commands (from the dev checkout):
   make archive-stats
   make archive-maintain
-  make archive-token ARGS=<camera_id>
   make archive-logs
   make analyze-logs
 

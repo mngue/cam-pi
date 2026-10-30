@@ -60,8 +60,8 @@ def upload_problem(status: dict[str, Any], now: datetime) -> str | None:
     upload = status.get("upload")
     if not isinstance(upload, dict) or not upload.get("enabled"):
         return "upload is not enabled on the camera"
-    if upload.get("last_error") == "unauthorized":
-        return "jupiter refused the camera's upload token"
+    if upload.get("last_error") == "forbidden":
+        return "jupiter refused the camera's address (check upload_from)"
     pending = upload.get("pending")
     if isinstance(pending, int) and not isinstance(pending, bool) and pending > 0:
         last = upload.get("last_success_at")

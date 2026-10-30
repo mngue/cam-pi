@@ -158,7 +158,7 @@ def test_a_healthy_camera_records_a_success(env):
     [
         (None, "upload is not enabled"),
         ({"enabled": False}, "upload is not enabled"),
-        ({"enabled": True, "pending": 0, "last_error": "unauthorized"}, "refused the camera's upload token"),
+        ({"enabled": True, "pending": 0, "last_error": "forbidden"}, "refused the camera's address"),
         ({"enabled": True, "pending": 3, "last_success_at": None}, "3 clip(s) waiting to upload, last success never"),
         (
             {"enabled": True, "pending": 3, "last_success_at": (NOW - timedelta(hours=2)).isoformat()},
