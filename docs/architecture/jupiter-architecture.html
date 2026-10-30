@@ -116,7 +116,7 @@ a { color: var(--accent); }
   </header>
 
   <section>
-    <span class="eyebrow">Phase 1 · running since 2026-10-28</span>
+    <span class="eyebrow">Phase 1 · ran 2026-10-28 to 2026-10-30, superseded by phase 4</span>
     <h2>Pis serve, jupiter copies</h2>
     <p class="prose">Nothing changes on the Pis. Each one still records, analyzes, serves its own UI and keeps its own recordings. jupiter adds a timer job that reads each Pi's existing API every 10 minutes and copies the last 30 days of clips, plus every saved clip, into its own store. It only ever sends GET requests.</p>
     <figure>
@@ -211,7 +211,7 @@ a { color: var(--accent); }
   </section>
 
   <section>
-    <span class="eyebrow">Phase 1 · one sync run</span>
+    <span class="eyebrow">Phase 1 · one sync run (historical; phase 4 replaced it with maintain)</span>
     <h2>What the archive job does every 10 minutes</h2>
     <ol class="steps">
       <li><strong>Read the config</strong> from <code>/srv/catcam/config.json</code>. If it's missing or has no <code>archive</code> block, exit with code 2 and change nothing.</li>
@@ -273,9 +273,9 @@ a { color: var(--accent); }
   </section>
 
   <section>
-    <span class="eyebrow">Phase 2 running since 2026-10-29 · phases 3 and 4 planned</span>
+    <span class="eyebrow">Phases 2 to 4 · built 2026-10-29 to 2026-10-30</span>
     <h2>jupiter serves, Pis capture</h2>
-    <p class="prose">Later phases move the UI, detection and storage to jupiter. The browser talks only to jupiter, which relays the live stream from the Pi. Each Pi records, detects motion and keeps a small buffer until jupiter confirms it has the clip.</p>
+    <p class="prose">The UI, detection and storage live on jupiter. The browser talks only to jupiter, which relays the live stream from the Pi. Each Pi records, detects motion, pushes every finished clip, and keeps its copy until jupiter confirms it has it (and, once you turn deletion on, for two days after).</p>
     <figure>
       <div class="diagram">
         <svg viewBox="0 0 1000 400" role="img" aria-label="End state: your devices talk only to jupiter's catcam-server on port 8100; jupiter relays the live stream from the Pis; Pis upload each clip to jupiter's ingest; jupiter runs detection and holds the main store.">
@@ -306,7 +306,7 @@ a { color: var(--accent); }
 
           <rect class="box" x="500" y="170" width="160" height="74" rx="8"/>
           <text class="t-name" x="580" y="200" text-anchor="middle">Ingest</text>
-          <text class="t-sub" x="580" y="222" text-anchor="middle">push, plus pull to reconcile</text>
+          <text class="t-sub" x="580" y="222" text-anchor="middle">push only · a delete always wins</text>
 
           <rect class="box-key" x="320" y="270" width="340" height="80" rx="8"/>
           <text class="t-name" x="490" y="300" text-anchor="middle">Main store</text>
@@ -342,7 +342,7 @@ a { color: var(--accent); }
           <text class="t-edge" x="590" y="260">writes</text>
         </svg>
       </div>
-      <figcaption>Phase 2 is live: the browser's arrow ends at jupiter, which serves recordings from the archive and relays the live stream. Phases 3 and 4 are still planned: detection moves to jupiter, and the clip arrow reverses so the Pi pushes each finished clip (teal) instead of jupiter pulling it. Motion alerts still go from each Pi to ntfy, so they work when jupiter is down.</figcaption>
+      <figcaption>All four phases are built: the browser's arrow ends at jupiter, which serves recordings from the archive and relays the live stream; detection runs on jupiter; and the clip arrow points from the Pi to jupiter (teal), with the pull removed. Motion alerts still go from each Pi to ntfy, so they work when jupiter is down.</figcaption>
     </figure>
   </section>
 
@@ -469,7 +469,7 @@ a { color: var(--accent); }
           <circle class="badge-accent" cx="789" cy="176" r="10"/>
           <text class="t-badge-accent" x="789" y="180" text-anchor="middle">C</text>
 
-          <!-- D: sync pulls from Pis -->
+          <!-- D: maintain reads each Pi's /status -->
           <line class="edge-dash" x1="760" y1="270" x2="811" y2="270" marker-end="url(#arr3)"/>
           <circle class="badge" cx="787" cy="270" r="10"/>
           <text class="t-badge" x="787" y="274" text-anchor="middle">D</text>
@@ -509,12 +509,12 @@ a { color: var(--accent); }
         <tbody>
           <tr><td><span class="key">A</span></td><td class="host">Your devices → catcam-server</td><td>The UI, <code>/api/recordings?cursor=…</code> across all cameras, thumbnails, frames, MP4s with range requests</td><td>While the UI is open</td></tr>
           <tr><td><span class="key">B</span></td><td class="host">catcam-server → each Pi</td><td><code>/stream</code> (one upstream per viewer, so the Pi's viewer count stays true), <code>/snapshot</code>, <code>/settings</code>, <code>/recordings/start</code></td><td>Only when a browser asks</td></tr>
-          <tr><td><span class="key accent">C</span></td><td class="host">Each Pi → catcam-server</td><td><code>PUT /api/ingest/{camera}/{id}</code>: the MP4 and small thumbnail, with a SHA-256 and the camera's token. jupiter answers 201 once it's stored, then the Pi deletes its copy.</td><td>After each clip, oldest first, paused while someone watches</td></tr>
-          <tr><td><span class="key">D</span></td><td class="host">Sync job → each Pi</td><td>The phase 1 GET requests, now only to fetch anything an upload missed</td><td>Every 10 minutes</td></tr>
-          <tr><td><span class="key">E</span></td><td class="host">catcam-server, sync job → main store</td><td>The clip folder, built in a temporary folder and renamed into place, then its <code>archive.db</code> row</td><td>Per stored clip</td></tr>
-          <tr><td><span class="key">F</span></td><td class="host">Analyzer ↔ main store</td><td>Reads new MP4s; writes detections into <code>archive.db</code>, annotated <code>frames/</code> and a better <code>thumbnail_sm.jpg</code></td><td>Shortly after each clip arrives, at low CPU priority so Plex wins</td></tr>
+          <tr><td><span class="key accent">C</span></td><td class="host">Each Pi → catcam-server</td><td><code>/ingest/{camera}/check</code>, then a <code>PUT</code> per file (the MP4 and small thumbnail, each with a SHA-256) and a <code>commit</code>. Only the camera's own tailnet address is accepted. A clip deleted on jupiter is declined if sent again. The Pi keeps its copy until <code>delete_after_upload</code> is on.</td><td>Seconds after each clip, newest first, paused while someone watches</td></tr>
+          <tr><td><span class="key">D</span></td><td class="host">maintain → each Pi</td><td>One <code>GET /status</code>, to notice a Pi that stopped pushing; no clips move this way any more</td><td>Every 30 minutes</td></tr>
+          <tr><td><span class="key">E</span></td><td class="host">catcam-server → main store</td><td>The clip folder, built in <code>&lt;id&gt;.incoming/</code> and renamed into place, then its <code>archive.db</code> row through one insert that a tombstone blocks</td><td>Per stored clip</td></tr>
+          <tr><td><span class="key">F</span></td><td class="host">Analyzer ↔ main store</td><td>Reads new MP4s; writes detections into <code>archive.db</code>, annotated <code>frames/</code> and a better <code>thumbnail_sm.jpg</code></td><td>Every minute, at low CPU priority so Plex wins</td></tr>
           <tr><td><span class="key">G</span></td><td class="host">Each Pi → ntfy.sh</td><td>Motion notification</td><td>On motion, at most every 5 minutes; works with jupiter down</td></tr>
-          <tr><td><span class="key">H</span></td><td class="host">jupiter → ntfy.sh</td><td>Sync alerts, and "cat detected" once the analyzer runs on jupiter</td><td>6 hours without a sync; after analysis</td></tr>
+          <tr><td><span class="key">H</span></td><td class="host">jupiter → ntfy.sh</td><td>"Camera not archiving" alerts, and "Cat on &lt;camera&gt;"</td><td>6 hours of a Pi unreachable or not pushing; within a minute of a fresh cat clip</td></tr>
           <tr><td><span class="key">I</span></td><td class="host">Home LAN devices → Pi-hole</td><td>DNS lookups, with the router (192.168.0.1) as fallback</td><td>Always</td></tr>
         </tbody>
       </table>
@@ -539,7 +539,7 @@ a { color: var(--accent); }
       </div>
       <div class="note">
         <h3>Upload needs its own lock</h3>
-        <p>In phase 4, any tailnet device could otherwise push fake clips, so the ingest endpoint also checks a per-camera token or the camera's registered address.</p>
+        <p>Any tailnet device could otherwise push fake clips, so the ingest routes accept a camera's clips only from that camera's own tailnet address (<code>upload_from</code> in jupiter's config). Tailscale ties the address to the device's key, so there is no token to keep.</p>
       </div>
     </div>
   </section>
