@@ -1,6 +1,6 @@
 #!/bin/bash
-# Deploy origin/main to camera Pis: build the frontend once here, ship the same
-# dist to every host, then run `make update` on each in turn.
+# Deploy origin/main: build the frontend once here for jupiter (the only UI),
+# then update every host in turn. The Pis get code only and run `make update`.
 #
 # Usage: scripts/deploy.sh host [host...]   (normally via `make deploy`)
 set -uo pipefail
@@ -63,11 +63,6 @@ for host in "$@"; do
     else
       results+=("$host|updated")
     fi
-    continue
-  fi
-  if ! rsync -a --delete frontend/dist/ "$target:$REMOTE_DIR/frontend/dist.new/"; then
-    results+=("$host|FAILED copying frontend")
-    failed=1
     continue
   fi
   out="$(mktemp)"

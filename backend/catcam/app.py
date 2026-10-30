@@ -1,3 +1,11 @@
+"""The camera node's app: an API jupiter talks to, with no UI of its own.
+
+Since phase 4 (docs/superpowers/specs/2026-10-29-headless-pis-design.md)
+the frontend is served by jupiter only, which relays the live routes here
+and takes the clips this node pushes. The recordings read routes stay for
+the Pi's own analyzer and for a browser pointed straight at the Pi.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -5,12 +13,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 
 from catcam.api.middleware import IPAllowlistMiddleware
-from catcam.api.routes import cameras, recordings, resources, settings, status, stream
-from catcam.api.static import mount_static_frontend
+from catcam.api.routes import recordings, resources, settings, status, stream
 from catcam.camera import get_camera
-from catcam.config.camera_registry import check_camera_health
 from catcam.config.settings import get_settings
 from catcam.monitoring.detection import warm_detector
 from catcam.monitoring.health import recent_error_handler
@@ -51,7 +58,6 @@ async def lifespan(app: FastAPI):
                 viewer_count=lambda: sm.viewer_count,
             )
         )
-    await check_camera_health()
     yield
     upload.stop_worker()
     get_state_machine().stop()
@@ -72,8 +78,10 @@ app.add_middleware(
 app.include_router(stream.router)
 app.include_router(status.router)
 app.include_router(resources.router)
-app.include_router(cameras.router)
 app.include_router(recordings.router)
 app.include_router(settings.router)
 
-mount_static_frontend(app)
+
+@app.get("/", response_class=PlainTextResponse)
+def root() -> str:
+    return "Cat Cam camera node. The UI is on jupiter: http://jupiter:8100\n"

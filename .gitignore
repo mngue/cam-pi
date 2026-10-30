@@ -20,6 +20,8 @@ backend/cameras.json.migrated
 backend/catcam-config.json
 backend/recordings.db
 backend/recordings.db-*
+# make dev-server: a seeded fake archive for frontend work
+backend/.dev-archive/
 *.orig
 
 # Detection model files (downloaded separately via scripts/download_models.sh)

@@ -143,7 +143,7 @@ def test_migration_with_no_legacy_files_writes_defaults(monkeypatch, tmp_path):
 def test_two_callers_racing_the_migration_do_not_lose_the_config(monkeypatch, tmp_path):
     """Startup reaches the store from two threads at once.
 
-    The lifespan hook calls check_camera_health() -> load() on the main thread
+    The lifespan hook reads the upload block (load()) on the main thread
     while the state machine's monitor thread calls get_settings() -> load().
     Both can find config.json absent. If nothing serializes them, the slower
     one rebuilds a default document after the faster one has already written
