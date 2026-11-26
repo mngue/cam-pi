@@ -86,9 +86,11 @@ _PENDING_INDEX = (
 )
 
 #: upload_result values that mean jupiter has the clip or never wants it, so
-#: the Pi's cleanup may delete its copy. "rejected" is not one: jupiter
-#: refused that clip as broken, and it is kept for a person to look at.
+#: delete_after_upload may remove the Pi's copy. "rejected" is not one:
+#: jupiter refused that clip as broken, so it is kept for retention_days (or
+#: until the disk is low) for a person to look at, never deleted early.
 DONE_UPLOAD_RESULTS = ("stored", "have", "declined")
+FINISHED_UPLOAD_RESULTS = DONE_UPLOAD_RESULTS + ("rejected",)
 
 
 _conn: sqlite3.Connection | None = None
@@ -422,11 +424,39 @@ def mark_uploaded(recording_id: str, result: str, at: str) -> None:
         )
 
 
-def uploaded_ids() -> set[str]:
-    """Recordings jupiter has (or never wants): safe for the Pi to delete."""
-    marks = ",".join("?" * len(DONE_UPLOAD_RESULTS))
+def _ids_with_result(results: tuple[str, ...]) -> set[str]:
+    marks = ",".join("?" * len(results))
     with _lock:
         rows = _require_conn().execute(
-            f"SELECT id FROM recordings WHERE upload_result IN ({marks})", DONE_UPLOAD_RESULTS
+            f"SELECT id FROM recordings WHERE upload_result IN ({marks})", results
         ).fetchall()
     return {r["id"] for r in rows}
+
+
+def uploaded_ids() -> set[str]:
+    """Recordings jupiter has (or never wants): delete_after_upload may remove them."""
+    return _ids_with_result(DONE_UPLOAD_RESULTS)
+
+
+def finished_upload_ids() -> set[str]:
+    """Recordings the queue is done with, rejected ones included: age and
+    low disk may remove them like any clip on a Pi that doesn't push."""
+    return _ids_with_result(FINISHED_UPLOAD_RESULTS)
+
+
+def rejected_upload_count() -> int:
+    with _lock:
+        row = _require_conn().execute(
+            "SELECT COUNT(*) FROM recordings WHERE upload_result = 'rejected'"
+        ).fetchone()
+    return int(row[0])
+
+
+def upload_marks() -> dict[str, tuple[str, str]]:
+    """{id: (uploaded_at, upload_result)} for every finished recording, so a
+    rebuild of the index can carry the queue state across."""
+    with _lock:
+        rows = _require_conn().execute(
+            "SELECT id, uploaded_at, upload_result FROM recordings WHERE uploaded_at IS NOT NULL"
+        ).fetchall()
+    return {r["id"]: (r["uploaded_at"], r["upload_result"]) for r in rows}

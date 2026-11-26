@@ -14,6 +14,7 @@ rejects as broken is marked rejected and the queue moves on.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from catcam.recordings import repository
+from catcam.recordings.thumbnails import SMALL_THUMBNAIL_NAME
 from catcam.recordings.timestamps import to_api
 from catcam.upload.client import (
     Aborted,
@@ -45,7 +47,23 @@ BACKOFF_MIN = 30.0
 BACKOFF_MAX = 600.0
 
 VIDEO_NAME = "video.mp4"
-THUMBNAIL_NAME = "thumbnail_sm.jpg"
+#: Ids jupiter accepts: YYYY-MM-DD_HH-MM-SS. Anything else in recordings.db
+#: (a hand-made folder that index_recordings.py picked up) would make jupiter
+#: refuse the whole check batch, so it is rejected locally instead.
+ID_FORMAT = "%Y-%m-%d_%H-%M-%S"
+
+
+def _is_valid_id(rid: str) -> bool:
+    try:
+        return len(rid) == 19 and datetime.strptime(rid, ID_FORMAT).strftime(ID_FORMAT) == rid
+    except ValueError:
+        return False
+
+
+def _aware_now() -> datetime:
+    # Offset-aware, so jupiter (which compares last_success_at with its own
+    # aware clock) never has to guess the zone.
+    return datetime.now().astimezone()
 
 
 class UploadWorker:
@@ -58,7 +76,7 @@ class UploadWorker:
         viewer_count: Callable[[], int],
         repo: Any = repository,
         clock: Callable[[], float] = time.monotonic,
-        now: Callable[[], datetime] = datetime.now,
+        now: Callable[[], datetime] = _aware_now,
     ):
         self.config = config
         self.client = client
@@ -99,6 +117,7 @@ class UploadWorker:
                 "last_success_at": self._last_success_at,
                 "last_error": self._last_error,
                 "paused": self._paused,
+                "rejected": self.repo.rejected_upload_count(),
             }
 
     # -- the loop ---------------------------------------------------------
@@ -118,7 +137,10 @@ class UploadWorker:
                 self._sleep(self._backoff)
                 self._backoff = min(self._backoff * 2, BACKOFF_MAX)
                 continue
-            except Exception:  # noqa: BLE001 - the thread must outlive a surprise
+            except Exception as exc:  # noqa: BLE001 - the thread must outlive a surprise
+                # Shown in /status, so maintain sees a Pi that is stuck rather
+                # than one that looks healthy with a growing queue.
+                self._set_error(f"{type(exc).__name__}: {exc}"[:200])
                 logger.exception("upload worker: unexpected error; retrying in %.0f s", self._backoff)
                 self._sleep(self._backoff)
                 self._backoff = min(self._backoff * 2, BACKOFF_MAX)
@@ -136,7 +158,14 @@ class UploadWorker:
             self._last_error = error
 
     def _mark(self, rid: str, result: str) -> None:
-        self.repo.mark_uploaded(rid, result, self.now().isoformat(timespec="seconds"))
+        at = self.now().isoformat(timespec="seconds")
+        self.repo.mark_uploaded(rid, result, at)
+        if result != "rejected":
+            # Any answer from jupiter that settles a clip is progress: a
+            # backlog drained by have/declined is not a stalled uploader.
+            with self._lock:
+                self._last_success_at = at
+                self._last_error = None
 
     def _wait_for_no_viewer(self) -> None:
         while self.viewer_count() > 0 and not self._stop.is_set():
@@ -152,14 +181,21 @@ class UploadWorker:
         pending = self.repo.pending_uploads(CHECK_BATCH)
         if not pending:
             return False
+        for row in [r for r in pending if not _is_valid_id(r["id"])]:
+            logger.warning("%s: not a recording id jupiter accepts; marking rejected", row["id"])
+            self._mark(row["id"], "rejected")
+        pending = [r for r in pending if _is_valid_id(r["id"])]
+        if not pending:
+            return True
         verdict = self.client.check([{"id": r["id"], "saved": bool(r["saved"])} for r in pending])
         by_id = {r["id"]: r for r in pending}
         for rid in verdict.get("have", []):
             self._mark(rid, "have")
         for rid in verdict.get("decline", []):
             self._mark(rid, "declined")
-        wanted = [by_id[rid] for rid in verdict.get("want", []) if rid in by_id]
-        wanted.sort(key=lambda r: r["timestamp"], reverse=True)
+        # pending_uploads is newest first, and the order survives the filter.
+        want = set(verdict.get("want", []))
+        wanted = [r for r in pending if r["id"] in want]
         for row in wanted:
             if self._stop.is_set():
                 return True
@@ -175,9 +211,9 @@ class UploadWorker:
             self._mark(rid, "rejected")
             return
         files = {VIDEO_NAME: video}
-        thumb = clip_dir / THUMBNAIL_NAME
+        thumb = clip_dir / SMALL_THUMBNAIL_NAME
         if thumb.is_file():
-            files[THUMBNAIL_NAME] = thumb
+            files[SMALL_THUMBNAIL_NAME] = thumb
         saved = bool(row["saved"])
         for attempt in (1, 2):
             self._wait_for_no_viewer()
@@ -199,16 +235,13 @@ class UploadWorker:
                 self._mark(rid, "declined")
                 return
             except Rejected as exc:
-                if attempt == 1 and "SHA-256" in str(exc):
-                    logger.warning("%s: hash mismatch, sending again", rid)
+                if attempt == 1 and ("SHA-256" in str(exc) or "doesn't match" in str(exc)):
+                    logger.warning("%s: a file changed or arrived damaged, sending again", rid)
                     continue
                 logger.warning("%s: jupiter rejected the clip (%s); marking rejected", rid, exc)
                 self._mark(rid, "rejected")
                 return
             self._mark(rid, "stored")
-            with self._lock:
-                self._last_success_at = self.now().isoformat(timespec="seconds")
-                self._last_error = None
             logger.info("%s: %s on jupiter", rid, "stored" if stored_now else "already there")
             return
         logger.warning("%s: upload gave up after two attempts; left pending", rid)
@@ -216,9 +249,18 @@ class UploadWorker:
     def _send(self, rid: str, files: dict[str, Path], saved: bool) -> dict[str, dict[str, Any]]:
         declared: dict[str, dict[str, Any]] = {}
         for name, path in files.items():
-            digest = sha256_file(path)
+            if name == VIDEO_NAME:
+                # Finalized before the row was inserted and never rewritten.
+                size = path.stat().st_size
+                digest = sha256_file(path)
+                source: Path | bytes = path
+            else:
+                # The analyzer may os.replace() the thumbnail at any moment:
+                # read it once so the hash, the size and the bytes sent agree.
+                source = path.read_bytes()
+                size, digest = len(source), hashlib.sha256(source).hexdigest()
             self.client.put_file(
-                rid, name, path, digest, saved=saved, should_abort=lambda: self.viewer_count() > 0
+                rid, name, source, digest, size, saved=saved, should_abort=lambda: self.viewer_count() > 0
             )
-            declared[name] = {"sha256": digest, "size": path.stat().st_size}
+            declared[name] = {"sha256": digest, "size": size}
         return declared

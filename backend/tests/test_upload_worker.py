@@ -14,7 +14,9 @@ from catcam.upload.worker import UploadWorker
 from tests.archive_fakes import fake_bytes
 from tests.upload_rig import Jupiter
 
-NOW = datetime(2026, 10, 29, 12, 0, 0)
+# jupiter's ingest judges the window with its real clock, so the clips must
+# be recent for real.
+NOW = datetime.now().replace(second=0, microsecond=0)
 CONFIG = UploadConfig(url="unused", camera_id="venus")
 
 
@@ -215,3 +217,47 @@ def test_the_upload_package_does_not_import_the_camera_stack():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
                          cwd=Path(__file__).parent.parent)
     assert out.stdout.strip() == "[]"
+
+
+def test_an_id_jupiter_would_refuse_is_rejected_locally_and_does_not_block_the_batch(tmp_path, jupiter):
+    good = clip(tmp_path, NOW - timedelta(minutes=1))
+    d = tmp_path / "pi" / "recordings" / "backup"
+    d.mkdir()
+    (d / "video.mp4").write_bytes(b"x")
+    db.insert_recording("backup", "2026-10-29 12:30:00", 1, False)
+
+    worker(tmp_path, jupiter.url).run_once()
+
+    assert results() == {"backup": "rejected", good: "stored"}
+
+
+def test_a_thumbnail_replaced_mid_upload_still_commits(tmp_path, jupiter, monkeypatch):
+    """The analyzer can os.replace() thumbnail_sm.jpg while the worker sends
+    it; the hash, size and bytes must all describe one version."""
+    rid = clip(tmp_path, NOW - timedelta(minutes=1))
+    thumb = tmp_path / "pi" / "recordings" / rid / "thumbnail_sm.jpg"
+    real_put = IngestClient.put_file
+
+    def put_then_promote(self, rid_, name, source, sha256, size, **kw):
+        real_put(self, rid_, name, source, sha256, size, **kw)
+        if name == "thumbnail_sm.jpg":
+            thumb.write_bytes(fake_bytes("promoted", 1234))  # a different size
+
+    monkeypatch.setattr(IngestClient, "put_file", put_then_promote)
+    worker(tmp_path, jupiter.url).run_once()
+
+    assert results() == {rid: "stored"}
+
+
+def test_have_and_declined_answers_count_as_progress(tmp_path, jupiter):
+    rid = clip(tmp_path, NOW - timedelta(days=30))  # outside the window: declined
+    w = worker(tmp_path, jupiter.url)
+    w.run_once()
+    assert results() == {rid: "declined"}
+    assert w.status()["last_success_at"] == NOW.isoformat(timespec="seconds")
+
+
+def test_the_worker_reports_an_aware_time_by_default(tmp_path):
+    from catcam.upload.worker import _aware_now
+
+    assert _aware_now().tzinfo is not None

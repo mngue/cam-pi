@@ -76,6 +76,9 @@ def main() -> int:
         print("Rebuilding: wiping existing recording rows...")
         # `saved` is user intent, not derivable from disk; carry it across.
         saved_ids = repository.saved_ids()
+        # So is the upload queue: without it every clip would be re-checked
+        # with jupiter and none could be cleaned up until then.
+        upload_marks = repository.upload_marks()
         with repository._lock:  # type: ignore[attr-defined]
             conn = repository._require_conn()  # type: ignore[attr-defined]
             conn.execute("DELETE FROM recordings")
@@ -117,6 +120,9 @@ def main() -> int:
     if args.rebuild:
         restored = sum(repository.set_saved(rec_id, True) for rec_id in saved_ids)
         print(f"Restored saved flag on {restored}/{len(saved_ids)} recordings")
+        for rec_id, (at, result) in upload_marks.items():
+            repository.mark_uploaded(rec_id, result, at)
+        print(f"Restored upload state on {len(upload_marks)} recordings")
 
     pruned = 0
     if args.prune:

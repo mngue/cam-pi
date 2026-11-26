@@ -44,6 +44,7 @@ from catcam.archive.config import ArchiveConfig
 from catcam.archive.index import ArchiveIndex
 from catcam.archive.layout import (
     INCOMING_SUFFIX,
+    STALE_INCOMING_SECONDS,
     THUMBNAIL_NAME,
     VIDEO_NAME,
     atomic_write_json,
@@ -61,8 +62,6 @@ FILE_NAMES = (VIDEO_NAME, THUMBNAIL_NAME)
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_CHECK_IDS = 200
 HASH_CHUNK = 1024 * 1024
-#: Staging untouched this long belongs to an upload that died.
-STALE_INCOMING_SECONDS = 3600
 
 
 class CheckItem(BaseModel):
@@ -136,8 +135,9 @@ def _paths(config: ArchiveConfig, camera_id: str, rid: str) -> tuple[Path, Path]
 
 
 def _id_ts(rid: str) -> int:
-    # The id is the Pi's wall time; jupiter shares its zone, and the window
-    # is days wide, so reading it as local time is exact enough.
+    # The id is the Pi's wall time (New York) and jupiter runs on UTC, so this
+    # can be a few hours off. The window is 14 days wide, so that's harmless;
+    # commit has the offset-aware timestamp for anything that must be exact.
     return int(datetime.strptime(rid, "%Y-%m-%d_%H-%M-%S").astimezone().timestamp())
 
 

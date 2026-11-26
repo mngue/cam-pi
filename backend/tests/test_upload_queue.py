@@ -61,3 +61,12 @@ def test_an_older_database_gains_the_queue_with_every_clip_pending(tmp_path):
     db.close_db()
     db.init_db(path)  # idempotent
     assert db.pending_upload_count() == 1
+
+
+def test_finished_ids_include_rejected_but_uploaded_ids_do_not():
+    add("2026-10-29_10-00-00", "2026-10-29 10:00:00")
+    db.mark_uploaded("2026-10-29_10-00-00", "rejected", "x")
+    assert db.finished_upload_ids() == {"2026-10-29_10-00-00"}
+    assert db.uploaded_ids() == set()
+    assert db.rejected_upload_count() == 1
+    assert db.upload_marks() == {"2026-10-29_10-00-00": ("x", "rejected")}

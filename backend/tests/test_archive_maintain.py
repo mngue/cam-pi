@@ -204,3 +204,20 @@ def test_a_non_json_status_is_a_failure_not_a_crash(env):
     config, index = env
     result = maintain_camera(CAMERA, client, index, config, now=NOW)
     assert result.error.startswith("camera unreachable")
+
+
+def test_a_naive_last_success_does_not_crash_maintain(env):
+    """Review regression: the worker used to report naive Pi-local time and
+    maintain subtracted it from an aware clock, a TypeError every run. With
+    no offset its age is unknowable (jupiter is UTC, the Pis New York), so
+    it is not called a stall."""
+    node = FakeNode()
+    node.upload = {"enabled": True, "pending": 4,
+                   "last_success_at": (NOW - timedelta(hours=2)).replace(tzinfo=None).isoformat()}
+    assert run(env, node).error is None
+
+
+def test_a_garbled_upload_block_is_a_failure_not_a_crash(env):
+    node = FakeNode()
+    node.upload = {"enabled": True, "pending": 2, "last_success_at": 12345}
+    assert "waiting to upload" in run(env, node).error

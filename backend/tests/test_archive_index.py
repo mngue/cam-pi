@@ -238,25 +238,16 @@ def test_v1_database_migrates_to_v2_keeping_rows(tmp_path):
         assert got["saved"] is True and got["saved_by_server"] is False
 
 
-def test_set_saved_wins_over_the_mirror_and_survives_upsert(index):
+def test_set_saved_survives_upsert(index):
     r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT))
     index.upsert(r)
     assert index.set_saved("venus", r["id"], True)["saved"] is True
     assert index.set_saved("venus", "nope", True) is None
 
-    # The Pi's listing says unsaved; jupiter's decision stands.
-    index.update_flags("venus", r["id"], saved=False, last_seen_at="x")
-    assert index.get("venus", r["id"])["saved"] is True
-
-    # An analysis-refresh upsert carries the server's flag over.
+    # A re-upsert (reconcile) carries the server's flag over.
     index.upsert(dict(r, analyzed=True, saved=False))
     got = index.get("venus", r["id"])
     assert got["saved"] is True and got["saved_by_server"] is True
-
-    # Unsaving through the server sticks the same way.
-    index.set_saved("venus", r["id"], False)
-    index.update_flags("venus", r["id"], saved=True, last_seen_at="x")
-    assert index.get("venus", r["id"])["saved"] is False
 
 
 def test_before_ts_is_strict(index):

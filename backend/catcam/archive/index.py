@@ -292,18 +292,6 @@ class ArchiveIndex:
         )
         return cur.rowcount == 1
 
-    def update_flags(self, camera_id: str, rid: str, *, saved: bool, last_seen_at: str) -> None:
-        """Mirror what the node still says about a clip we hold. Only the
-        saved flag, and only while the server hasn't set it: once a user
-        saves through jupiter, jupiter owns the decision. analyzed/has_cat/
-        has_human describe what the directory holds and are set by the
-        upsert that stores the detections."""
-        self.conn.execute(
-            "UPDATE recordings SET saved = CASE WHEN saved_by_server THEN saved ELSE ? END, "
-            "last_seen_at = ? WHERE camera_id = ? AND id = ?",
-            (int(saved), last_seen_at, camera_id, rid),
-        )
-
     def set_saved(self, camera_id: str, rid: str, saved: bool) -> dict[str, Any] | None:
         """A user saved or unsaved a clip through the server. From now on the
         Pi's listing no longer overrides it. Returns the row, or None."""

@@ -320,3 +320,14 @@ def test_the_emergency_floor_deletes_a_pending_clip_and_says_so(tmp_path, monkey
 
     assert on_disk(sm) == {MID}
     assert f"Deleting {OLD} before it was uploaded" in caplog.text
+
+
+def test_rejected_clips_age_out_with_retention_on_a_pushing_pi(tmp_path, monkeypatch):
+    sm = make_machine(tmp_path)
+    set_retention(monkeypatch, 1)
+    set_upload(monkeypatch)
+    db.mark_uploaded(OLD, "rejected", "x")
+
+    sm._free_disk_space()
+
+    assert on_disk(sm) == {MID, NEW}  # OLD (rejected) aged out; MID still waits for jupiter

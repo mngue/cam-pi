@@ -30,13 +30,10 @@ import httpx
 from catcam.archive.client import NodeClient
 from catcam.archive.config import ArchiveConfig
 from catcam.archive.index import ArchiveIndex
-from catcam.archive.layout import INCOMING_SUFFIX, META_NAME, TMP_SUFFIX, index_row, is_valid_id
+from catcam.archive.layout import INCOMING_SUFFIX, META_NAME, TMP_SUFFIX, STALE_INCOMING_SECONDS, index_row, is_valid_id
 from catcam.recordings.storage import directory_size
 
 logger = logging.getLogger(__name__)
-
-#: Staging untouched this long belongs to an upload that died.
-STALE_INCOMING_SECONDS = 3600
 
 #: A pushing Pi with clips waiting and no success for this long has stalled.
 UPLOAD_STALL_SECONDS = 3600
@@ -69,6 +66,10 @@ def upload_problem(status: dict[str, Any], now: datetime) -> str | None:
             last_at = datetime.fromisoformat(last) if isinstance(last, str) else None
         except ValueError:
             last_at = None
+        if last_at is not None and last_at.tzinfo is None:
+            # No offset: the Pi's zone (New York) isn't jupiter's (UTC), so
+            # its age can't be known. Don't call that a stall.
+            return None
         if last_at is None or now - last_at > timedelta(seconds=UPLOAD_STALL_SECONDS):
             since = last if last_at is not None else "never"
             return f"{pending} clip(s) waiting to upload, last success {since}"
@@ -101,7 +102,7 @@ class CameraMaintain:
         r = self.result
         try:
             self.reconcile()
-        except OSError as exc:
+        except Exception as exc:  # noqa: BLE001 - one camera's folders must not stop the rest
             logger.warning("%s: reconcile failed: %s", self.camera_id, exc)
         try:
             status = self.client.status()
@@ -109,7 +110,7 @@ class CameraMaintain:
             if isinstance(upload, dict) and isinstance(upload.get("pending"), int):
                 r.pending = upload["pending"]
             r.error = upload_problem(status, self.now)
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
             r.error = f"camera unreachable: {type(exc).__name__}: {exc}"
         if r.error:
             self.index.record_failure(self.camera_id, r.error, _now_iso(self.now))

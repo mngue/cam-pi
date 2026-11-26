@@ -395,7 +395,10 @@ class CameraStateMachine:
             if d.is_dir() and (d / "video.mp4").exists() and d.name not in saved
         )
         upload_config = load_upload_config()
-        uploaded = db.uploaded_ids() if upload_config is not None else None
+        # Age and low disk may take any clip the queue is done with (rejected
+        # included); delete_after_upload only ones jupiter actually has.
+        uploaded = db.finished_upload_ids() if upload_config is not None else None
+        confirmed = db.uploaded_ids() if upload_config is not None else set()
 
         def remove(rec_dir: Path) -> None:
             storage.remove_recording_dir(rec_dir)
@@ -425,7 +428,7 @@ class CameraStateMachine:
         if upload_config is not None and upload_config.delete_after_upload:
             for rec_dir in list(rec_dirs):
                 days = age_days(rec_dir)
-                if days is not None and days >= upload_config.keep_local_days and rec_dir.name in uploaded:
+                if days is not None and days >= upload_config.keep_local_days and rec_dir.name in confirmed:
                     logger.info("Uploaded: deleting %s (on jupiter, older than %d days)", rec_dir.name, upload_config.keep_local_days)
                     remove(rec_dir)
 

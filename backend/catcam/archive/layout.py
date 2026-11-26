@@ -29,6 +29,9 @@ DETECTIONS_NAME = "detections.json"
 TMP_SUFFIX = ".tmp"
 #: A push being staged.
 INCOMING_SUFFIX = ".incoming"
+#: Staging untouched this long belongs to an upload that died. Used by both
+#: the server's startup sweep and maintain's reconcile.
+STALE_INCOMING_SECONDS = 3600
 
 #: Frame files are named by the analyzer as a five-digit frame index. Anything
 #: else is refused before it becomes a path.
