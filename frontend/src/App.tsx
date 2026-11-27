@@ -43,6 +43,7 @@ function Clock() {
 // The all-cameras feed jupiter serves: a synthetic camera whose "recordings"
 // are every camera's, interleaved. It has no live view.
 export const ALL_CAMERAS_ID = "all";
+const EMPTY_CAMERAS: Camera[] = [];
 
 function CameraView({
   camera,
@@ -66,8 +67,6 @@ function CameraView({
   // adds an observer rather than a second request.
   const panelStatusQuery = useStatus(baseUrl, 5000);
   const panelMode = panelStatusQuery.data?.mode;
-  // On jupiter clips are kept by retention; the Pi UI is where you delete.
-  const canDelete = panelStatusQuery.data?.role !== "archive";
   // A feed row's media lives under its own camera's prefix, not the feed's.
   const cameraUrlFor = isFeed
     ? (rec: Recording) =>
@@ -127,7 +126,6 @@ function CameraView({
             })
           }
           baseUrl={baseUrl}
-          canDelete={canDelete}
           cameraUrlFor={cameraUrlFor}
         />
       )}
@@ -152,35 +150,19 @@ function App() {
     return stored ? parseInt(stored, 10) : 60;
   });
 
-  const cameraRegistryQuery = useCameraRegistry(LOCAL_BASE);
-  // Whoever served the page: a Pi, or jupiter (role "archive"), which also
+  // The page is always served by jupiter, which lists the cameras and
   // offers every camera's clips as one feed.
-  const localStatusQuery = useStatus(LOCAL_BASE, 30_000);
-  const isArchive = localStatusQuery.data?.role === "archive";
-  const fallbackCamera = useMemo<Camera>(
-    () => ({ id: "local", name: "Camera", url: LOCAL_BASE }),
-    [],
-  );
-  const cameras = useMemo(() => {
-    if (cameraRegistryQuery.isError && !cameraRegistryQuery.isLoading) {
-      return [fallbackCamera];
-    }
-    return cameraRegistryQuery.data ?? [];
-  }, [
-    cameraRegistryQuery.data,
-    cameraRegistryQuery.isError,
-    cameraRegistryQuery.isLoading,
-    fallbackCamera,
-  ]);
+  const cameraRegistryQuery = useCameraRegistry(LOCAL_BASE);
+  const cameras = cameraRegistryQuery.data ?? EMPTY_CAMERAS;
   // Kept out of `cameras`: the dashboard's per-camera queries (status, last
   // cat sighting) must not run against the feed, whose answers would
-  // double-count every camera's.
+  // double-count every camera's. One camera needs no feed.
   const feedCamera = useMemo<Camera | null>(
     () =>
-      isArchive && cameras.length > 0
+      cameras.length > 1
         ? { id: ALL_CAMERAS_ID, name: "All cameras", url: LOCAL_BASE }
         : null,
-    [isArchive, cameras.length],
+    [cameras.length],
   );
 
   // No camera in the hash (or one that left the registry) means the

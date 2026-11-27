@@ -1,7 +1,8 @@
 # Cat Cam
 
-Raspberry Pi security camera with motion-triggered recording, live MJPEG
-streaming, and a small React web UI.
+Raspberry Pi security camera with motion-triggered recording. Each Pi records and pushes its clips
+to jupiter, the home server, which keeps the archive, runs detection and serves the web UI with the
+live MJPEG stream relayed from each Pi.
 
 ## Run
 
@@ -19,7 +20,7 @@ make deploy                   # every Pi in DEPLOY_HOSTS (Makefile)
 make deploy HOSTS=officepi    # just one, or HOSTS="officepi venus"
 ```
 
-The frontend is built once on the laptop and shipped to each Pi, which pulls, updates only what
+The frontend is built once on the laptop for jupiter. Each Pi pulls code only, updates what
 changed, waits for any recording in progress to finish, restarts, and checks it is healthy. Each Pi
 gets a summary line (`restarted,healthy`, `up-to-date`, `deferred`, or `FAILED`).
 
@@ -50,15 +51,19 @@ changes since then. The backend always resyncs, but if the failed deploy changed
    rerun.
 4. **Register**
    - Add the Pi to `DEPLOY_HOSTS` in the `Makefile`.
-   - Add it to the hub's `backend/config.json` `cameras` list, using its tailnet name
-     (e.g. `http://<name>:8000`).
+   - Add it to jupiter's `/srv/catcam/config.json` `cameras` list (`sudoedit`), with its tailnet
+     name as `url` (`http://<name>:8000`) and its tailnet address (`tailscale ip -4 <name>`) as
+     `upload_from`, then `sudo systemctl restart catcam-server`.
+   - Add an `upload` block to the Pi's `backend/config.json` over SSH:
+     `{"enabled": true, "url": "http://jupiter:8100", "camera_id": "<name>"}`, and restart its
+     service. Its clips start arriving on jupiter within a minute.
 
 ## The archive on jupiter
 
-jupiter (the home server) keeps the last 30 days of every camera's clips, plus anything saved, in
-`/srv/catcam`, pulled from each Pi's API every 10 minutes. The Pis are untouched. Install once with
-`sudo` from a checkout on jupiter, then put the camera list and an `archive` block in
-`/srv/catcam/config.json`:
+jupiter (the home server) keeps every camera's clips, plus anything saved, in `/srv/catcam`. Each Pi
+pushes a clip the moment it is finished, jupiter runs detection on it within a minute, and the Pi
+keeps its own copy until you turn `delete_after_upload` on. Install once with `sudo` from a checkout
+on jupiter, then put the camera list and an `archive` block in `/srv/catcam/config.json`:
 
 ```bash
 make install-jupiter
@@ -73,12 +78,18 @@ frontend to it from the laptop with `make deploy HOSTS=jupiter`; code-only updat
 `docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md` (the archive) and
 `docs/superpowers/specs/2026-10-29-jupiter-server-design.md` (the UI) and
 `docs/superpowers/specs/2026-10-29-jupiter-detection-design.md` (detection on jupiter, so the Pis
-can turn `inference_enabled` off).
+can turn `inference_enabled` off) and `docs/superpowers/specs/2026-10-29-jupiter-push-design.md`
+(the Pis push, the pull is gone, and the Pis serve no UI).
+
+The Pis themselves serve only an API on :8000; `http://<pi>:8000/` is a one-line page pointing at
+jupiter. If jupiter is ever down, `http://<pi>:8000/stream` still shows the live MJPEG in a browser.
 
 ## Development
 
 ```bash
-make dev
+make dev-server   # jupiter's UI server on :8000 against a seeded fake archive (no footage)
+make dev-frontend # Vite on :3000, talking to :8000
+make dev          # on a Pi: the camera node API with reload
 ```
 
 Back up the current node settings and optional camera registry:

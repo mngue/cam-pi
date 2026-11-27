@@ -16,7 +16,7 @@ DEPLOY_HOSTS ?= pi4cam officepi venus
 HOSTS ?= $(DEPLOY_HOSTS)
 export DEPLOY_USER ?= michael
 
-.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run run-no-build dev dev-backend dev-frontend test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-sync archive-analyze archive-logs server-logs
+.PHONY: help install install-backend install-backend-pi install-apt install-coral install-frontend build download-models export-config run dev dev-backend dev-frontend dev-server test test-backend lint format svc-start svc-stop svc-restart logs clean-backend-venv deploy update setup-pi install-jupiter update-jupiter archive-stats archive-maintain archive-analyze archive-logs analyze-logs server-logs
 
 help:
 	@echo "  make install             Install backend and frontend dependencies"
@@ -28,11 +28,11 @@ help:
 	@echo "  make build               Build frontend assets served by the backend"
 	@echo "  make download-models     Download model files for subject detection"
 	@echo "  make export-config       Back up settings and cameras from config.json"
-	@echo "  make run                 Build frontend and start the full app on :8000"
-	@echo "  make run-no-build        Start the full app without rebuilding frontend"
-	@echo "  make dev                 Start backend and frontend dev servers"
-	@echo "  make dev-backend         Start backend server in development mode"
-	@echo "  make dev-frontend        Start frontend server in development mode"
+	@echo "  make run                 Start the camera node API on :8000 (no UI: that is jupiter's)"
+	@echo "  make dev                 On a Pi: the camera node API with reload on :8000"
+	@echo "  make dev-backend         Same as dev"
+	@echo "  make dev-frontend        Vite on :3000; point it at a dev-server or a real jupiter"
+	@echo "  make dev-server          jupiter's UI server on :8000 against a seeded fake archive"
 	@echo "  make test                Run backend tests"
 	@echo "  make lint                Lint and format-check the frontend"
 	@echo "  make format              Format the frontend with Prettier"
@@ -42,9 +42,10 @@ help:
 	@echo "  make install-jupiter     On jupiter (sudo): install the archive service, user and checkout"
 	@echo "  make update-jupiter      On jupiter: pull /opt/catcam and sync its deps (the timer picks it up)"
 	@echo "  make archive-stats       On jupiter: what the archive holds, per camera"
-	@echo "  make archive-sync        On jupiter: run a sync now (ARGS=\"--dry-run\", \"--camera venus --limit 5\")"
+	@echo "  make archive-maintain    On jupiter: reconcile, check the cameras and prune now (ARGS=\"--camera venus\")"
 	@echo "  make archive-analyze     On jupiter: run detection by hand (ARGS=\"--compare --since 2026-10-29\", \"--force\")"
-	@echo "  make archive-logs        On jupiter: tail the archive sync logs"
+	@echo "  make archive-logs        On jupiter: tail the archive maintenance logs"
+	@echo "  make analyze-logs        On jupiter: tail the detection logs"
 	@echo "  make server-logs         On jupiter: tail the UI server logs"
 	@echo "  make svc-start           Install deps and start full app systemd service"
 	@echo "  make svc-stop            Stop and remove systemd service"
@@ -101,17 +102,17 @@ format:
 run:
 	./scripts/run.sh
 
-run-no-build:
-	SKIP_BUILD=1 ./scripts/run.sh
-
 dev:
-	@trap 'kill 0' EXIT; \
-	cd backend && UV_CACHE_DIR=.uv-cache $(UV) run uvicorn catcam.app:app --host 0.0.0.0 --port 8000 --reload & \
-	cd frontend && $(PNPM) run dev & \
-	wait
-
-dev-backend:
 	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) run uvicorn catcam.app:app --host 0.0.0.0 --port 8000 --reload
+
+dev-backend: dev
+
+# Frontend development without footage: seed backend/.dev-archive with
+# synthetic clips (and the real cameras' URLs, so the relayed routes reach the
+# Pis), then serve the UI from it on :8000, where Vite expects the API.
+dev-server:
+	cd $(BACKEND_DIR) && UV_CACHE_DIR=.uv-cache $(UV) run python scripts/seed_dev_archive.py .dev-archive \
+		&& CATCAM_DATA_DIR=.dev-archive UV_CACHE_DIR=.uv-cache $(UV) run uvicorn catcam.server.app:app --host 0.0.0.0 --port 8000 --reload
 
 dev-frontend:
 	cd frontend && $(PNPM) run dev
@@ -183,14 +184,17 @@ endif
 archive-stats:
 	@$(ARCHIVE) stats
 
-archive-sync:
-	@$(ARCHIVE) sync $(ARGS)
+archive-maintain:
+	@$(ARCHIVE) maintain $(ARGS)
 
 archive-analyze:
 	@$(ARCHIVE) analyze $(ARGS)
 
 archive-logs:
 	journalctl -u catcam-archive -f --no-pager
+
+analyze-logs:
+	journalctl -u catcam-analyze -f --no-pager
 
 server-logs:
 	journalctl -u catcam-server -f --no-pager

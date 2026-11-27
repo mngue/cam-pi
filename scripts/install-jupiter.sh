@@ -1,13 +1,14 @@
 #!/bin/bash
 # Install the recordings archive on jupiter: a production checkout under a
-# dedicated system user, a uv-managed Python, and a systemd timer running
-# `python -m catcam.archive sync` every 10 minutes.
+# dedicated system user, a uv-managed Python, the UI server (which also takes
+# the Pis' pushed clips), `catcam.archive maintain` every 30 minutes and
+# `catcam.archive analyze` every minute.
 #
 # Run with sudo from the dev checkout:  sudo scripts/install-jupiter.sh
 # Idempotent: re-run after changing it. Never touches /srv/catcam contents.
 #
-# Spec: docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md
-# ("Running on jupiter").
+# Specs: docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md
+# ("Running on jupiter") and 2026-10-29-jupiter-push-design.md (phase 4).
 set -euo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "Run with sudo." >&2; exit 1; }
@@ -118,13 +119,13 @@ fi
 
 # -- systemd ---------------------------------------------------------------------------
 
-log "Writing catcam-archive.service and .timer"
+log "Writing catcam-archive and catcam-analyze services and timers"
 # ProtectSystem=strict makes everything but ReadWritePaths read-only, which is
 # why the checkout gets no .pyc files (PYTHONDONTWRITEBYTECODE) and the
 # venv was built above rather than at run time.
 cat > /etc/systemd/system/catcam-archive.service <<EOF
 [Unit]
-Description=Cat Cam recordings archive: pull clips from the camera nodes
+Description=Cat Cam recordings archive: reconcile, check the cameras, prune
 After=network-online.target
 Wants=network-online.target
 
@@ -138,10 +139,40 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 # NTFY_TOPIC=... so a broken config.json can still alert. Optional.
 EnvironmentFile=-$DATA_DIR/archive.env
-ExecStart=$CHECKOUT/backend/.venv/bin/python -m catcam.archive sync
-# A backfill of a full window can run long; the lock keeps overlaps out,
-# so give it room rather than killing it mid-clip.
-TimeoutStartSec=4h
+ExecStart=$CHECKOUT/backend/.venv/bin/python -m catcam.archive maintain
+TimeoutStartSec=30min
+Nice=10
+CPUWeight=50
+IOSchedulingClass=idle
+MemoryMax=2G
+
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=$DATA_DIR
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+EOF
+
+# Phase 4: detection on pushed clips, a bounded batch a minute. Same user,
+# hardening and priority as maintain; they share archive.lock.
+cat > /etc/systemd/system/catcam-analyze.service <<EOF
+[Unit]
+Description=Cat Cam archive: detect cats and people in newly pushed clips
+
+[Service]
+Type=oneshot
+User=$SERVICE_USER
+Group=$SERVICE_USER
+WorkingDirectory=$CHECKOUT/backend
+Environment=CATCAM_DATA_DIR=$DATA_DIR
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-$DATA_DIR/archive.env
+ExecStart=$CHECKOUT/backend/.venv/bin/python -m catcam.archive analyze
+TimeoutStartSec=30min
 Nice=10
 CPUWeight=50
 IOSchedulingClass=idle
@@ -197,12 +228,24 @@ EOF
 
 cat > /etc/systemd/system/catcam-archive.timer <<'EOF'
 [Unit]
-Description=Run the Cat Cam archive sync every 10 minutes
+Description=Run Cat Cam archive maintenance every 30 minutes
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=10min
+OnUnitActiveSec=30min
 RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
+EOF
+
+cat > /etc/systemd/system/catcam-analyze.timer <<'EOF'
+[Unit]
+Description=Analyze newly pushed Cat Cam clips every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
 
 [Install]
 WantedBy=timers.target
@@ -211,6 +254,7 @@ EOF
 systemctl daemon-reload
 sync
 systemctl enable --now catcam-archive.timer
+systemctl enable --now catcam-analyze.timer
 # The server needs frontend/dist in the checkout, which `make deploy
 # HOSTS=jupiter` ships from the laptop; until then it serves the API only.
 systemctl enable --now catcam-server.service
@@ -225,9 +269,9 @@ has "cameras" and an "archive" block (see the spec's Configuration section):
 
 Useful commands (from the dev checkout):
   make archive-stats
-  make archive-sync ARGS="--dry-run"
-  make archive-sync ARGS="--camera venus --limit 5"
+  make archive-maintain
   make archive-logs
+  make analyze-logs
 
 By hand, python must run from $CHECKOUT/backend (the catcam package lives
 there and is not installed into the venv):

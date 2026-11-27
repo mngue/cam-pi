@@ -54,25 +54,18 @@ if changed scripts/install-service.sh; then
   steps+=("service")
 fi
 
-# scripts/deploy.sh ships the laptop's build here. Identical to what is being
-# served means there is nothing to swap, so drop it rather than restart.
-if [[ -d frontend/dist.new ]]; then
-  if [[ -d frontend/dist ]] && diff -rq frontend/dist frontend/dist.new >/dev/null; then
-    rm -rf frontend/dist.new
-  else
-    steps+=("frontend")
-  fi
-fi
+# The Pi serves no UI since phase 4; a build an older deploy left behind is junk.
+rm -rf frontend/dist frontend/dist.new frontend/dist.old
 
-if [[ "$OLD_REV" == "$NEW_REV" && ! -d frontend/dist.new ]] &&
+if [[ "$OLD_REV" == "$NEW_REV" ]] &&
   systemctl is-active --quiet catcam; then
   result "up-to-date"
   exit 0
 fi
 
-# Paths the running service never reads. Frontend source is here because its
-# build arrives separately as dist.new. Anything not listed restarts, so a new
-# runtime file errs towards a needless restart, never a stale service.
+# Paths the running service never reads. The whole frontend is here because
+# the Pi serves no UI. Anything not listed restarts, so a new runtime file errs
+# towards a needless restart, never a stale service.
 restart_free() {
   case "$1" in
     *.md | docs/* | .github/* | .claude/* | .gitignore | backend/tests/* | backend/scripts/* | frontend/*) return 0 ;;
@@ -82,7 +75,7 @@ restart_free() {
   esac
 }
 
-if [[ "$OLD_REV" != "$NEW_REV" && ! -d frontend/dist.new ]] &&
+if [[ "$OLD_REV" != "$NEW_REV" ]] &&
   systemctl is-active --quiet catcam; then
   needs_restart=0
   while IFS= read -r path; do
@@ -111,14 +104,6 @@ while [[ "$(mode)" == "recording" ]]; do
   sleep 5
   waited=$((waited + 5))
 done
-
-if [[ -d frontend/dist.new ]]; then
-  echo "==> Swapping in new frontend build"
-  rm -rf frontend/dist.old
-  [[ -d frontend/dist ]] && mv frontend/dist frontend/dist.old
-  mv frontend/dist.new frontend/dist
-  rm -rf frontend/dist.old
-fi
 
 echo "==> Restarting catcam"
 sudo systemctl restart catcam

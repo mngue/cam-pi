@@ -42,9 +42,6 @@ async def rig(tmp_path):
     pi_transport = httpx.ASGITransport(app=pi)
     # Stand in for the lifespan: the relay reads app.state.http.
     app.state.http = httpx.AsyncClient(transport=pi_transport, base_url="http://venus:8000")
-    from catcam.server.relay import forward_saved
-
-    app.state.forward_saved = lambda camera, rid, saved: forward_saved(app.state.http, camera, rid, saved)
     with ArchiveIndex(config.db_path) as index:
         index.upsert(index_row("venus", NOW))
         index.record_success("venus", NOW.isoformat(timespec="seconds"))
@@ -130,13 +127,26 @@ async def test_snapshot_status_settings_and_start_are_relayed(rig):
     assert (await browser.get("/cameras/venus/resources/daily-report")).json()["date"] == "2026-10-29"
 
 
-async def test_saved_is_forwarded_to_the_pi(rig):
+async def test_saved_stays_on_jupiter(rig):
     browser, pi, _ = rig
 
     response = await browser.post("/cameras/venus/recordings/" + NOW.strftime("%Y-%m-%d_%H-%M-%S") + "/saved", json={"saved": True})
 
     assert response.status_code == 200
-    assert pi.saved == [(NOW.strftime("%Y-%m-%d_%H-%M-%S"), True)]
+    assert pi.saved == []
+
+
+async def test_delete_is_forwarded_to_the_pi(rig):
+    browser, pi, app = rig
+    from catcam.server.relay import forward_delete
+
+    app.state.forward_delete = lambda camera, ids: forward_delete(app.state.http, camera, ids)
+    rid = NOW.strftime("%Y-%m-%d_%H-%M-%S")
+
+    response = await browser.request("DELETE", "/cameras/venus/recordings", json=[rid])
+
+    assert response.status_code == 200 and response.json()["deleted"] == [rid]
+    assert pi.deleted == [[rid]]
 
 
 async def test_unreachable_pi_is_502_but_archive_routes_still_work(rig):

@@ -37,12 +37,16 @@ type SubjectFilter = "all" | "human" | "cat" | "saved";
 interface Props {
   onSelect: (recording: Recording) => void;
   baseUrl?: string;
-  // The archive keeps clips by retention and answers DELETE with 405, so
-  // the bulk-delete controls are hidden there.
-  canDelete?: boolean;
   // The all-cameras feed: rows carry camera_name, and the thumbnail lives
   // under that camera's own prefix rather than baseUrl.
   cameraUrlFor?: (recording: Recording) => string;
+}
+
+// Ids are unique per camera only, so the feed keys rows by camera too.
+function rowKey(recording: Recording): string {
+  return recording.camera_id
+    ? `${recording.camera_id}/${recording.id}`
+    : recording.id;
 }
 
 function formatSize(bytes: number): string {
@@ -82,12 +86,7 @@ function RowSkeletons({ count = 3 }: { count?: number }) {
   );
 }
 
-function RecordingList({
-  onSelect,
-  baseUrl = "",
-  canDelete = true,
-  cameraUrlFor,
-}: Props) {
+function RecordingList({ onSelect, baseUrl = "", cameraUrlFor }: Props) {
   const [visibleRecordings, setVisibleRecordings] = useState<Recording[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState(false);
@@ -133,7 +132,8 @@ function RecordingList({
   );
   const baseRecordings = recordingsData ? fetchedRecordings : visibleRecordings;
   const recordings = useMemo(
-    () => baseRecordings.filter((recording) => !deletingIds.has(recording.id)),
+    () =>
+      baseRecordings.filter((recording) => !deletingIds.has(rowKey(recording))),
     [baseRecordings, deletingIds],
   );
   // Saved recordings are protected from deletion, so they cannot be selected.
@@ -141,11 +141,8 @@ function RecordingList({
     () => recordings.filter((recording) => !recording.saved),
     [recordings],
   );
-  const selectedIds = useMemo(
-    () =>
-      selectable
-        .filter((recording) => selected.has(recording.id))
-        .map((recording) => recording.id),
+  const selectedRows = useMemo(
+    () => selectable.filter((recording) => selected.has(rowKey(recording))),
     [selectable, selected],
   );
   const loading = recordings.length === 0 && isLoading;
@@ -188,13 +185,13 @@ function RecordingList({
   };
 
   const selectAll = () => {
-    const allSelected = selectable.every((r) => selected.has(r.id));
+    const allSelected = selectable.every((r) => selected.has(rowKey(r)));
     setSelected((prev) => {
       const next = new Set(prev);
       if (allSelected) {
-        selectable.forEach((r) => next.delete(r.id));
+        selectable.forEach((r) => next.delete(rowKey(r)));
       } else {
-        selectable.forEach((r) => next.add(r.id));
+        selectable.forEach((r) => next.add(rowKey(r)));
       }
       return next;
     });
@@ -206,11 +203,19 @@ function RecordingList({
   };
 
   const deleteSelected = async () => {
-    if (selectedIds.length === 0) return;
-    const ids = selectedIds;
-    setDeletingIds(new Set(ids));
+    if (selectedRows.length === 0) return;
+    // One request per camera: in the feed each row deletes under its own
+    // camera's prefix.
+    const batches = new Map<string, string[]>();
+    for (const rec of selectedRows) {
+      const url = cameraUrlFor?.(rec) ?? baseUrl;
+      batches.set(url, [...(batches.get(url) ?? []), rec.id]);
+    }
+    setDeletingIds(new Set(selectedRows.map(rowKey)));
     try {
-      await deleteMutation.mutateAsync(ids);
+      await deleteMutation.mutateAsync(
+        [...batches].map(([url, ids]) => ({ baseUrl: url, ids })),
+      );
       setDeleteRefreshing(true);
       await refreshRecordings();
       setSelected(new Set());
@@ -438,31 +443,29 @@ function RecordingList({
     <div>
       {renderHeader(
         <>
-          {editing && selectedIds.length > 0 && (
+          {editing && selectedRows.length > 0 && (
             <Button
               variant="destructive"
               size="sm"
               onClick={deleteSelected}
               disabled={deleting}
             >
-              {deleting ? "Deleting..." : `Delete (${selectedIds.length})`}
+              {deleting ? "Deleting..." : `Delete (${selectedRows.length})`}
             </Button>
           )}
-          {canDelete && (
-            <Button
-              variant={editing ? "secondary" : "outline"}
-              size="sm"
-              onClick={toggleEditing}
-            >
-              {editing ? "Done" : "Edit"}
-            </Button>
-          )}
+          <Button
+            variant={editing ? "secondary" : "outline"}
+            size="sm"
+            onClick={toggleEditing}
+          >
+            {editing ? "Done" : "Edit"}
+          </Button>
         </>,
       )}
       {filterDrawer}
       {editing && selectable.length > 1 && (
         <Button variant="ghost" size="sm" className="mb-2" onClick={selectAll}>
-          {selectable.every((r) => selected.has(r.id))
+          {selectable.every((r) => selected.has(rowKey(r)))
             ? "Deselect all"
             : "Select all"}
         </Button>
@@ -470,11 +473,11 @@ function RecordingList({
       <ul className="space-y-1">
         {recordings.map((rec) => (
           <li
-            key={rec.id}
+            key={rowKey(rec)}
             className={cn(
               "flex items-center gap-2 rounded-lg border border-transparent",
               editing &&
-                selected.has(rec.id) &&
+                selected.has(rowKey(rec)) &&
                 !rec.saved &&
                 "border-destructive/60 bg-destructive/10",
             )}
@@ -482,9 +485,9 @@ function RecordingList({
             {editing && (
               <Checkbox
                 className="ml-2"
-                checked={selected.has(rec.id) && !rec.saved}
+                checked={selected.has(rowKey(rec)) && !rec.saved}
                 disabled={rec.saved}
-                onCheckedChange={() => toggleSelect(rec.id)}
+                onCheckedChange={() => toggleSelect(rowKey(rec))}
                 aria-label={`Select recording ${formatTimestamp(rec.timestamp)}`}
               />
             )}

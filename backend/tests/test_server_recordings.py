@@ -31,14 +31,14 @@ def server(tmp_path):
     app = create_app(config, CAMERAS)
     forwarded = []
 
-    async def forward(camera, rid, saved):
+    async def forward(camera, ids):
         if camera["id"] == "pi4cam":
             raise ConnectionError("pi4cam is off")
-        forwarded.append((camera["id"], rid, saved))
+        forwarded.append((camera["id"], ids))
 
     with loopback_client(app) as client:
         # After the lifespan, which installs the real relay hook.
-        app.state.forward_saved = forward
+        app.state.forward_delete = forward
         yield client, config, forwarded
 
 
@@ -169,7 +169,7 @@ def test_unanalyzed_clip_has_no_detections_and_may_lack_a_thumbnail(server):
     assert client.get(f"/cameras/venus/recordings/{rid}/thumbnail").status_code == 404
 
 
-def test_saved_writes_the_archive_and_forwards(server):
+def test_saved_writes_the_archive(server):
     client, config, forwarded = server
     r = index_row("venus", NOW)
     seed(config, [r])
@@ -178,7 +178,6 @@ def test_saved_writes_the_archive_and_forwards(server):
 
     assert response.status_code == 200
     assert response.json()["saved"] is True
-    assert forwarded == [("venus", r["id"], True)]
     with ArchiveIndex(config.db_path) as index:
         row = index.get("venus", r["id"])
         assert row["saved"] is True and row["saved_by_server"] is True
@@ -186,20 +185,47 @@ def test_saved_writes_the_archive_and_forwards(server):
     assert client.post("/cameras/venus/recordings/2020-01-01_00-00-00/saved", json={"saved": True}).status_code == 404
 
 
-def test_saved_still_succeeds_when_the_pi_is_off(server):
+def test_delete_tombstones_removes_and_forwards_skipping_saved(server):
+    client, config, forwarded = server
+    keep = index_row("venus", NOW - timedelta(minutes=1), saved=True)
+    gone = index_row("venus", NOW - timedelta(minutes=2))
+    seed(config, [keep, gone])
+    for r in (keep, gone):
+        write_clip(config, "venus", r["id"])
+
+    response = client.request("DELETE", "/cameras/venus/recordings",
+                              json=[gone["id"], keep["id"], gone["id"], "../etc", "2020-01-01_00-00-00"])
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": [gone["id"]], "skipped": [keep["id"]]}
+    assert forwarded == [("venus", [gone["id"]])]
+    assert not (config.clips_dir / "venus" / gone["id"]).exists()
+    assert (config.clips_dir / "venus" / keep["id"]).exists()
+    with ArchiveIndex(config.db_path) as index:
+        assert index.get("venus", gone["id"]) is None and index.is_pruned("venus", gone["id"])
+        assert index.get("venus", keep["id"]) is not None
+    assert [r["id"] for r in client.get("/cameras/venus/recordings").json()["recordings"]] == [keep["id"]]
+
+
+def test_delete_still_succeeds_when_the_pi_is_off(server):
     client, config, forwarded = server
     r = index_row("pi4cam", NOW)
     seed(config, [r])
+    write_clip(config, "pi4cam", r["id"])
 
-    response = client.post(f"/cameras/pi4cam/recordings/{r['id']}/saved", json={"saved": True})
+    response = client.request("DELETE", "/cameras/pi4cam/recordings", json=[r["id"]])
 
-    assert response.status_code == 200 and response.json()["saved"] is True
+    assert response.status_code == 200 and response.json()["deleted"] == [r["id"]]
     assert forwarded == []
 
 
-def test_delete_is_not_allowed(server):
-    client, _, _ = server
-    assert client.request("DELETE", "/cameras/venus/recordings", json=["x"]).status_code == 405
+def test_delete_with_nothing_to_delete_forwards_nothing(server):
+    client, _, forwarded = server
+    assert client.request("DELETE", "/cameras/venus/recordings", json=["2020-01-01_00-00-00"]).json() == {
+        "deleted": [], "skipped": [],
+    }
+    assert forwarded == []
+    assert client.request("DELETE", "/cameras/nope/recordings", json=[]).status_code == 404
 
 
 # -- regressions from the review ------------------------------------------

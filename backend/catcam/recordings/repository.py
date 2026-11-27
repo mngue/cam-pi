@@ -4,8 +4,9 @@ The DB lives next to the recordings directory and is the authoritative source
 for the recordings list. Videos, thumbnails, and detection frame JPEGs stay on
 disk; only metadata is stored here.
 
-Per-Pi: each Pi runs its own backend with its own recordings.db. There is no
-cross-node sync.
+Per-Pi: each Pi runs its own backend with its own recordings.db. Since phase
+4 it is also the upload queue: a recording is waiting for jupiter while
+uploaded_at is NULL (catcam/upload/).
 """
 
 from __future__ import annotations
@@ -80,6 +81,16 @@ CREATE INDEX IF NOT EXISTS idx_resource_samples_ts ON resource_samples(timestamp
 _SAVED_INDEX = (
     "CREATE INDEX IF NOT EXISTS idx_rec_saved_ts ON recordings(timestamp DESC) WHERE saved = 1"
 )
+_PENDING_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_rec_pending ON recordings(timestamp) WHERE uploaded_at IS NULL"
+)
+
+#: upload_result values that mean jupiter has the clip or never wants it, so
+#: delete_after_upload may remove the Pi's copy. "rejected" is not one:
+#: jupiter refused that clip as broken, so it is kept for retention_days (or
+#: until the disk is low) for a person to look at, never deleted early.
+DONE_UPLOAD_RESULTS = ("stored", "have", "declined")
+FINISHED_UPLOAD_RESULTS = DONE_UPLOAD_RESULTS + ("rejected",)
 
 
 _conn: sqlite3.Connection | None = None
@@ -112,6 +123,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE recordings ADD COLUMN saved INTEGER NOT NULL DEFAULT 0")
         logger.info("Added recordings.saved column")
     conn.execute(_SAVED_INDEX)
+    if "uploaded_at" not in columns:
+        conn.execute("ALTER TABLE recordings ADD COLUMN uploaded_at TEXT")
+        conn.execute("ALTER TABLE recordings ADD COLUMN upload_result TEXT")
+        logger.info("Added recordings.uploaded_at and upload_result columns")
+    conn.execute(_PENDING_INDEX)
 
 
 def close_db() -> None:
@@ -375,3 +391,72 @@ def delete_recording(recording_id: str) -> None:
         _require_conn().execute(
             "DELETE FROM recordings WHERE id = ?", (recording_id,)
         )
+
+
+# -- the upload queue (phase 4) -------------------------------------------------
+
+
+def pending_uploads(limit: int) -> list[dict]:
+    """Recordings not yet handled by jupiter, newest first."""
+    with _lock:
+        rows = _require_conn().execute(
+            "SELECT id, timestamp, size, has_thumbnail, analyzed, has_human, has_cat, saved "
+            "FROM recordings WHERE uploaded_at IS NULL ORDER BY timestamp DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+    return [_row_to_recording(r) for r in rows]
+
+
+def pending_upload_count() -> int:
+    with _lock:
+        row = _require_conn().execute(
+            "SELECT COUNT(*) FROM recordings WHERE uploaded_at IS NULL"
+        ).fetchone()
+    return int(row[0])
+
+
+def mark_uploaded(recording_id: str, result: str, at: str) -> None:
+    """Take a recording off the queue: stored, have, declined or rejected."""
+    with _lock:
+        _require_conn().execute(
+            "UPDATE recordings SET uploaded_at = ?, upload_result = ? WHERE id = ?",
+            (at, result, recording_id),
+        )
+
+
+def _ids_with_result(results: tuple[str, ...]) -> set[str]:
+    marks = ",".join("?" * len(results))
+    with _lock:
+        rows = _require_conn().execute(
+            f"SELECT id FROM recordings WHERE upload_result IN ({marks})", results
+        ).fetchall()
+    return {r["id"] for r in rows}
+
+
+def uploaded_ids() -> set[str]:
+    """Recordings jupiter has (or never wants): delete_after_upload may remove them."""
+    return _ids_with_result(DONE_UPLOAD_RESULTS)
+
+
+def finished_upload_ids() -> set[str]:
+    """Recordings the queue is done with, rejected ones included: age and
+    low disk may remove them like any clip on a Pi that doesn't push."""
+    return _ids_with_result(FINISHED_UPLOAD_RESULTS)
+
+
+def rejected_upload_count() -> int:
+    with _lock:
+        row = _require_conn().execute(
+            "SELECT COUNT(*) FROM recordings WHERE upload_result = 'rejected'"
+        ).fetchone()
+    return int(row[0])
+
+
+def upload_marks() -> dict[str, tuple[str, str]]:
+    """{id: (uploaded_at, upload_result)} for every finished recording, so a
+    rebuild of the index can carry the queue state across."""
+    with _lock:
+        rows = _require_conn().execute(
+            "SELECT id, uploaded_at, upload_result FROM recordings WHERE uploaded_at IS NOT NULL"
+        ).fetchall()
+    return {r["id"]: (r["uploaded_at"], r["upload_result"]) for r in rows}

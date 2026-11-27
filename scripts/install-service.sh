@@ -20,7 +20,6 @@ After=network.target
 Type=simple
 User=$(whoami)
 WorkingDirectory=${PROJECT_DIR}
-Environment=SKIP_BUILD=1
 ${NTFY_TOPIC:+Environment=NTFY_TOPIC=${NTFY_TOPIC}}
 ${CATCAM_ALLOWED_NETWORKS:+Environment=CATCAM_ALLOWED_NETWORKS=${CATCAM_ALLOWED_NETWORKS}}
 ExecStart=${PROJECT_DIR}/scripts/run.sh

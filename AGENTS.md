@@ -4,7 +4,7 @@ This file provides guidance to agents when working with code in this repository.
 
 ## Project Overview
 
-Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAPI backend controls a picamera2 camera through a state machine, React frontend provides live MJPEG viewing and recording playback. Motion clips include configurable video/audio pre-roll. Deployed as a systemd service, accessed remotely via Tailscale. There is no password; access control is a network-level IP allowlist in front of every route (see Access control).
+Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. Each Pi runs a FastAPI backend that controls a picamera2 camera through a state machine and pushes every finished clip to jupiter, the home server, which keeps the archive, runs detection and serves the React frontend (live MJPEG relayed from the Pi, recordings from the archive). Motion clips include configurable video/audio pre-roll. Deployed as systemd services, accessed remotely via Tailscale. There is no password; access control is a network-level IP allowlist in front of every route (see Access control).
 
 ## Commands
 
@@ -12,9 +12,9 @@ Raspberry Pi security camera ("Cat Cam") with motion-triggered recording. FastAP
 
 ```bash
 make install-backend-pi   # On Raspberry Pi: apt camera bindings + uv venv with system site packages
-make run                  # Builds frontend, starts full app on :8000
-make run-no-build         # Starts full app without rebuilding frontend
-make dev                  # Starts backend and frontend dev servers
+make run                  # Starts the camera node API on :8000 (the UI is jupiter's)
+make dev                  # On a Pi: the camera node API with reload on :8000
+make dev-server           # jupiter's UI server on :8000 against a seeded fake archive (see Dev server)
 ```
 
 ### Frontend (React + Vite + TypeScript)
@@ -38,21 +38,22 @@ cd backend && uv run uvicorn catcam.app:app --host 0.0.0.0 --port 8000
 ### Deploy (from the laptop)
 
 ```bash
-make deploy                   # Build the frontend once, update every Pi in DEPLOY_HOSTS
+make deploy                   # Build the frontend once (for jupiter), update every host in DEPLOY_HOSTS
 make deploy HOSTS=officepi    # Update just one (or a quoted list)
 make setup-pi HOST=newpi      # Bootstrap a new camera Pi, then deploy to it
 ```
 
 The laptop is the build machine. `scripts/deploy.sh` refuses unless `HEAD` is a clean `origin/main`,
-builds `frontend/dist` locally, rsyncs it to each Pi as `frontend/dist.new`, and runs the `make update` steps
-there over SSH, one Pi at a time, then prints a result line per host. The Pis need no Node or pnpm.
+builds `frontend/dist` locally for jupiter (the only host that serves the UI), and runs the
+`make update` steps on each Pi over SSH, one at a time, then prints a result line per host. The Pis
+get code only and need no Node or pnpm.
 
 `make update` (on a Pi) runs `git pull --ff-only`, then the freshly pulled `scripts/update.sh`, which
-does only what the change needs: `make install-apt` if `APT_PACKAGES` changed, `uv sync`, the unit
-rewrite if `install-service.sh` changed, and the `dist.new` swap (discarded when identical). It waits
+does only what the change needs: `make install-apt` if `APT_PACKAGES` changed, `uv sync`, and the unit
+rewrite if `install-service.sh` changed. It waits
 for any recording in progress to finish before `systemctl restart` (restarting kills FFmpeg mid-clip),
 gives up without restarting after 5 minutes, and checks `/status` answers afterwards. When every pulled
-path is one the service never reads (`restart_free` in `update.sh`: docs, tests, frontend source,
+path is one the service never reads (`restart_free` in `update.sh`: docs, tests, the whole frontend,
 deploy tooling), it skips the restart; add a path there only if the running service cannot read it.
 
 Every Pi keeps the repo at `~/dev/cam-pi`; deploy relies on that fixed path.
@@ -75,14 +76,37 @@ Backend tests live in `backend/tests/` and run with `cd backend && uv run pytest
 
 ### jupiter (the archive)
 
-jupiter is the home server that pulls each camera's last 30 days of clips (plus saved clips) into
-`/srv/catcam` every 10 minutes, as phase 1 of making it the main store: see
-`docs/superpowers/specs/2026-10-27-jupiter-main-store-design.md` and the plan next to it. The code is
-`backend/catcam/archive/`, which only ever GETs from the nodes and must not import `catcam.camera`
-or `catcam.state` (`tests/test_package_boundaries.py`). It runs as the `catcam` system user from its
-own checkout at `/opt/catcam` on a uv-managed Python 3.13, never the system interpreter, under a
-hardened oneshot unit. `CATCAM_DATA_DIR` points it at `/srv/catcam`; only this package reads the
-variable in phase 1, so nothing a Pi runs changes.
+jupiter is the home server that holds every camera's clips in `/srv/catcam` and is the only UI.
+It was built in four phases, whose specs are in `docs/superpowers/specs/`: phase 1 pulled clips
+from the Pis (`2026-10-27-jupiter-main-store-design.md`), phase 2 served the UI from the archive,
+phase 3 moved detection there, and phase 4 (`2026-10-29-jupiter-push-design.md`, with
+`2026-10-29-headless-pis-design.md`) reversed the clip arrow: **the Pis push, the pull is gone, and
+push is the only way a clip reaches jupiter.** The code is `backend/catcam/archive/` (the archive)
+and `backend/catcam/server/` (the web app), which must not import `catcam.camera` or `catcam.state`
+(`tests/test_package_boundaries.py`). Everything runs as the `catcam` system user from its own
+checkout at `/opt/catcam` on a uv-managed Python 3.13, never the system interpreter, under hardened
+units. `CATCAM_DATA_DIR` points them at `/srv/catcam`.
+
+Ingest (`server/ingest.py`, on the :8100 app): a Pi `POST`s `/ingest/<camera>/check` with up to 200
+ids and gets `have`/`want`/`decline`; `PUT`s each wanted clip's `video.mp4` and `thumbnail_sm.jpg`
+(raw, streamed, verified against `X-Content-SHA256`) into `<id>.incoming/`; then `POST`s `commit`,
+which writes `meta.json`, renames the folder into place and indexes the row with
+`ArchiveIndex.insert_unless_pruned`, one SQL statement that inserts nothing for a tombstoned clip.
+**A tombstone always wins**: a clip deleted on jupiter is declined (`410`) if a Pi ever sends it
+again, even mid-upload, and reconcile never revives one. A request is accepted for a camera only
+from that camera's own tailnet address, `upload_from` on its entry in `/srv/catcam/config.json`
+(a string or a list); anything else is `403`. There is no credential. If a Pi is re-added to the
+tailnet with a new address, update that line and restart `catcam-server`.
+
+Two timers: `catcam-archive` runs `python -m catcam.archive maintain` every 30 minutes (reconcile
+each camera's folders, remove staging older than an hour, read each Pi's `/status` and record it
+as failing when it is unreachable, has no `upload` block, was refused (`forbidden`) or has clips
+waiting over an hour, then retention, then the once-a-day camera alert after `alert_after_hours`);
+`catcam-analyze` runs `analyze` every minute (at most `analysis_batch` pending clips, model loaded
+only when there is work, a missing model is a warning, and "Cat on <camera>" is posted only for
+clips recorded in the last hour). Both take `archive.lock`. jupiter owns the saved flag: a push
+carries the Pi's flag once at commit and the UI changes it from then on; nothing is forwarded to
+the Pi except Delete.
 
 Phase 2 (`docs/superpowers/specs/2026-10-29-jupiter-server-design.md`) adds `backend/catcam/server/`:
 a second FastAPI app, `catcam.server.app:app`, on port 8100 that serves the same UI from the archive.
@@ -92,41 +116,43 @@ come from `archive.db` and `clips/` (`archive_routes.py`) while `/stream`, `/str
 `/snapshot`, `/status`, `/settings`, `/recordings/start` and `/resources/*` are relayed to the Pi
 (`relay.py`, one upstream connection per browser viewer so the Pi's `viewer_count` stays true; an
 off Pi is a 502 and its recordings still list). `GET /recordings` with no camera is the all-cameras
-feed, which the dashboard shows as an "All cameras" card when `/status` reports `role: "archive"`.
-Saving writes the archive (`saved_by_server`, which the sync then stops mirroring) and forwards to
-the Pi; `DELETE` is 405, retention is the policy. Every router is included before
-`mount_static_frontend`, whose catch-all would shadow anything after it.
+feed, shown as an "All cameras" card when there is more than one camera. Saving writes the archive
+only. `DELETE /cameras/<id>/recordings` (phase 4) tombstones each unsaved clip, removes its folder
+and forwards the ids to the Pi as a best effort; the feed sends one delete per camera, since ids
+are unique per camera only. Every router is included before `mount_static_frontend`, whose
+catch-all would shadow anything after it.
 
 ```bash
-make install-jupiter   # sudo: user, checkout, Python, archive timer, server unit (idempotent)
+make install-jupiter   # sudo: user, checkout, Python, maintain and analyze timers, server unit (idempotent)
 make update-jupiter    # pull /opt/catcam, sync deps, install a staged frontend, restart the server
 make deploy HOSTS=jupiter   # from the laptop: build the frontend, stage it on jupiter, update
-make archive-stats     # clips, bytes and sync state per camera
+make archive-stats     # clips, bytes and camera state per camera
+make archive-maintain  # a maintain run now (ARGS="--camera venus")
+make archive-analyze   # detection by hand: ARGS="--compare --since <day>", "--force"
 make archive-logs      # journalctl -u catcam-archive -f
+make analyze-logs      # journalctl -u catcam-analyze -f
 make server-logs       # journalctl -u catcam-server -f
-make archive-analyze   # detection by hand: ARGS="--compare --since <day>" before a Pi turns inference off
 ```
 
 Phase 3 (`docs/superpowers/specs/2026-10-29-jupiter-detection-design.md`): jupiter runs the same
-YOLO11n detector on every clip it stores, inside the sync right after the copy (`archive/analyze.py`,
-48 ms a frame on the i5 against ~600 ms on a Pi 4), writes detections to `archive.db` tables
-(`detection_frames`, `detections`, migrated once from the copied `detections.json` files), promotes
-`thumbnail_sm.jpg` under the same `?v=` contract, and posts "Cat on <camera>" to ntfy with the Pi's
-cooldown. `recordings.analyzed_by` is `node` or `jupiter`; the node's later analysis never overwrites
-jupiter's. The Pis' only change is `inference_enabled: false`, a setting flipped per Pi from the UI
-after a day of `--compare` agreement. It builds its own `ArchiveOnnxBackend` (model path, 2-thread
-cap): `detection.get_detector()` reads the Pi's settings and is never called here.
+YOLO11n detector on every clip it stores (`archive/analyze.py`, 48 ms a frame on the i5 against
+~600 ms on a Pi 4), writes detections to `archive.db` tables (`detection_frames`, `detections`,
+migrated once from the `detections.json` files the pull copied), promotes `thumbnail_sm.jpg` under
+the same `?v=` contract, and posts "Cat on <camera>" to ntfy with the Pi's cooldown.
+`recordings.analyzed_by` is `node` or `jupiter`. Both Pis have `inference_enabled: false`. It builds
+its own `ArchiveOnnxBackend` (model path, 2-thread cap): `detection.get_detector()` reads the Pi's
+settings and is never called here.
 
 `/srv/catcam` is `catcam:catcam` mode 750 and `michael` is not in the group, so footage there is
 unreadable to dev sessions by design. Edit `/srv/catcam/config.json` with `sudoedit`.
 
 ## Architecture
 
-Every Pi runs the same app shape: FastAPI backend, camera API, recordings API,
-and the built React frontend. A Pi with an empty `cameras` array in `backend/config.json` behaves as a
-single-camera node. A Pi with one or more entries in the `cameras` array behaves as the hub UI and
-lists the configured camera nodes. There is no separate camera-only deployment
-path.
+Every Pi runs the same app: a FastAPI camera node API on :8000 (`catcam.app:app`) with no UI and
+no hub. `GET /` is a one-line text page pointing at jupiter; the camera list lives only in jupiter's
+`/srv/catcam/config.json`. A Pi with an `upload` block in its `backend/config.json` pushes every
+finished clip to jupiter (`catcam/upload/`, below); without one it only records. The recordings
+read routes stay on the Pi for its own analyzer and for a browser pointed straight at it.
 
 ### State Machine (`backend/catcam/state/machine.py`)
 
@@ -146,23 +172,24 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 
 ### Backend modules
 
-- **catcam/app.py**: FastAPI app entrypoint, lifespan hooks, route registration
-- **catcam/api/static.py**: Serves the built frontend from `frontend/dist/` (`/assets` mount plus the `/{path}` catch-all)
+- **catcam/app.py**: The camera node's FastAPI app: lifespan hooks (camera, state machine, the upload worker when configured), route registration, the text `GET /`
+- **catcam/api/static.py**: Serves the built frontend from `frontend/dist/` (`/assets` mount plus the `/{path}` catch-all); used by jupiter's server only
 - **catcam/api/range_response.py**: HTTP Range responses for MP4 playback
-- **catcam/api/routes/**: API endpoints for streaming, status, recordings, settings, cameras, and resource monitoring
+- **catcam/api/routes/**: API endpoints for streaming, status, recordings, settings, and resource monitoring
 - **catcam/api/middleware.py**: IP allowlist in front of every route (see Access control)
-- **catcam/config/**: `settings.py` (below), `store.py` (`config.json`, see Key Configuration), `camera_registry.py` (the `cameras` block and hub-to-node health checks over httpx), `export.py` (`make export-config`)
+- **catcam/config/**: `settings.py` (below), `store.py` (`config.json`, see Key Configuration), `export.py` (`make export-config`)
+- **catcam/upload/**: The Pi's push to jupiter (phase 4). `config.py` reads the top-level `upload` block, `client.py` speaks the `/ingest` routes and turns status codes into exceptions (`Forbidden` stops the worker, `AlreadyStored`/`Declined` mark the clip, `Retryable` backs off 30 s to 10 min, `Rejected` gives up on that clip), `worker.py` is the daemon thread: newest pending clips through `check`, then hash, `PUT`, `commit`, mark, waiting while anyone is watching and aborting a transfer between 256 KB chunks if a viewer appears. The queue is `recordings.db` (`uploaded_at IS NULL`; `upload_result` is `stored`, `have`, `declined` or `rejected`). `/status` gains `upload: {enabled, pending, last_success_at, last_error, paused}`. The package never imports `catcam.camera` or `catcam.state`; it takes `viewer_count` as a callable, so its tests run it against jupiter's real ingest app under a threaded uvicorn (`tests/upload_rig.py`)
 - **catcam/monitoring/health.py**, **resources.py**, **resource_repository.py**: Health reported by `/status`, and resource sampling/history behind `/resources/*`
 - **catcam/state/notifications.py**: ntfy.sh motion notifications (`ntfy_topic`, `notification_cooldown`)
 - **catcam/camera/**: Picamera2 singleton wrapper, camera hardware setup, JPEG capture/MJPEG streaming, circular H.264 video pre-roll, rolling PCM audio pre-roll via `arecord`, and FFmpeg MP4 muxing
 - **catcam/monitoring/motion.py**: OpenCV frame differencing (downscale to 320x240, Gaussian blur, threshold at 25.0 pixel diff / 0.5% area). Changes inside `motion_ignore_zones` (normalized `{x, y, w, h}` rectangles, max 20, validated in `settings.py` on PATCH and on load) are blacked out of both frames before the blur (masking only after it lets the 21px kernel smear in-zone motion across the zone edge) and out of the thresholded diff; the min-area percentage stays relative to the whole frame, so masking does not change how large a subject must be elsewhere. The mask is cached until the zones change
 - **catcam/monitoring/detection.py**: YOLO11n person/cat detector behind two backends that share one `_postprocess`. `get_detector()` tries `_EdgeTpuBackend` (Coral USB Accelerator, int8 TFLite, 640 input by default, through `ai-edge-litert` + `libedgetpu.so.1`) and falls back to `_OnnxBackend` (640 float ONNX on the CPU) on any failure, logging why. There is no setting for this; plugging in the Coral and restarting is the switch. `warm_detector()` loads it in the background at startup so `/status` can report `inference_backend`
-- **catcam/state/machine.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, and disk space management (auto-deletes oldest recordings when <1GB free, never saved ones)
+- **catcam/state/machine.py**: State machine, viewer tracking, monitoring loop (daemon thread), recording orchestration, and disk space management (auto-deletes oldest recordings when <1GB free, never saved ones). On a pushing Pi the cleanup waits for jupiter: `retention_days` and the low-disk rule delete only clips jupiter has confirmed, an unconfirmed clip goes only below 256 MB free and is logged as a loss, and with `upload.delete_after_upload` on, confirmed clips older than `keep_local_days` (2) go first
 - **catcam/recordings/analyzer.py**: Post-recording analysis — samples frames from the finished clip, runs the subject detector, persists detections, promotes the thumbnail, and refreshes the stored size
 - **catcam/recordings/repository.py**: SQLite recording index used for listing/filtering recordings and metadata
 - **catcam/config/settings.py**: Persistent settings model and defaults
-- **catcam/server/**: jupiter's UI server (see jupiter above): `app.py` builds the app (`create_app` for tests; the module-level `app` resolves lazily so a broken config refuses to start uvicorn without breaking imports), `status.py` is `/cameras` and jupiter's own `/status`, `archive_routes.py` serves recordings from the archive, `relay.py` forwards the camera-only routes
-- **catcam/archive/**: The jupiter archive (see jupiter above): `config.py` reads `CATCAM_DATA_DIR` and `config.json` directly and refuses a broken file, `client.py` wraps the node GET routes, `index.py` is `archive.db` (keyset paging on `(ts, camera_id, id)`, tombstones, per-camera `sync_state`), `sync.py` copies one camera (reconcile, window listing, newest-first copy, analysis refresh, pause on a viewer), `retention.py` prunes by age then size, `alerts.py` posts to ntfy once a day per cause, `__main__.py` is `python -m catcam.archive {sync,stats}` under an flock
+- **catcam/server/**: jupiter's UI server (see jupiter above): `app.py` builds the app (`create_app` for tests; the module-level `app` resolves lazily so a broken config refuses to start uvicorn without breaking imports), `status.py` is `/cameras` and jupiter's own `/status`, `archive_routes.py` serves recordings from the archive and deletes them, `relay.py` forwards the camera-only routes and the delete, `ingest.py` takes the Pis' pushed clips
+- **catcam/archive/**: The jupiter archive (see jupiter above): `config.py` reads `CATCAM_DATA_DIR` and `config.json` directly and refuses a broken file (`page_size` and `analysis_grace_seconds`, the pull's keys, are ignored), `layout.py` is the clip folder layout shared by ingest, reconcile, analysis and the routes, `client.py` reads a node's `/status`, `index.py` is `archive.db` (keyset paging on `(ts, camera_id, id)`, tombstones, `insert_unless_pruned`, per-camera `sync_state`), `maintain.py` reconciles one camera and checks it is pushing, `retention.py` prunes by age then size, `alerts.py` posts to ntfy once a day per cause, `analyze.py` is the detector, `__main__.py` is `python -m catcam.archive {maintain,analyze,stats}` under an flock
 
 ### Recording pipeline
 
@@ -212,8 +239,11 @@ Motion detection runs in both STREAMING and MONITORING. The monitor loop calls `
 | `/recordings/{id}/saved` | POST | Save or unsave a recording (`{"saved": bool}`); `GET /recordings?saved=true` filters to them |
 | `/settings`        | GET    | Read backend settings                  |
 | `/settings`        | PATCH  | Update backend settings                |
-| `/cameras`         | GET    | List configured camera nodes           |
-| `/{path}`          | GET    | Serve frontend static files            |
+| `/`                | GET    | A text line pointing at jupiter; everything else is 404 |
+
+jupiter's `:8100` serves these under `/cameras/<id>/` (relayed or from the archive), plus
+`GET /cameras`, `GET /recordings` (the feed), `DELETE /cameras/<id>/recordings`, and the
+`/ingest/<camera>/...` routes the Pis push to (see jupiter).
 
 ### Access control
 
@@ -227,7 +257,8 @@ whose peer address falls outside the allowlist with a bare `403`:
 The check uses the real ASGI peer address and deliberately ignores `X-Forwarded-For`. Nothing
 proxies this app, so a forwarded header could only ever be a spoof. If a reverse proxy is ever
 put in front (Tailscale Serve, nginx), this middleware must be revisited — every request would
-then arrive from `127.0.0.1` and the allowlist would stop discriminating.
+then arrive from `127.0.0.1` and the allowlist would stop discriminating. The same goes for
+jupiter's `/ingest` routes, which identify each Pi by its peer address (`upload_from`).
 
 Private LAN ranges are **not** allowed by default. uvicorn binds `0.0.0.0:8000`, so without the
 allowlist the port is open to the whole home network; with no password, allowing those ranges
@@ -243,8 +274,15 @@ There is **no Vite proxy**, despite the two servers. In dev, `App.tsx` builds th
 `http://${window.location.hostname}:8000`, so the browser talks to the backend directly and Vite
 (port 3000) only serves the JS. Both ports must therefore be reachable from the browser.
 
-Since the camera hardware only exists on the Pi, run both dev servers there (`make dev`) and
-reach them from a laptop one of two ways:
+The frontend talks to jupiter's server, not a Pi's. For UI work, `make dev-server` seeds
+`backend/.dev-archive/` (git-ignored) with synthetic clips, drawn thumbnails and detection rows
+through `backend/scripts/seed_dev_archive.py` (`--fresh` to reseed), copying the real cameras'
+URLs from `backend/config.json` so the relayed routes reach the Pis, then runs
+`catcam.server.app:app` on :8000 against it; `make dev-frontend` is Vite. `/srv/catcam` is
+unreadable to dev sessions by design, so the seed is how the UI gets real-shaped data.
+
+For camera-side work the hardware only exists on the Pi: run `make dev` there (the node API
+with reload) and reach it from a laptop one of two ways:
 
 ```bash
 # SSH tunnel - works even with Tailscale down, backend sees 127.0.0.1
@@ -266,9 +304,10 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 - Recording duration: 30s default, configurable in settings
 - Pre-record duration: 5s default, configurable in settings
 - Audio device: auto-detected — `resolve_audio_device()` takes the first capture device from `arecord -l` (cached 30s, so a hot-plugged mic is picked up without a restart), since USB card numbers depend on probe order. It returns `plughw:N,M`, not `hw:`: both paths ask for 48kHz mono, and stereo-only mics (a Blue Yeti) refuse that on raw `hw:` instead of converting. Pre-roll audio uses an `arecord` PCM ring buffer, direct recordings use FFmpeg ALSA input (`catcam/camera/`)
-- Config file: `backend/config.json` holds everything an operator sets — `cameras` (empty means single-camera node) and `settings` (the flat keys the Settings modal edits). Git-ignored, written mode 600, owned by the app: the whole file is rewritten on Save, so comments do not survive. Managed by `catcam/config/store.py`, the only module that touches it. Writes go through a unique mode 600 temp file, fsync, then rename; unknown top-level keys survive a load/save round trip. A `config.json` that cannot be read or parsed is moved to `config.json.corrupt` (loudly logged) before the app rewrites it from defaults, so the camera registry stays recoverable. `store.load(migrate=False)` reads without triggering the migration — what `make export-config` uses
+- Config file: `backend/config.json` holds everything an operator sets — `settings` (the flat keys the Settings modal edits) and, on a pushing Pi, the `upload` block (below). A `cameras` block from the hub days is carried through unread. Git-ignored, written mode 600, owned by the app: the whole file is rewritten on Save, so comments do not survive. Managed by `catcam/config/store.py`, the only module that touches it. Writes go through a unique mode 600 temp file, fsync, then rename; unknown top-level keys survive a load/save round trip. A `config.json` that cannot be read or parsed is moved to `config.json.corrupt` (loudly logged) before the app rewrites it from defaults, so the camera registry stays recoverable. `store.load(migrate=False)` reads without triggering the migration — what `make export-config` uses
 - Access control: `IPAllowlistMiddleware` (`catcam/api/middleware.py`) guards every route, including the frontend. Tailscale ranges plus loopback; extend with `CATCAM_ALLOWED_NETWORKS`. Not stored in `config.json` — there is nothing per-node to configure. See Access control
-- Camera registry: lives in `config.json`'s `cameras` block; node URLs must use tailnet addresses so hub-to-node health checks pass the allowlist
+- Camera registry: lives only in jupiter's `/srv/catcam/config.json` `cameras` block. Each entry has `id`, `name`, `url` (a tailnet address, so jupiter's relay passes the Pi's allowlist) and `upload_from` (the Pi's tailnet address, or a list, which is what lets it push)
+- Upload (phase 4): a top-level `upload` block in the Pi's `config.json`, hand-edited over SSH: `{"enabled": true, "url": "http://jupiter:8100", "camera_id": "<its id on jupiter>", "delete_after_upload": false, "keep_local_days": 2}`. Absent or disabled means no thread and no requests; a malformed block is logged and treated as absent so a typo never stops recording. `delete_after_upload` is off by default: the Pi keeps a full copy until you turn it on, after which confirmed clips older than `keep_local_days` are deleted
 - Legacy `settings.json` and `cameras.json` are folded into `config.json` on first start and renamed `*.migrated`. The migration runs only when `config.json` is absent, and a module-level lock serializes it against concurrent loads and saves so two startup threads cannot both run it. An `auth` block from a pre-allowlist `config.json` is carried through untouched by the unknown-key passthrough, but nothing reads it — delete it by hand if you want the stale password gone
 - Other settings keys: `motion_detection_enabled`, `ntfy_topic` (falls back to the `NTFY_TOPIC` env var), `notification_cooldown` (300s), `daily_resource_report_enabled` / `daily_resource_report_time`, and `detection_confidence` (0.5). Ranges are in `VALIDATION_RANGES` in `settings.py`. `detection_confidence` has no control in the Settings modal and is read only when the detector singleton is created, so changing it needs a restart
 - Inference: `inference_enabled` (default on) gates the post-recording analyzer entirely — when off, no analyzer thread starts, the trigger frame stays as the thumbnail and `analyzed` stays false

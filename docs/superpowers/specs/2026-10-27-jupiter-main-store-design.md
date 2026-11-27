@@ -354,6 +354,11 @@ and whether settings are relayed or edited on the node directly.
 
 ## Phase 4: Pis push (outline)
 
+> Built as `2026-10-29-jupiter-push-design.md` (with `2026-10-29-headless-pis-design.md`), which
+> differs from this outline in two ways: the pull is deleted rather than kept as a reconciliation
+> (one writer, so a deleted clip never comes back), and the Pi is identified by its tailnet
+> address, not a token. This outline is kept as written.
+
 - After a clip is finalized, the Pi queues it and uploads oldest first to jupiter
   (`PUT /api/ingest/{camera_id}/{id}` with a SHA-256 header). jupiter writes to a temp path, verifies,
   indexes, and answers 201. The Pi records `uploaded_at` and deletes local clips beyond its buffer

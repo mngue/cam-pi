@@ -25,7 +25,7 @@ class Posts:
 
 def make(tmp_path, cooldown=300):
     config = ArchiveConfig(data_dir=tmp_path, clips_dir=tmp_path / "c", max_age_days=14, max_bytes=GIB,
-                           min_free_bytes=0, analysis_grace_seconds=0, page_size=10, alert_after_hours=6,
+                           min_free_bytes=0, alert_after_hours=6,
                            ntfy_topic="topic", notification_cooldown=cooldown)
     return config, ArchiveIndex(config.db_path)
 

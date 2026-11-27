@@ -8,9 +8,10 @@ Paging accepts both the archive's keyset cursor and the frontend's
 before=<timestamp>, so RecordingList works against jupiter unchanged and
 the all-cameras feed can use the cursor.
 
-Saving writes jupiter first and then forwards to the Pi so its cleanup
-keeps the copy; a Pi failure is logged, not surfaced. Delete is 405:
-retention is the delete policy here.
+Saving writes jupiter only: since phase 4 jupiter owns the flag, and the
+Pi's copy is temporary. Delete tombstones each unsaved clip and removes its
+folder, then forwards the ids to the Pi; ingest declines a tombstoned clip,
+so a deleted clip never comes back.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +31,7 @@ from pydantic import BaseModel
 
 from catcam.api.range_response import IMMUTABLE_CACHE, range_file_response
 from catcam.archive.index import epoch
-from catcam.archive.sync import DETECTIONS_NAME, FRAME_NAME, THUMBNAIL_NAME
+from catcam.archive.layout import DETECTIONS_NAME, FRAME_NAME, THUMBNAIL_NAME, is_valid_id
 from catcam.recordings.storage import safe_recording_dir
 
 logger = logging.getLogger(__name__)
@@ -65,7 +68,7 @@ def _clip_dir(request: Request, camera_id: str, rid: str) -> Path | None:
 
 def _api_row(row: dict[str, Any], camera_name: str, clips_dir: Path) -> dict[str, Any]:
     """An archive row in the node's /recordings shape, plus the camera."""
-    # The sync tolerates a 404 thumbnail (a clip from before thumbnails), so
+    # A clip can arrive without a thumbnail (one from before thumbnails), so
     # say so rather than hand the list a broken <img>.
     has_thumbnail = (clips_dir / row["camera_id"] / row["id"] / THUMBNAIL_NAME).is_file()
     return {
@@ -172,11 +175,46 @@ def list_camera_recordings(
 
 
 @router.delete("/cameras/{camera_id}/recordings")
-def delete_recordings(camera_id: str):
-    return JSONResponse(
-        status_code=405,
-        content={"error": "The archive keeps clips by retention; delete them on the camera instead"},
-    )
+async def delete_recordings(request: Request, camera_id: str, ids: list[str]):
+    """The node's DELETE /recordings, on the archive: {deleted, skipped}.
+    Saved clips are skipped, as on the Pi. Unknown or malformed ids are
+    neither deleted nor skipped."""
+    camera = _camera(request, camera_id)
+    if camera is None:
+        return _not_found("Camera")
+    camera_dir = request.app.state.config.clips_dir / camera_id
+    at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+    def delete() -> tuple[list[str], list[str]]:
+        deleted: list[str] = []
+        skipped: list[str] = []
+        with request.app.state.open_index() as index:
+            for rid in dict.fromkeys(ids):
+                clip_dir = safe_recording_dir(camera_dir, rid) if is_valid_id(rid) else None
+                row = index.get(camera_id, rid) if clip_dir is not None else None
+                if row is None:
+                    continue
+                if row["saved"]:
+                    skipped.append(rid)
+                    continue
+                # The tombstone first: if the folder removal fails or is
+                # killed, reconcile removes a tombstoned leftover. It takes
+                # no archive.lock, which analyze may hold for minutes.
+                index.prune(camera_id, rid, reason="user", at=at)
+                shutil.rmtree(clip_dir, ignore_errors=True)
+                deleted.append(rid)
+        return deleted, skipped
+
+    deleted, skipped = await run_in_threadpool(delete)
+    if deleted:
+        logger.info("%s: deleted %d clip(s) by request", camera_id, len(deleted))
+        forward = getattr(request.app.state, "forward_delete", None)
+        if forward is not None:
+            try:
+                await forward(camera, deleted)
+            except Exception as exc:  # noqa: BLE001 - best effort by design
+                logger.warning("%s: could not forward the delete of %d clip(s): %s", camera_id, len(deleted), exc)
+    return {"deleted": deleted, "skipped": skipped}
 
 
 @router.post("/cameras/{camera_id}/recordings/{recording_id}/saved")
@@ -189,19 +227,11 @@ async def set_recording_saved(request: Request, camera_id: str, recording_id: st
         with request.app.state.open_index() as index:
             return index.set_saved(camera_id, recording_id, body.saved)
 
-    # A SQLite write can wait busy_timeout (5 s) behind the sync's
+    # A SQLite write can wait busy_timeout (5 s) behind another writer's
     # transaction; off the event loop so every relayed stream doesn't stall.
     row = await run_in_threadpool(write)
     if row is None:
         return _not_found()
-    # Forward so the Pi's own cleanup keeps (or releases) its copy. The
-    # archive's flag is already written; a Pi that's off just misses it.
-    forward = getattr(request.app.state, "forward_saved", None)
-    if forward is not None:
-        try:
-            await forward(camera, recording_id, body.saved)
-        except Exception as exc:  # noqa: BLE001 - best effort by design
-            logger.warning("%s: could not forward saved=%s for %s: %s", camera_id, body.saved, recording_id, exc)
     return _api_row(row, camera.get("name", camera_id), request.app.state.config.clips_dir)
 
 
@@ -222,14 +252,14 @@ def get_detections(request: Request, camera_id: str, recording_id: str):
     if clip_dir is None:
         return _not_found()
     # From the tables (phase 3). A clip analyzed on the node and copied
-    # before the migration ran has rows only after the next sync; until
+    # before the migration ran has rows only after the next analyze run; until
     # then its detections.json is what there is.
     with request.app.state.open_index() as index:
         has_rows = index.has_detection_rows(camera_id, recording_id)
         payload = index.get_detections(camera_id, recording_id) if has_rows else None
     if payload is not None:
         return JSONResponse(content=payload)
-    # No rows: the file, if the sync copied one (a node-analyzed clip not yet
+    # No rows: the file, if the old pull copied one (a node-analyzed clip not yet
     # migrated, or a clip the index doesn't know). Else whatever the tables
     # say (an analyzed clip with no detections), else not analyzed.
     path = clip_dir / DETECTIONS_NAME

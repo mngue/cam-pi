@@ -128,6 +128,7 @@ def test_status_includes_backward_compatible_fields_and_health(monkeypatch):
             "recent_errors": [],
         },
         "inference_backend": "cpu",
+        "upload": {"enabled": False},
     }
 
 

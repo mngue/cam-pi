@@ -227,3 +227,107 @@ def test_delete_endpoint_reports_skipped_saved(tmp_path, monkeypatch):
 
     assert response.json() == {"deleted": [OLD], "skipped": [MID]}
     assert on_disk(sm) == {MID, NEW}
+
+
+# --- phase 4: a Pi that pushes to jupiter -------------------------------------
+
+
+def set_upload(monkeypatch, *, delete_after_upload=False, keep_local_days=2):
+    from catcam.state import machine
+    from catcam.upload.config import UploadConfig
+
+    cfg = UploadConfig(url="http://j", camera_id="c", delete_after_upload=delete_after_upload,
+                       keep_local_days=keep_local_days)
+    monkeypatch.setattr(machine, "load_upload_config", lambda: cfg)
+
+
+def test_without_an_upload_block_cleanup_is_unchanged(tmp_path, monkeypatch):
+    sm = make_machine(tmp_path)
+    set_retention(monkeypatch, 1)  # OLD and MID are ancient, NEW is in 2099
+    sm._free_disk_space()
+    assert on_disk(sm) == {NEW}
+
+
+def test_retention_waits_for_jupiter_on_a_pushing_pi(tmp_path, monkeypatch):
+    sm = make_machine(tmp_path)
+    set_retention(monkeypatch, 1)
+    set_upload(monkeypatch)
+    db.mark_uploaded(OLD, "stored", "x")
+
+    sm._free_disk_space()
+
+    assert on_disk(sm) == {MID, NEW}  # MID is old too, but jupiter hasn't got it
+
+
+def test_delete_after_upload_frees_confirmed_clips_past_the_buffer(tmp_path, monkeypatch):
+    sm = make_machine(tmp_path)
+    set_retention(monkeypatch, 0)
+    set_upload(monkeypatch, delete_after_upload=True, keep_local_days=2)
+    db.mark_uploaded(OLD, "stored", "x")
+    db.mark_uploaded(MID, "declined", "x")
+    db.mark_uploaded(NEW, "stored", "x")  # dated 2099: inside the buffer
+
+    sm._free_disk_space()
+
+    assert on_disk(sm) == {NEW}
+
+
+def test_rejected_clips_are_kept_by_delete_after_upload(tmp_path, monkeypatch):
+    sm = make_machine(tmp_path)
+    set_retention(monkeypatch, 0)
+    set_upload(monkeypatch, delete_after_upload=True)
+    db.mark_uploaded(OLD, "rejected", "x")
+
+    sm._free_disk_space()
+
+    assert OLD in on_disk(sm)
+
+
+def test_low_disk_deletes_uploaded_clips_first_and_keeps_pending_ones(tmp_path, monkeypatch):
+    sm = make_machine(tmp_path)
+    set_retention(monkeypatch, 0)
+    set_upload(monkeypatch)
+    db.mark_uploaded(NEW, "stored", "x")
+    from catcam.state import machine
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(machine.shutil, "disk_usage", lambda _p: usage(10, 10, 600 * 1_048_576))
+
+    sm._free_disk_space()
+
+    # NEW (uploaded) went first despite being newest; OLD and MID wait, since
+    # 600 MB is above the 256 MB emergency floor.
+    assert on_disk(sm) == {OLD, MID}
+
+
+def test_the_emergency_floor_deletes_a_pending_clip_and_says_so(tmp_path, monkeypatch, caplog):
+    sm = make_machine(tmp_path, ids=(OLD, MID))
+    set_retention(monkeypatch, 0)
+    set_upload(monkeypatch)
+    from catcam.state import machine
+
+    usage = namedtuple("usage", "total used free")
+    calls = {"n": 0}
+
+    def shrinking(_p):
+        calls["n"] += 1
+        return usage(10, 10, 100 * 1_048_576 if calls["n"] == 1 else 2_000 * 1_048_576)
+
+    monkeypatch.setattr(machine.shutil, "disk_usage", shrinking)
+
+    with caplog.at_level(logging.ERROR):
+        sm._free_disk_space()
+
+    assert on_disk(sm) == {MID}
+    assert f"Deleting {OLD} before it was uploaded" in caplog.text
+
+
+def test_rejected_clips_age_out_with_retention_on_a_pushing_pi(tmp_path, monkeypatch):
+    sm = make_machine(tmp_path)
+    set_retention(monkeypatch, 1)
+    set_upload(monkeypatch)
+    db.mark_uploaded(OLD, "rejected", "x")
+
+    sm._free_disk_space()
+
+    assert on_disk(sm) == {MID, NEW}  # OLD (rejected) aged out; MID still waits for jupiter

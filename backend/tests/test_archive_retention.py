@@ -18,8 +18,6 @@ def env(tmp_path):
         max_age_days=30,
         max_bytes=100 * GIB,
         min_free_bytes=0,
-        analysis_grace_seconds=900,
-        page_size=200,
         alert_after_hours=6,
         ntfy_topic="",
     )

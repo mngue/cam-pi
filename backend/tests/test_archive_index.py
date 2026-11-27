@@ -238,25 +238,16 @@ def test_v1_database_migrates_to_v2_keeping_rows(tmp_path):
         assert got["saved"] is True and got["saved_by_server"] is False
 
 
-def test_set_saved_wins_over_the_mirror_and_survives_upsert(index):
+def test_set_saved_survives_upsert(index):
     r = row("venus", datetime(2026, 10, 27, 12, 0, 0, tzinfo=EDT))
     index.upsert(r)
     assert index.set_saved("venus", r["id"], True)["saved"] is True
     assert index.set_saved("venus", "nope", True) is None
 
-    # The Pi's listing says unsaved; jupiter's decision stands.
-    index.update_flags("venus", r["id"], saved=False, last_seen_at="x")
-    assert index.get("venus", r["id"])["saved"] is True
-
-    # An analysis-refresh upsert carries the server's flag over.
+    # A re-upsert (reconcile) carries the server's flag over.
     index.upsert(dict(r, analyzed=True, saved=False))
     got = index.get("venus", r["id"])
     assert got["saved"] is True and got["saved_by_server"] is True
-
-    # Unsaving through the server sticks the same way.
-    index.set_saved("venus", r["id"], False)
-    index.update_flags("venus", r["id"], saved=True, last_seen_at="x")
-    assert index.get("venus", r["id"])["saved"] is False
 
 
 def test_before_ts_is_strict(index):
@@ -408,3 +399,24 @@ def test_reopened_file_database_still_cascades_and_replaces(tmp_path):
         idx.prune("venus", r["id"], reason="age", at="z")
         assert idx.conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0] == 0
         assert idx.conn.execute("SELECT COUNT(*) FROM detection_frames").fetchone()[0] == 0
+
+
+# -- phase 4: insert_unless_pruned ---------------------------------------------
+
+
+def test_insert_unless_pruned_inserts_a_new_clip_once(index):
+    r = row("venus", datetime(2026, 10, 27, 10, 0, tzinfo=EDT))
+    assert index.insert_unless_pruned(r) is True
+    assert index.insert_unless_pruned({**r, "size": 999, "saved": True}) is False
+    stored = index.get("venus", r["id"])
+    assert stored["size"] == 1000 and stored["saved"] is False  # the existing row is untouched
+
+
+def test_insert_unless_pruned_never_clears_a_tombstone(index):
+    r = row("venus", datetime(2026, 10, 27, 10, 0, tzinfo=EDT))
+    index.insert_unless_pruned(r)
+    index.prune("venus", r["id"], reason="user", at="x")
+
+    assert index.insert_unless_pruned({**r, "saved": True}) is False
+    assert index.get("venus", r["id"]) is None
+    assert index.is_pruned("venus", r["id"])
