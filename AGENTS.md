@@ -60,6 +60,16 @@ Every Pi keeps the repo at `~/dev/cam-pi`; deploy relies on that fixed path.
 `scripts/setup-pi.sh` is idempotent, never touches data, and downloads the YOLO model (`make download-models`). The repo is private, so a new Pi needs its
 own GitHub deploy key; setup generates one and prints it when the clone fails.
 
+Setup also writes `/etc/systemd/timesyncd.conf.d/catcam.conf`, which syncs time from NTP servers
+given by IP. A Pi has no RTC and its DNS is Tailscale's (MagicDNS), so after a reboot into a stale
+clock, Tailscale fails TLS to its control server. DNS then fails too, NTP cannot resolve a hostname,
+and the clock never recovers. officepi spent 32 days off the tailnet this way in Nov–Dec 2026. All
+three Pis have the file and Tailscale key expiry is off for them. When a Pi drops off the tailnet,
+check its clock first; `docs/operations.md` has the recovery.
+
+If `make deploy` fails after a Pi has pulled (or a Pi was reset to `origin/main` by hand), the next
+deploy sees nothing new and skips both `uv sync` and the restart, so do them on the Pi.
+
 ### systemd service
 
 ```bash
@@ -96,7 +106,9 @@ which writes `meta.json`, renames the folder into place and indexes the row with
 again, even mid-upload, and reconcile never revives one. A request is accepted for a camera only
 from that camera's own tailnet address, `upload_from` on its entry in `/srv/catcam/config.json`
 (a string or a list); anything else is `403`. There is no credential. If a Pi is re-added to the
-tailnet with a new address, update that line and restart `catcam-server`.
+tailnet with a new address, update that line and restart `catcam-server`, which reads
+`config.json` only at startup. Only cameras listed there are checked and alerted on. A camera
+missing from the list (as officepi was) goes silent without any alert.
 
 Two timers: `catcam-archive` runs `python -m catcam.archive maintain` every 30 minutes (reconcile
 each camera's folders, remove staging older than an hour, read each Pi's `/status` and record it
@@ -323,4 +335,4 @@ rather than a LAN one, and the host must be listed in `server.allowedHosts` in `
 - **Backend**: Python ≥3.11 (3.13 on the Pis, via the system interpreter so apt's picamera2 is importable), FastAPI, picamera2, OpenCV (headless), numpy, onnxruntime, httpx, psutil, FFmpeg/arecord on Raspberry Pi
 - **Frontend**: React 19, TypeScript 6.0 (pinned: typescript-eslint and editor tsserver need the JS API that the native TypeScript 7 no longer ships), Vite, Tailwind CSS v4, shadcn/ui (Radix base, Vega preset; primitives in `frontend/src/components/ui/`, added with `pnpm dlx shadcn@latest add <name>`), lucide-react icons
 - **Tooling**: uv for backend Python env, pnpm for frontend packages, ESLint (typescript-eslint, react-hooks) + Prettier for the frontend
-- **Deploy**: systemd on Raspberry Pi, `make deploy` from the laptop (see Deploy), Tailscale for remote access. Pi hardware and network setup for a new node is in `README.md`
+- **Deploy**: systemd on Raspberry Pi, `make deploy` from the laptop (see Deploy), Tailscale for remote access. Pi hardware and network setup for a new node is in `docs/adding-a-camera.md`, and deploy recovery and troubleshooting in `docs/operations.md`
