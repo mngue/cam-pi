@@ -89,8 +89,9 @@ else
             -c core.sshCommand="ssh -o StrictHostKeyChecking=accept-new" "$REPO" "$CHECKOUT"; then
         cat >&2 <<EOF
 
-The clone failed. The repo is private, so $SERVICE_USER needs a read-only
-deploy key. Add this public key at
+The clone failed. The repo is cloned over SSH, which needs a key even though
+it is public, so $SERVICE_USER needs a read-only deploy key (or set
+CATCAM_REPO=https://github.com/mngue/cam-pi.git to clone without one). Add this public key at
 https://github.com/mngue/cam-pi/settings/keys and re-run:
 
 $(cat "$SERVICE_HOME/.ssh/id_ed25519.pub")

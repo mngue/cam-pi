@@ -46,7 +46,8 @@ if ! command -v uv >/dev/null; then
   curl -LsSf https://astral.sh/uv/install.sh | sh
 fi
 
-# The repo is private and cloned over SSH, so this Pi needs its own GitHub key.
+# The repo is public, but it is cloned over SSH (the laptop's origin URL), and
+# GitHub requires a key for SSH, so this Pi needs its own deploy key.
 if [[ ! -d "$APP_DIR/.git" ]]; then
   if ! ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -T git@github.com 2>&1 |
     grep -q "successfully authenticated"; then

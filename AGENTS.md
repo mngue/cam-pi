@@ -57,8 +57,9 @@ path is one the service never reads (`restart_free` in `update.sh`: docs, tests,
 deploy tooling), it skips the restart; add a path there only if the running service cannot read it.
 
 Every Pi keeps the repo at `~/dev/cam-pi`; deploy relies on that fixed path.
-`scripts/setup-pi.sh` is idempotent, never touches data, and downloads the YOLO model (`make download-models`). The repo is private, so a new Pi needs its
-own GitHub deploy key; setup generates one and prints it when the clone fails.
+`scripts/setup-pi.sh` is idempotent, never touches data, and downloads the YOLO model (`make download-models`). The repo is public but cloned over SSH
+(the laptop's `origin` URL), and GitHub requires a key for SSH even on a public repo, so a new Pi needs
+its own deploy key; setup generates one and prints it when the clone fails.
 
 Setup also writes `/etc/systemd/timesyncd.conf.d/catcam.conf`, which syncs time from NTP servers
 given by IP. A Pi has no RTC and its DNS is Tailscale's (MagicDNS), so after a reboot into a stale

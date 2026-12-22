@@ -14,8 +14,8 @@
      sudo nmcli con add type wifi ifname wlan0 con-name Terps-2 ssid Terps-2 \
        wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<password>' connection.autoconnect-priority -10
      ```
-3. **Install**: run `make setup-pi HOST=<name>` from the laptop. The repo is private, so the first
-   run stops and prints the Pi's SSH key. Add it under GitHub → cam-pi → Settings → Deploy keys, and
+3. **Install**: run `make setup-pi HOST=<name>` from the laptop. Setup clones over SSH, which needs a
+   GitHub key even though the repo is public, so the first run stops and prints the Pi's SSH key. Add it under GitHub → cam-pi → Settings → Deploy keys, and
    run the command again. Setup installs into `~/dev/cam-pi`, sets up time sync, and deploys. It is
    safe to rerun.
 4. **Register**
