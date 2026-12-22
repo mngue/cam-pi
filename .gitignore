@@ -32,3 +32,4 @@ backend/models/*.caffemodel
 
 # Claude Code session transcripts
 /20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.txt
+*.tsbuildinfo
