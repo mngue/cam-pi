@@ -4,6 +4,9 @@ A home security camera system I built to keep an eye on my cat. Raspberry Pis re
 motion and push each clip to a home server, which archives it, finds the cat (or a person) in it
 and serves a web UI for live view and playback over Tailscale.
 
+> **Note:** this is a personal project built for my own cameras and home server. It assumes my
+> hostnames, user and Tailscale network, so it won't run as-is elsewhere :)
+
 ## How it works
 
 ```mermaid
