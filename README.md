@@ -71,6 +71,12 @@ flowchart LR
 - **Motion ignore zones.** Drag rectangles over a camera snapshot to ignore a swaying plant
   or a TV. Zones are masked before the blur, so motion inside a zone can't smear across its edge
   and trigger a clip.
+- **Optional Coral Edge TPU.** A Pi can run detection itself on a Coral USB Accelerator: plug it
+  in and restart, and if anything goes wrong it falls back to ONNX on the CPU. The Edge TPU compiler
+  is x86-only, so a GitHub Actions workflow builds the int8 model in an amd64 container. At 320 px
+  the whole network runs on the TPU (~100 ms a frame against ~600 ms on the CPU); at 640 px it
+  splits across the TPU and CPU but still catches distant people. Detection now runs on jupiter,
+  so this is a fallback rather than the default.
 - **Uploads that stay out of the way.** A Pi pauses its upload queue while anyone is watching its
   live view, and aborts a transfer mid-file if a viewer shows up. Every file is checked against its
   SHA-256, and a clip deleted on the server is never re-uploaded.
