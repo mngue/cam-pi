@@ -7,6 +7,17 @@ and serves a web UI for live view and playback over Tailscale.
 > **Note:** this is a personal project built for my own cameras and home server. It assumes my
 > hostnames, user and Tailscale network, so it won't run as-is elsewhere :)
 
+<p align="center">
+  <img src="docs/screenshots/live.jpg" alt="Live view of the Office camera" width="98%">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/dashboard.jpg" alt="Dashboard: the last cat sighting and a card per camera" width="49%">
+  <img src="docs/screenshots/recordings.jpg" alt="One camera's recordings with cat and person badges" width="49%">
+</p>
+
+<sub>Not my cats.</sub>
+
 ## How it works
 
 ```mermaid
