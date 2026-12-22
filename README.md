@@ -99,3 +99,7 @@ make lint           # ESLint and Prettier
 ```
 
 Each phase of the project has a design spec and plan in [docs/superpowers/](docs/superpowers/).
+
+## License
+
+[MIT](LICENSE)
