@@ -28,6 +28,19 @@ sudo apt-get update -qq
 # shellcheck disable=SC2086  # word splitting is the point
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git make curl $APT_PACKAGES
 
+# A Pi has no RTC, so after a reboot its clock is wherever fake-hwclock left
+# it. Its DNS is Tailscale's, which a stale clock breaks (TLS to the control
+# server fails), and then NTP cannot resolve a hostname to fix the clock.
+# Servers given by IP need no DNS, which breaks that loop.
+echo "==> Time sync by IP"
+TIMESYNC_CONF=/etc/systemd/timesyncd.conf.d/catcam.conf
+TIMESYNC_WANT=$'[Time]\nNTP=162.159.200.1 162.159.200.123\nFallbackNTP=time.cloudflare.com pool.ntp.org'
+if [[ "$(cat "$TIMESYNC_CONF" 2>/dev/null)" != "$TIMESYNC_WANT" ]]; then
+  sudo mkdir -p "$(dirname "$TIMESYNC_CONF")"
+  printf '%s\n' "$TIMESYNC_WANT" | sudo tee "$TIMESYNC_CONF" >/dev/null
+  sudo systemctl restart systemd-timesyncd
+fi
+
 if ! command -v uv >/dev/null; then
   echo "==> Installing uv"
   curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -69,4 +82,5 @@ REMOTE
 "$ROOT/scripts/deploy.sh" "$HOST"
 
 echo
-echo "$HOST is set up. If it is new, add it to the hub's backend/config.json 'cameras' block."
+echo "$HOST is set up. If it is new, add it to jupiter's /srv/catcam/config.json 'cameras' block (with upload_from)"
+echo "and give it an 'upload' block in its own backend/config.json."
